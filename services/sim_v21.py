@@ -64,8 +64,7 @@ def _count(code: str) -> None:
 def _manifest(db, version: MapVersion) -> dict[str, Any]:
     from app.modules.scenes.router import _verified_asset_bytes
 
-    doc = json.loads(_verified_asset_bytes(db, version))
-    doc.pop("route_arrivals", None)
+    doc, _ = c.split_scene_asset(json.loads(_verified_asset_bytes(db, version)))
     return doc
 
 

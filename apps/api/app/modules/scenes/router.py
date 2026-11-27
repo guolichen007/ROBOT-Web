@@ -1011,6 +1011,9 @@ def build_manifest(db, version: MapVersion, *, published_at: str, published_by: 
             "issues": [],
         },
         "digest": None,
+        # WEB-R2 R2-3: versioned digest that binds every waypoint arrival (STOP/PASS_THROUGH)
+        "digest_alg": c.DIGEST_ALG_V2,
+        "route_arrivals": route_arrivals(db, version.id),
         "created_at": version.created_at.isoformat(),
         "published_at": published_at,
         "published_by": published_by,
@@ -1068,8 +1071,9 @@ def publish_scene(
     for name, arrivals in route_arrivals(db, scene_id).items():
         if not arrivals or arrivals[-1] != "STOP":
             raise PlatformError("ROUTE_FINAL_WAYPOINT_NOT_STOP", name, status_code=422)
+    # the stored asset IS the digested manifest (arrivals included under scene-digest/2)
     content = json.dumps(
-        {**manifest, "route_arrivals": route_arrivals(db, scene_id)},
+        manifest,
         sort_keys=True,
         separators=(",", ":"),
         ensure_ascii=False,
@@ -1169,8 +1173,7 @@ def scene_manifest(
 
     version = _v2(db, scene_id)
     content = _verified_asset_bytes(db, version)
-    doc = json.loads(content)
-    arrivals = doc.pop("route_arrivals", {})
+    doc, arrivals = c.split_scene_asset(json.loads(content))
     if doc.get("digest") != version.scene_digest or c.scene_digest(doc) != version.scene_digest:
         raise PlatformError("SCENE_DIGEST_MISMATCH", "场景摘要不一致", status_code=409)
     return {
@@ -1407,8 +1410,9 @@ def create_sim_mission(
 def _manifest_or_none(db, version: MapVersion) -> dict | None:
     if version.status != "PUBLISHED" or not version.scene_asset_id:
         return None
-    doc = json.loads(_verified_asset_bytes(db, version))
-    doc.pop("route_arrivals", None)
+    from services import contracts_v21 as c
+
+    doc, _ = c.split_scene_asset(json.loads(_verified_asset_bytes(db, version)))
     return doc
 
 

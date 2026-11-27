@@ -3,7 +3,7 @@
   "status": "DRAFT_NOT_FROZEN",
   "schema": {
     "path": "firebot-web-v2.1.contracts.schema.json",
-    "sha256": "54f4a1b5043e81ad79f4936b4699007495310d3bc825db778bccb3e1c4403c02"
+    "sha256": "df03440f23e4aa200425da3e920ceaaa6d10013e121375d146af78c25af494aa"
   },
   "core_contracts": [
     "VehicleSnapshot",
@@ -58,7 +58,7 @@
     },
     "SceneLoadReceipt": {
       "path": "vectors/SceneLoadReceipt.vectors.json",
-      "sha256": "485db69bb49d32d52f1c8d76709ee8c8aea091cd36b8a7071042623ceb9a6473",
+      "sha256": "7660df589e3fa1011bb21d3f864e17c005e173059f97803e705d402699ab91c5",
       "case_sets": [
         "confirm_cases",
         "invalid",

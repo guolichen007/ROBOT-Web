@@ -626,6 +626,33 @@ receipt_vectors = {
             request=mutate(load_req, ["scene_version"], 2),
         ),
         confirm_case("rejected_receipt", "RECEIPT_REJECTED", receipt=receipt_rej),
+        # WEB-R2 R2-3: a REJECTED/FAILED receipt passes identity/boot/load/time checks FIRST
+        confirm_case(
+            "R2_rejected_from_previous_boot",
+            "RECEIPT_STALE_BOOT_ID",
+            receipt=mutate(receipt_rej, ["boot_id"], BOOT_OLD),
+        ),
+        confirm_case("R2_rejected_while_boot_unknown", "RECEIPT_STALE_BOOT_ID", receipt_rej, boot=None),
+        confirm_case(
+            "R2_rejected_dated_2020",
+            "RECEIPT_OUTSIDE_LOAD_WINDOW",
+            receipt=mutate(receipt_rej, ["reported_at"], "2020-01-01T00:00:00+08:00"),
+        ),
+        confirm_case(
+            "R2_rejected_for_other_digest",
+            "RECEIPT_DIGEST_MISMATCH",
+            receipt=mutate(receipt_rej, ["scene_digest"], "0" * 64),
+        ),
+        confirm_case(
+            "R2_failed_for_other_scene_version",
+            "RECEIPT_SCENE_MISMATCH",
+            receipt=mutate(mutate(receipt_rej, ["result"], "FAILED"), ["scene_version"], 2),
+        ),
+        confirm_case(
+            "R2_failed_current_boot_in_window",
+            "RECEIPT_FAILED",
+            receipt=mutate(receipt_rej, ["result"], "FAILED"),
+        ),
     ],
 }
 
@@ -1499,6 +1526,23 @@ receipt_vectors["state_cases"] = [
         receipt_ok,
     ),
     st("rejected_receipt_is_final", "RECEIPT_REJECTED", vstate(load_req), receipt_rej),
+    # WEB-R2 R2-3 (OWNER repro): old boot + 2020 timestamp REJECTED must NOT finalise the load
+    st(
+        "R2_rejected_old_boot_2020_is_not_applied",
+        "RECEIPT_STALE_BOOT_ID",
+        vstate(load_req),
+        mutate(
+            mutate(receipt_rej, ["boot_id"], BOOT_OLD),
+            ["reported_at"],
+            "2020-01-01T00:00:00+08:00",
+        ),
+    ),
+    st(
+        "R2_rejected_2020_current_boot_is_not_applied",
+        "RECEIPT_OUTSIDE_LOAD_WINDOW",
+        vstate(load_req),
+        mutate(receipt_rej, ["reported_at"], "2020-01-01T00:00:00+08:00"),
+    ),
     st("newer_load_confirmed_ok", "OK", vstate(load_req_v2), receipt_v2, scene_pub_v2),
 ]
 

@@ -149,22 +149,46 @@ def _ts_order(earlier: str | None, later: str | None, code: str) -> None:
         raise ContractError(code, f"{later} < {earlier}")
 
 
+DIGEST_ALG_V2 = "scene-digest/2"
+_DIGEST_KEYS_V1 = (
+    "scene_id",
+    "scene_version",
+    "nav_map",
+    "points",
+    "parking_slots",
+    "routes",
+    "corridors",
+)
+
+
 def scene_digest(manifest: dict[str, Any]) -> str:
-    """Canonical digest: sorted keys, no whitespace, UTF-8, over the content subset."""
-    subset = {
-        key: manifest[key]
-        for key in (
-            "scene_id",
-            "scene_version",
-            "nav_map",
-            "points",
-            "parking_slots",
-            "routes",
-            "corridors",
-        )
-    }
+    """Canonical digest: sorted keys, no whitespace, UTF-8, over the content subset.
+
+    Versioned (WEB-R2 R2-3): a manifest WITHOUT ``digest_alg`` is a historical scene-digest/1
+    document and keeps its original subset (published assets are never rewritten). A manifest
+    with ``digest_alg = scene-digest/2`` additionally binds ``route_arrivals`` (per-waypoint
+    PASS_THROUGH/STOP), so changing any arrival changes the digest the vehicle must echo."""
+    alg = manifest.get("digest_alg")
+    keys: tuple[str, ...]
+    if alg is None:
+        keys = _DIGEST_KEYS_V1
+    elif alg == DIGEST_ALG_V2:
+        keys = (*_DIGEST_KEYS_V1, "route_arrivals", "digest_alg")
+    else:
+        raise ContractError("SCENE_DIGEST_ALG_UNKNOWN", str(alg))
+    subset = {key: manifest[key] for key in keys}
     canonical = json.dumps(subset, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def split_scene_asset(doc: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list[str]]]:
+    """Stored scene asset -> (manifest, route_arrivals). scene-digest/1 assets carried the
+    arrivals OUTSIDE the digested manifest; scene-digest/2 manifests contain them."""
+    if doc.get("digest_alg") == DIGEST_ALG_V2:
+        return doc, doc.get("route_arrivals") or {}
+    doc = dict(doc)
+    arrivals = doc.pop("route_arrivals", None) or {}
+    return doc, arrivals
 
 
 def scene_reference_issues(manifest: dict[str, Any]) -> list[dict[str, str]]:
@@ -231,8 +255,24 @@ def can_delete_point(manifest: dict[str, Any], point_id: str) -> None:
         raise ContractError("POINT_REFERENCED_BY_ROUTE", point_id)
 
 
+def _route_arrival_issues(manifest: dict[str, Any]) -> list[dict[str, str]]:
+    if manifest.get("digest_alg") != DIGEST_ALG_V2:
+        return []
+    arrivals = manifest.get("route_arrivals") or {}
+    issues = []
+    routes = {r["route_id"]: r for r in manifest["routes"]}
+    for route_id in set(routes) | set(arrivals):
+        route = routes.get(route_id)
+        values = arrivals.get(route_id)
+        if route is None or values is None or len(values) != len(route["point_refs"]):
+            issues.append({"code": "ROUTE_ARRIVALS_MISMATCH", "ref": route_id})
+        elif values and values[-1] != "STOP":
+            issues.append({"code": "ROUTE_FINAL_WAYPOINT_NOT_STOP", "ref": route_id})
+    return issues
+
+
 def _scene_rules(manifest: dict[str, Any]) -> None:
-    issues = scene_reference_issues(manifest)
+    issues = scene_reference_issues(manifest) + _route_arrival_issues(manifest)
     if manifest["status"] != "DRAFT":
         if issues:
             raise ContractError(
@@ -488,7 +528,12 @@ def scene_load_confirms(
     current_boot_id: str | None,
 ) -> tuple[bool, str]:
     """A scene becomes a vehicle's executable basis ONLY via a LOADED receipt that answers
-    exactly THIS load operation (load_id) on THIS vehicle/environment/boot, inside its window."""
+    exactly THIS load operation (load_id) on THIS vehicle/environment/boot, inside its window.
+
+    WEB-R2 R2-3: EVERY result (LOADED, REJECTED, FAILED) must first pass the identity, boot,
+    load and time checks; only then does the result decide. A REJECTED/FAILED receipt from an
+    old boot, for another scene/digest, or stamped outside the load window (e.g. a 2020 clock)
+    is refused like any other stale receipt and can never finalise the load request."""
     if manifest["status"] != "PUBLISHED":
         return False, "SCENE_NOT_PUBLISHED"
     if (request["scene_id"], request["scene_version"], request["scene_digest"]) != (
@@ -503,8 +548,6 @@ def scene_load_confirms(
         return False, "RECEIPT_VEHICLE_MISMATCH"
     if receipt["environment"] != request["environment"]:
         return False, "RECEIPT_ENVIRONMENT_MISMATCH"
-    if receipt["result"] != "LOADED":
-        return False, f"RECEIPT_{receipt['result']}"
     if (
         current_boot_id is None
         or receipt["boot_id"] != current_boot_id
@@ -521,10 +564,17 @@ def scene_load_confirms(
     if receipt["nav_map_checksum"] != manifest["nav_map"]["map_checksum"]:
         return False, "RECEIPT_NAV_MAP_MISMATCH"
     issued, expires = _ts(request["issued_at"]), _ts(request["expires_at"])
-    for key in ("loaded_at", "reported_at"):
+    stamps = ["reported_at"]
+    if receipt["result"] == "LOADED" or receipt.get("loaded_at"):
+        stamps.append("loaded_at")
+    for key in stamps:
+        if not receipt.get(key):
+            return False, "RECEIPT_OUTSIDE_LOAD_WINDOW"
         at = _ts(receipt[key])
         if at < issued or at > expires:
             return False, "RECEIPT_OUTSIDE_LOAD_WINDOW"
+    if receipt["result"] != "LOADED":
+        return False, f"RECEIPT_{receipt['result']}"
     return True, "OK"
 
 

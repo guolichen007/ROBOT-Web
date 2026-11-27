@@ -1516,6 +1516,27 @@
               "type": "null"
             }
           ]
+        },
+        "digest_alg": {
+          "const": "scene-digest/2",
+          "description": "WEB-R2: absent = historical scene-digest/1 (route_arrivals not digested); scene-digest/2 digests route_arrivals too"
+        },
+        "route_arrivals": {
+          "type": "object",
+          "description": "route_id -> per-waypoint arrival (same order as point_refs); digested under scene-digest/2",
+          "propertyNames": {
+            "$ref": "#/$defs/uuid"
+          },
+          "additionalProperties": {
+            "type": "array",
+            "maxItems": 2000,
+            "items": {
+              "enum": [
+                "PASS_THROUGH",
+                "STOP"
+              ]
+            }
+          }
         }
       },
       "if": {
