@@ -591,10 +591,24 @@ def process(name: str, payload: bytes, handle_ack) -> bool:
                             "y": pose["y"],
                             "theta": pose["yaw"],
                             "frame_id": pose["frame_id"],
+                            # WEB-R2: pose provenance (see mqtt-ingress handle_location)
+                            "pose_observed_at": data.get("ts"),
+                            "pose_received_at": received.isoformat(),
+                            "pose_boot_id": robot.boot_id,
+                            "pose_source": f"{PROTOCOL}:telemetry",
                         }
                     )
                 else:
-                    for field in ("x", "y", "theta", "frame_id"):
+                    for field in (
+                        "x",
+                        "y",
+                        "theta",
+                        "frame_id",
+                        "pose_observed_at",
+                        "pose_received_at",
+                        "pose_boot_id",
+                        "pose_source",
+                    ):
                         latest.pop(field, None)
             channel = db.scalar(
                 select(RobotDataChannel).where(

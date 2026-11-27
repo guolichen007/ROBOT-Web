@@ -230,6 +230,9 @@ def update_online(db, robot: Robot, state: str, message: dict, reason: str | Non
         )
 
 
+POSE_PROVENANCE_KEYS = ("pose_observed_at", "pose_received_at", "pose_boot_id", "pose_source")
+
+
 def handle_location(
     db,
     robot: Robot,
@@ -239,6 +242,7 @@ def handle_location(
     *,
     estop_unknown: bool = False,
     map_contract_verified: bool = True,
+    source_kind: str = "CANONICAL",
 ) -> None:
     latest_raw = redis.get(f"robot:{robot.vehicle_id}:latest")
     latest = json.loads(latest_raw) if latest_raw else {}
@@ -258,8 +262,20 @@ def handle_location(
         else {"diagnostic_pose": msg["position"]}
     )
     if not map_contract_verified:
-        for key in ("position", "x", "y", "theta"):
+        for key in ("position", "x", "y", "theta", *POSE_PROVENANCE_KEYS):
             latest.pop(key, None)
+    else:
+        # WEB-R2: pose-specific provenance. server_received_at / source_timestamp are shared by
+        # sensor / odom / status samples and say nothing about how old the POSE is; teach and
+        # the console map read only these keys (observation time, receive time, boot session).
+        pose_projection.update(
+            {
+                "pose_observed_at": source_ts.isoformat(),
+                "pose_received_at": received.isoformat(),
+                "pose_boot_id": msg["boot_id"],
+                "pose_source": f"{source_kind}:location",
+            }
+        )
     latest.update(
         {
             "vehicle_id": robot.vehicle_id,
@@ -1103,6 +1119,7 @@ def process(topic: str, payload: bytes) -> None:
                         map_contract_verified=(
                             profile.map_contract_verified if source_kind == "ROS_COMPAT" else True
                         ),
+                        source_kind=source_kind,
                     ),
                     "status": lambda: handle_status(
                         db, robot, msg, source_ts, received, source_kind
