@@ -1459,3 +1459,14 @@
   font-weight: 600;
   letter-spacing: 0.02em;
 }
+/* WEB-R2 scene map header flag */
+.operations-map-panel > header .draft-flag {
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #9a5a00;
+  background: var(--yd-warning-soft);
+  border: 1px solid #f3cf96;
+}

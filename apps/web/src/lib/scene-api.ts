@@ -74,6 +74,8 @@ export interface ServerScene {
     image_url: string
   }
   points: ServerPoint[]
+  /** WEB-R2: server-verified presentation layers (never navigation assets) */
+  display_layers?: DisplayLayer[]
   routes: {
     route_id: string
     code: string
@@ -231,4 +233,84 @@ export async function teachPoint(
 export function apiErrorCode(error: unknown): string {
   const e = error as { response?: { data?: { error?: { code?: string } } } }
   return e?.response?.data?.error?.code ?? ''
+}
+
+// ---------------------------------------------------------------- WEB-R2 console map
+export interface DisplayLayer {
+  kind: 'OPERATIONAL' | 'RAW'
+  sha256: string
+  width_px: number
+  height_px: number
+  nav_image_sha256: string
+  palette: Record<string, unknown>
+  class_counts: { free: number; occupied: number; unknown: number }
+  source_note?: string | null
+  url: string
+}
+export type ConsoleMode = 'LOADED' | 'BOUND_PUBLISHED' | 'BOUND_DRAFT_PREVIEW' | 'BOUND_ARCHIVED' | 'NONE'
+export type IdentityState = 'MATCH' | 'UNVERIFIED' | 'MISMATCH' | 'UNKNOWN'
+export type PoseState = 'LIVE' | 'STALE' | 'OFFLINE' | 'UNKNOWN' | 'HIDDEN'
+export interface ConsoleView {
+  vehicle_id: string
+  environment: 'SIM' | 'REAL'
+  server_now: string
+  mode: ConsoleMode
+  draft_preview: boolean
+  binding: { map_version_id: string; bound_at: string | null } | null
+  scene: ServerScene | null
+  map_identity: {
+    state: IdentityState
+    reason: string | null
+    vehicle: { map_code: string | null; map_version: string | null; map_checksum: string | null }
+    scene: { map_code: string | null; map_version: string; map_checksum: string | null } | null
+  }
+  pose: {
+    state: PoseState
+    reasons: string[]
+    x: number | null
+    y: number | null
+    theta: number | null
+    observed_at: string | null
+    received_at: string | null
+    age_s: number | null
+    boot_id: string | null
+    source: string | null
+    localization_status: string | null
+  }
+  legacy_map_allowed: boolean
+  authority: { is_load: boolean; admits_tasks: false; authorises_motion: false }
+}
+
+export async function loadConsoleView(vehicleId: string): Promise<ConsoleView> {
+  return (await api.get(`/scenes/console/${encodeURIComponent(vehicleId)}`)).data
+}
+
+export async function bindConsoleScene(sceneId: string, vehicleId: string): Promise<ConsoleView> {
+  return (await api.put(`/scenes/${sceneId}/console-binding`, { vehicle_id: vehicleId })).data
+}
+
+export async function unbindConsoleScene(vehicleId: string): Promise<ConsoleView> {
+  return (await api.delete(`/scenes/console/${encodeURIComponent(vehicleId)}/binding`)).data
+}
+
+/**
+ * Display layers are fetched once per content digest (sha256 pinned in the URL; the server
+ * refuses a different picture) and kept as object URLs keyed by `${scene}:${kind}:${sha}` —
+ * a cached image can never be shown for another scene or another version.
+ */
+const layerCache = new Map<string, Promise<string>>()
+export function layerCacheKey(sceneId: string, layer: DisplayLayer): string {
+  return `${sceneId}:${layer.kind}:${layer.sha256}`
+}
+export function fetchLayerUrl(sceneId: string, layer: DisplayLayer): Promise<string> {
+  const key = layerCacheKey(sceneId, layer)
+  let hit = layerCache.get(key)
+  if (!hit) {
+    hit = api
+      .get(layer.url.replace(/^\/api\/v1/, ''), { responseType: 'blob' })
+      .then((res) => URL.createObjectURL(res.data as Blob))
+    hit.catch(() => layerCache.delete(key))
+    layerCache.set(key, hit)
+  }
+  return hit
 }

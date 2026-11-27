@@ -1,0 +1,628 @@
+<script setup lang="ts">
+/**
+ * WEB-R2 real scene map (V2.1 storage): verified display layer + business overlay in ONE SVG
+ * user space (image pixel edges). Pan / zoom / full / default / follow only move the viewBox.
+ * Reference route = XML order (dashed), never a planned path; no planned path or trajectory is
+ * drawn without a real source. The vehicle is drawn LIVE only on a fresh, same-boot, same-map
+ * pose; stale / offline poses are a labelled ghost with their timestamp; unknown or foreign
+ * poses are not drawn at all (never placed at HOME). Fire alarms carry no map identity here, so
+ * they stay an independent alert and are never given an invented map position.
+ */
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { FullscreenIcon, ZoomInIcon, ZoomOutIcon } from 'tdesign-icons-vue-next'
+import robotTopUrl from '@/assets/yd/map/robot_topdown_v4.png'
+import { fetchLayerUrl, type ConsoleView, type PoseState, type ServerPoint } from '@/lib/scene-api'
+import { SceneGrid, centerOn, matchAspect, scaleBar, zoomAt, type UV, type ViewBox } from '@/lib/scene-view'
+import type { Alarm } from '@/types'
+
+const props = withDefaults(
+  defineProps<{
+    view: ConsoleView
+    poseState: PoseState
+    alarms?: Alarm[]
+    selectedPointId?: string | null
+    showRoute?: boolean
+    showPoints?: boolean
+  }>(),
+  { alarms: () => [], selectedPointId: null, showRoute: true, showPoints: true },
+)
+const emit = defineEmits<{ pointClick: [point: ServerPoint] }>()
+
+const scene = computed(() => props.view.scene!)
+const grid = computed(
+  () =>
+    new SceneGrid({
+      width_px: scene.value.nav_map.width_px,
+      height_px: scene.value.nav_map.height_px,
+      resolution_m_per_px: scene.value.nav_map.resolution_m_per_px,
+      origin: scene.value.nav_map.origin,
+    }),
+)
+const layers = computed(() => scene.value.display_layers ?? [])
+const layerKind = ref<'OPERATIONAL' | 'RAW'>('OPERATIONAL')
+const activeLayer = computed(
+  () => layers.value.find((l) => l.kind === layerKind.value) ?? layers.value[0] ?? null,
+)
+const imageUrl = ref('')
+const imageError = ref('')
+
+const frame = ref<HTMLDivElement>()
+const svg = ref<SVGSVGElement>()
+const size = ref({ width: 900, height: 560 })
+/** requested camera; the drawn viewBox is it matched to the viewport aspect (never drifts) */
+const cam = ref<ViewBox>({ x: 0, y: 0, w: 100, h: 100 })
+const vb = computed<ViewBox>(() => matchAspect(cam.value, size.value))
+const follow = ref(false)
+const cursor = ref<{ x: number; y: number } | null>(null)
+let drag: { u: number; v: number } | null = null
+let observer: ResizeObserver | undefined
+
+const toUv = (p: { x: number; y: number }) => grid.value.worldToUv(p)
+const points = computed(() => scene.value.points)
+const pointUv = computed(() =>
+  points.value.map((p) => ({
+    point: p,
+    uv: toUv(p),
+    heading: grid.value.headingDeg(p, p.yaw),
+  })),
+)
+const byId = computed(() => new Map(points.value.map((p) => [p.point_id, p])))
+const routeLines = computed(() =>
+  scene.value.routes.map((r) => ({
+    code: r.code,
+    points: r.points
+      .map((ref) => byId.value.get(ref.point_id))
+      .filter((p): p is ServerPoint => Boolean(p))
+      .map((p) => toUv(p))
+      .map((uv) => `${uv.u},${uv.v}`)
+      .join(' '),
+  })),
+)
+/** user units per screen pixel: markers keep a constant on-screen size */
+const k = computed(() => vb.value.w / Math.max(1, size.value.width))
+const bar = computed(() => scaleBar(grid.value.r, 1 / k.value))
+/** points view (bbox + 6 m, integer pixels) with head-room for the status chips and the legend */
+const pointsView = () => grid.value.boundsView(points.value.map((p) => ({ x: p.x, y: p.y })))
+const defaultView = (): ViewBox => {
+  const b = pointsView()
+  return { x: b.x, y: b.y - b.h * 0.1, w: b.w, h: b.h * 1.24 }
+}
+
+// ---------------------------------------------------------------- vehicle pose
+const pose = computed(() => props.view.pose)
+const poseUv = computed<UV | null>(() =>
+  pose.value.x != null && pose.value.y != null && props.poseState !== 'HIDDEN'
+    ? toUv({ x: pose.value.x, y: pose.value.y })
+    : null,
+)
+const poseHeading = computed(() =>
+  poseUv.value && pose.value.theta != null
+    ? grid.value.headingDeg({ x: pose.value.x!, y: pose.value.y! }, pose.value.theta)
+    : null,
+)
+const isLive = computed(() => props.poseState === 'LIVE' && Boolean(poseUv.value))
+const isGhost = computed(
+  () => Boolean(poseUv.value) && (props.poseState === 'STALE' || props.poseState === 'OFFLINE'),
+)
+const timeOf = (iso: string | null) =>
+  iso ? new Date(iso).toLocaleTimeString('zh-CN', { hour12: false }) : '--'
+
+const MODE_LABEL: Record<string, string> = {
+  LOADED: '场景已加载（车端确认）',
+  BOUND_PUBLISHED: '已发布场景 · 未加载',
+  BOUND_DRAFT_PREVIEW: '草稿预览 · 未发布 · 不可用于任务',
+  BOUND_ARCHIVED: '场景已归档',
+}
+const identity = computed(() => props.view.map_identity)
+const identityLabel = computed(() => {
+  const id = identity.value
+  const v = id.vehicle
+  if (id.state === 'MATCH') return '地图身份一致'
+  if (id.state === 'MISMATCH')
+    return `地图错配：车辆 ${v.map_code ?? '?'}/${v.map_version ?? '?'} ≠ 场景 ${id.scene?.map_code}/${id.scene?.map_version}`
+  if (id.state === 'UNVERIFIED')
+    return id.reason === 'SCENE_CHECKSUM_NOT_REGISTERED'
+      ? '地图身份未核实：场景未登记车端校验和'
+      : '地图身份未核实：车辆未上报校验和'
+  return '车辆地图未知'
+})
+const poseLabel = computed(() => {
+  const p = pose.value
+  switch (props.poseState) {
+    case 'LIVE':
+      return `位姿实时 · ${p.source ?? '来源未知'} · 接收 ${timeOf(p.received_at)}`
+    case 'STALE':
+      return `位姿陈旧 · 最后位姿 ${timeOf(p.received_at)}`
+    case 'OFFLINE':
+      return `车辆离线 · 最后位姿 ${timeOf(p.received_at)}`
+    case 'HIDDEN':
+      return identity.value.state === 'MISMATCH' ? '地图错配，不显示车辆位姿' : '车辆地图未知，不显示位姿'
+    default:
+      return '车辆位置未知（不推断、不放置到 HOME）'
+  }
+})
+const vehicleAlarms = computed(() =>
+  props.alarms.filter((a) => a.robot_vehicle_id === props.view.vehicle_id || !a.robot_vehicle_id),
+)
+const palette = computed(() => {
+  const p = layers.value.find((l) => l.kind === 'OPERATIONAL')?.palette as
+    | Record<string, number[]>
+    | undefined
+  const css = (c?: number[]) => (c ? `rgb(${c.join(',')})` : 'transparent')
+  return { free: css(p?.free), occupied: css(p?.occupied), unknown: css(p?.unknown) }
+})
+const pointKindLabel: Record<string, string> = {
+  INSPECTION: '巡检点',
+  FIRE_OPERATION: '消防作业点',
+  RETURN_HOME: 'HOME',
+  WAITING: '等待点',
+  TRANSIT: '过渡点',
+}
+const fireOpsConfigured = computed(() => points.value.some((p) => p.kind === 'FIRE_OPERATION'))
+
+// ---------------------------------------------------------------- camera
+function svgPoint(event: { clientX: number; clientY: number }): UV | null {
+  const el = svg.value
+  const ctm = el?.getScreenCTM()
+  if (!el || !ctm) return null
+  const p = new DOMPoint(event.clientX, event.clientY).matrixTransform(ctm.inverse())
+  return { u: p.x, v: p.y }
+}
+function zoom(factor: number, at?: UV): void {
+  const centre = at ?? { u: vb.value.x + vb.value.w / 2, v: vb.value.y + vb.value.h / 2 }
+  cam.value = zoomAt(vb.value, factor, centre, {
+    minW: 40,
+    maxW: Math.max(grid.value.w, grid.value.h) * 3,
+  })
+}
+function resetDefault(): void {
+  follow.value = false
+  cam.value = defaultView()
+}
+function full(): void {
+  follow.value = false
+  cam.value = grid.value.full()
+}
+function toggleFollow(): void {
+  follow.value = !follow.value
+  if (follow.value && poseUv.value) cam.value = centerOn(vb.value, poseUv.value)
+}
+function onWheel(event: WheelEvent): void {
+  const at = svgPoint(event)
+  if (!at) return
+  event.preventDefault()
+  zoom(event.deltaY < 0 ? 1.2 : 1 / 1.2, at)
+}
+function pointerDown(event: PointerEvent): void {
+  if (event.target instanceof Element && event.target.closest('button, [role="button"]')) return
+  const at = svgPoint(event)
+  if (!at) return
+  drag = at
+  follow.value = false // a manual pan cancels follow; it is never forced back
+  ;(event.currentTarget as Element).setPointerCapture?.(event.pointerId)
+}
+function pointerMove(event: PointerEvent): void {
+  const at = svgPoint(event)
+  if (at) cursor.value = grid.value.uvToWorld(at)
+  if (!drag || !at) return
+  // drag anchor stays under the pointer: shift the viewBox by the user-space difference
+  cam.value = { ...vb.value, x: vb.value.x + (drag.u - at.u), y: vb.value.y + (drag.v - at.v) }
+}
+function pointerUp(): void {
+  drag = null
+}
+function updateSize(): void {
+  if (!frame.value) return
+  size.value = { width: frame.value.clientWidth || 900, height: frame.value.clientHeight || 560 }
+}
+
+watch(
+  () => scene.value.scene_id,
+  () => {
+    follow.value = false
+    cam.value = defaultView()
+    layerKind.value = layers.value.some((l) => l.kind === 'OPERATIONAL') ? 'OPERATIONAL' : 'RAW'
+  },
+  { immediate: true },
+)
+watch(
+  () => [scene.value.scene_id, activeLayer.value?.sha256] as const,
+  async ([sceneId, sha]) => {
+    imageError.value = ''
+    if (!activeLayer.value || !sha) {
+      imageUrl.value = ''
+      return
+    }
+    const layer = activeLayer.value
+    try {
+      const url = await fetchLayerUrl(sceneId, layer)
+      // a slower answer for a previous scene / layer is never shown
+      if (scene.value.scene_id === sceneId && activeLayer.value?.sha256 === sha) imageUrl.value = url
+    } catch {
+      if (scene.value.scene_id === sceneId) imageError.value = '底图加载失败'
+    }
+  },
+  { immediate: true },
+)
+watch(poseUv, (uv) => {
+  if (follow.value && uv && isLive.value) cam.value = centerOn(vb.value, uv)
+})
+onMounted(() => {
+  updateSize()
+  cam.value = defaultView()
+  observer = new ResizeObserver(updateSize)
+  if (frame.value) observer.observe(frame.value)
+})
+onUnmounted(() => observer?.disconnect())
+defineExpose({ vb, follow, layerKind })
+</script>
+
+<template>
+  <div
+    ref="frame"
+    class="map-canvas operations-map scene-map"
+    data-testid="scene-map"
+    :data-scene-id="scene.scene_id"
+    :data-layer="activeLayer?.kind || 'NONE'"
+    :data-points-viewbox="`${pointsView().x} ${pointsView().y} ${pointsView().w} ${pointsView().h}`"
+    :data-viewbox="`${vb.x.toFixed(1)} ${vb.y.toFixed(1)} ${vb.w.toFixed(1)} ${vb.h.toFixed(1)}`"
+    :data-pose-state="poseState"
+    :data-identity="identity.state"
+    @pointerdown="pointerDown"
+    @pointermove="pointerMove"
+    @pointerup="pointerUp"
+    @pointercancel="pointerUp"
+    @pointerleave="cursor = null"
+    @wheel="onWheel"
+  >
+    <svg
+      ref="svg"
+      :viewBox="`${vb.x} ${vb.y} ${vb.w} ${vb.h}`"
+      preserveAspectRatio="xMidYMid meet"
+      role="img"
+      :aria-label="`场景地图 ${scene.map_code} ${scene.version}`"
+    >
+      <rect :x="vb.x" :y="vb.y" :width="vb.w" :height="vb.h" class="scene-void" />
+      <image
+        v-if="imageUrl"
+        :href="imageUrl"
+        x="0"
+        y="0"
+        :width="grid.w"
+        :height="grid.h"
+        preserveAspectRatio="none"
+        class="scene-base"
+        :data-sha="activeLayer?.sha256"
+      />
+      <rect :width="grid.w" :height="grid.h" class="scene-extent" />
+
+      <g v-if="showRoute" class="scene-route">
+        <polyline
+          v-for="line in routeLines"
+          :key="line.code"
+          :points="line.points"
+          class="reference-route"
+          data-testid="reference-route"
+        />
+      </g>
+
+      <g v-if="showPoints" class="scene-points">
+        <g
+          v-for="item in pointUv"
+          :key="item.point.point_id"
+          :transform="`translate(${item.uv.u} ${item.uv.v}) scale(${k})`"
+          class="scene-point"
+          :class="[item.point.kind.toLowerCase(), { selected: selectedPointId === item.point.point_id }]"
+          role="button"
+          tabindex="0"
+          :aria-label="`${pointKindLabel[item.point.kind] || item.point.kind} ${item.point.code}`"
+          :data-code="item.point.code"
+          :data-u="item.uv.u.toFixed(3)"
+          :data-v="item.uv.v.toFixed(3)"
+          :data-heading="item.heading.toFixed(3)"
+          @click.stop="emit('pointClick', item.point)"
+          @keydown.enter.prevent="emit('pointClick', item.point)"
+        >
+          <g :transform="`rotate(${item.heading})`">
+            <line x1="0" y1="0" x2="17" y2="0" class="yaw-stem" />
+            <path d="M17,-4 L24,0 L17,4 Z" class="yaw-head" />
+          </g>
+          <rect
+            v-if="item.point.kind === 'RETURN_HOME'"
+            x="-8"
+            y="-8"
+            width="16"
+            height="16"
+            rx="3"
+            class="point-dot"
+          />
+          <circle v-else r="7" class="point-dot" />
+          <text x="0" y="-13" text-anchor="middle" class="point-label">{{ item.point.code }}</text>
+        </g>
+      </g>
+
+      <g
+        v-if="isLive && poseUv"
+        :transform="`translate(${poseUv.u} ${poseUv.v}) scale(${k}) rotate(${(poseHeading ?? -90) + 90})`"
+        class="robot-marker live"
+        data-testid="scene-robot"
+      >
+        <image :href="robotTopUrl" x="-14" y="-21" width="28" height="42" />
+      </g>
+      <g
+        v-else-if="isGhost && poseUv"
+        :transform="`translate(${poseUv.u} ${poseUv.v}) scale(${k})`"
+        class="robot-marker ghost"
+        data-testid="scene-robot-ghost"
+      >
+        <circle r="13" class="ghost-ring" />
+        <g v-if="poseHeading != null" :transform="`rotate(${poseHeading})`">
+          <path d="M10,-5 L19,0 L10,5 Z" class="ghost-head" />
+        </g>
+        <text x="0" y="28" text-anchor="middle" class="ghost-label">
+          最后位姿 {{ timeOf(pose.received_at) }}
+        </text>
+      </g>
+    </svg>
+
+    <div class="scene-status" data-testid="scene-status">
+      <span class="chip" :class="`mode-${view.mode.toLowerCase()}`" data-testid="scene-mode">
+        {{ MODE_LABEL[view.mode] || view.mode }}
+      </span>
+      <span class="chip" :class="`identity-${identity.state.toLowerCase()}`" data-testid="scene-identity">
+        {{ identityLabel }}
+      </span>
+      <span class="chip" :class="`pose-${poseState.toLowerCase()}`" data-testid="scene-pose">
+        {{ poseLabel }}
+      </span>
+      <span v-if="!fireOpsConfigured" class="chip" data-testid="fire-ops-unconfigured"
+        >消防作业点：未配置</span
+      >
+      <span v-if="vehicleAlarms.length" class="chip fire-unlocated" data-testid="scene-fire-unlocated">
+        火警 {{ vehicleAlarms.length }} 起 · 未在本地图定位（独立告警）
+      </span>
+    </div>
+
+    <div class="map-tools scene-tools">
+      <button
+        type="button"
+        class="layer-btn"
+        :class="{ active: activeLayer?.kind === 'OPERATIONAL' }"
+        :disabled="!layers.some((l) => l.kind === 'OPERATIONAL')"
+        aria-label="运营图"
+        @click.stop="layerKind = 'OPERATIONAL'"
+      >
+        运营
+      </button>
+      <button
+        type="button"
+        class="layer-btn"
+        :class="{ active: activeLayer?.kind === 'RAW' }"
+        :disabled="!layers.some((l) => l.kind === 'RAW')"
+        aria-label="原始图"
+        @click.stop="layerKind = 'RAW'"
+      >
+        原始
+      </button>
+      <button type="button" aria-label="放大" @click.stop="zoom(1.25)"><ZoomInIcon /></button>
+      <button type="button" aria-label="缩小" @click.stop="zoom(0.8)"><ZoomOutIcon /></button>
+      <button type="button" class="layer-btn" aria-label="默认视窗" @click.stop="resetDefault">默认</button>
+      <button type="button" aria-label="全图" @click.stop="full"><FullscreenIcon /></button>
+      <button
+        type="button"
+        class="layer-btn"
+        :class="{ active: follow }"
+        :aria-pressed="follow"
+        :disabled="!isLive"
+        aria-label="车辆跟随"
+        @click.stop="toggleFollow"
+      >
+        跟随
+      </button>
+    </div>
+
+    <div class="map-legend scene-legend">
+      <span><i class="swatch" :style="{ background: palette.free }"></i>空闲</span>
+      <span><i class="swatch" :style="{ background: palette.occupied }"></i>占用</span>
+      <span><i class="swatch" :style="{ background: palette.unknown }"></i>未知</span>
+      <span title="来自 waypoints.xml 顺序的参考连线，不是规划路径"
+        ><i class="legend-dash"></i>参考路线（非规划路径）</span
+      >
+      <span class="muted" title="实际规划路径与历史轨迹没有真实数据源时不绘制">规划路径/轨迹：无数据源</span>
+    </div>
+    <div class="scene-scale" data-testid="scene-scale">
+      <i :style="{ width: `${bar.px}px` }"></i><span>{{ bar.label }}</span>
+      <small v-if="cursor">x {{ cursor.x.toFixed(2) }} · y {{ cursor.y.toFixed(2) }} m</small>
+    </div>
+    <div v-if="!activeLayer" class="map-warning">该场景未提供已核验的展示底图</div>
+    <div v-else-if="imageError" class="map-warning">{{ imageError }}</div>
+  </div>
+</template>
+
+<style scoped>
+.scene-map {
+  position: relative;
+  overflow: hidden;
+  background: #e9eef4;
+  touch-action: none;
+  cursor: grab;
+}
+.scene-map svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.scene-void {
+  fill: #e9eef4;
+}
+.scene-base {
+  image-rendering: pixelated;
+}
+.scene-extent {
+  fill: none;
+  stroke: #9fb2c8;
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+.reference-route {
+  fill: none;
+  stroke: #2f7cff;
+  stroke-width: 2;
+  stroke-dasharray: 7 6;
+  vector-effect: non-scaling-stroke;
+  opacity: 0.85;
+}
+.scene-point {
+  cursor: pointer;
+}
+.scene-point .point-dot {
+  fill: #fff;
+  stroke: #146cff;
+  stroke-width: 2.5;
+}
+.scene-point.return_home .point-dot {
+  fill: #146cff;
+  stroke: #fff;
+}
+.scene-point.fire_operation .point-dot {
+  stroke: #ed3f3f;
+}
+.scene-point.selected .point-dot {
+  fill: #ffcf4a;
+  stroke: #b77900;
+}
+.yaw-stem {
+  stroke: #146cff;
+  stroke-width: 2;
+}
+.yaw-head {
+  fill: #146cff;
+}
+.point-label {
+  font: 600 11px var(--yd-mono);
+  fill: #1f3254;
+  paint-order: stroke;
+  stroke: rgba(255, 255, 255, 0.92);
+  stroke-width: 3px;
+}
+.robot-marker.live image {
+  filter: drop-shadow(0 2px 3px rgba(20, 60, 120, 0.35));
+}
+.ghost-ring {
+  fill: rgba(138, 152, 172, 0.15);
+  stroke: #8a98ac;
+  stroke-width: 1.5;
+  stroke-dasharray: 3 3;
+}
+.ghost-head {
+  fill: #8a98ac;
+}
+.ghost-label {
+  font: 600 10px var(--yd-font);
+  fill: #5f6f89;
+  paint-order: stroke;
+  stroke: #fff;
+  stroke-width: 3px;
+}
+.scene-status {
+  position: absolute;
+  left: 12px;
+  top: 12px;
+  right: 64px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  pointer-events: none;
+  z-index: 5;
+}
+.chip {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 16px;
+  background: rgba(255, 255, 255, 0.95);
+  border: 1px solid var(--yd-border);
+  color: var(--yd-text-2);
+  box-shadow: var(--yd-shadow-sm);
+}
+.mode-bound_draft_preview,
+.identity-unverified,
+.pose-stale {
+  color: #9a5a00;
+  background: var(--yd-warning-soft);
+  border-color: #f3cf96;
+}
+.identity-mismatch,
+.fire-unlocated {
+  color: #b42323;
+  background: var(--yd-danger-soft);
+  border-color: var(--yd-danger-border);
+}
+.mode-loaded,
+.identity-match,
+.pose-live {
+  color: #0f7a4b;
+  background: var(--yd-success-soft);
+  border-color: #b5e6cd;
+}
+.pose-offline,
+.pose-hidden,
+.pose-unknown,
+.identity-unknown {
+  color: #5f6f89;
+  background: #f1f4f8;
+}
+.scene-tools .layer-btn {
+  font-size: 12px;
+  font-weight: 600;
+}
+.scene-tools button:disabled {
+  color: #b8c3d2;
+  cursor: not-allowed;
+}
+.scene-legend {
+  left: 12px;
+  bottom: 12px;
+  gap: 10px;
+  padding: 5px 10px;
+  font-size: 11px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  max-width: calc(100% - 150px);
+  overflow: hidden;
+}
+.scene-legend .swatch {
+  width: 14px;
+  height: 14px;
+  border: 1px solid #9fb2c8;
+  border-radius: 3px;
+}
+.scene-legend .muted {
+  color: var(--yd-text-3);
+}
+.scene-scale {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  display: grid;
+  justify-items: end;
+  gap: 2px;
+  padding: 6px 10px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid var(--yd-border);
+  border-radius: 6px;
+  font: 600 11px var(--yd-mono);
+  color: var(--yd-text-2);
+  z-index: 6;
+}
+.scene-scale i {
+  display: block;
+  height: 6px;
+  border: 2px solid #1f3254;
+  border-top: 0;
+}
+.scene-scale small {
+  font-weight: 400;
+  color: var(--yd-text-3);
+}
+</style>

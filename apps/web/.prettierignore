@@ -3,3 +3,5 @@ dist/
 playwright-report/
 test-results/
 coverage/
+# WEB-R2: byte-identical copy of the OWNER resource generated/coordinate_vectors.json (sha256 checked)
+tests/fixtures/corp_coordinate_vectors.json

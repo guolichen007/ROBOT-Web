@@ -2,6 +2,9 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { ChevronDownIcon, LayersIcon } from 'tdesign-icons-vue-next'
 import MapCanvas from '@/components/MapCanvas.vue'
+import SceneMapCanvas from '@/components/SceneMapCanvas.vue'
+import ScenePointBar from '@/components/monitor/ScenePointBar.vue'
+import { useConsoleScene } from '@/composables/useConsoleScene'
 import SituationBanner from '@/components/monitor/SituationBanner.vue'
 import MapSelectionBar from '@/components/monitor/MapSelectionBar.vue'
 import VideoSurveillancePanel from '@/components/monitor/VideoSurveillancePanel.vue'
@@ -49,7 +52,7 @@ const coverage = ref<DetectionCoverage | null>(null)
 const stopOperation = ref<StopOperation | null>(null)
 const notice = ref('')
 const layerMenuOpen = ref(false)
-const layers = reactive({ route: true, coverage: true, semantic: false })
+const layers = reactive({ route: true, coverage: true, semantic: false, points: true })
 const otherEventsOpen = ref(false)
 const { activeAlarms, primaryAlarm, primaryAlarmId } = usePrimaryAlarm(
   computed(() => monitor.activeRobotAlarms),
@@ -69,6 +72,38 @@ let coverageTimer = 0
 let stopTimer = 0
 
 const robot = computed(() => monitor.robot)
+// WEB-R2: the console map comes from the server's per-vehicle scene view. A vehicle bound to a
+// V2 scene shows that scene (draft = marked preview); the legacy site map is shown only when the
+// server says this vehicle is on it; otherwise an explicit empty state — never the demo map.
+const consoleScene = useConsoleScene(computed(() => robot.value?.vehicle_id))
+const sceneView = computed(() => {
+  const view = consoleScene.view.value
+  return view && view.scene && view.mode !== 'NONE' ? view : null
+})
+const mapKind = computed<'scene' | 'legacy' | 'none' | 'loading'>(() => {
+  if (!robot.value) return 'legacy'
+  if (sceneView.value) return 'scene'
+  const view = consoleScene.view.value
+  if (!view) return consoleScene.error.value ? 'none' : 'loading'
+  return view.legacy_map_allowed ? 'legacy' : 'none'
+})
+const selectedScenePointId = ref<string | null>(null)
+const selectedScenePoint = computed(() =>
+  sceneView.value?.scene?.points.find((p) => p.point_id === selectedScenePointId.value),
+)
+const scenePointReason = computed(() => {
+  const view = sceneView.value
+  if (!view) return ''
+  if (view.mode !== 'LOADED') return '场景未被车端加载确认：发布/预览不是运动授权，不能前往场景点位'
+  return '场景点位导航尚未开放（REAL_CONTROL=NO-GO，SIM 任务走场景编辑器 SIM 链路）'
+})
+function selectScenePoint(id: string) {
+  selectedSlotId.value = null
+  selectedScenePointId.value = id
+}
+watch(selectedSlotId, (id) => {
+  if (id) selectedScenePointId.value = null
+})
 const selectedSlot = computed(() =>
   monitor.snapshot.parking_slots.find((item) => item.id === selectedSlotId.value),
 )
@@ -309,6 +344,7 @@ watch(
   () => robot.value?.vehicle_id,
   () => {
     selectedSlotId.value = null
+    selectedScenePointId.value = null
     stopOperation.value = null
     coverage.value = null
     void refreshCoverage()
@@ -616,14 +652,22 @@ onUnmounted(() => {
     <section class="yd-monitor-core">
       <section class="panel operations-map-panel">
         <header>
-          <div>
+          <div v-if="mapKind === 'scene' && sceneView?.scene">
+            <h2>运营地图</h2>
+            <span data-testid="scene-map-title"
+              >{{ monitor.snapshot.site?.name || '未配置场站' }} · 场景 {{ sceneView.scene.map_code }}
+              {{ sceneView.scene.version }} · rev {{ sceneView.scene.revision }}
+              <b v-if="sceneView.draft_preview" class="draft-flag">草稿预览</b></span
+            >
+          </div>
+          <div v-else>
             <h2>停车场二维地图</h2>
             <span
               >{{ monitor.snapshot.site?.name || '未配置场站' }} · 地图
-              {{ monitor.snapshot.map_version?.version || '--' }}</span
+              {{ mapKind === 'legacy' ? monitor.snapshot.map_version?.version || '--' : '--' }}</span
             >
           </div>
-          <nav class="hmi-map-tabs" aria-label="地图显示">
+          <nav v-if="mapKind === 'legacy'" class="hmi-map-tabs" aria-label="地图显示">
             <button type="button" :aria-pressed="mapMode === 'live'" @click="mapMode = 'live'">
               实时地图
             </button>
@@ -631,7 +675,7 @@ onUnmounted(() => {
               车位地图
             </button>
           </nav>
-          <div class="map-layer-control">
+          <div v-if="mapKind !== 'none' && mapKind !== 'loading'" class="map-layer-control">
             <button
               class="layer-trigger"
               type="button"
@@ -642,12 +686,44 @@ onUnmounted(() => {
             </button>
             <div v-if="layerMenuOpen" class="layer-menu">
               <label><input v-model="layers.route" type="checkbox" /><span>巡检路线</span></label>
-              <label><input v-model="layers.coverage" type="checkbox" /><span>检测范围</span></label>
-              <label><input v-model="layers.semantic" type="checkbox" /><span>语义点</span></label>
+              <label v-if="mapKind === 'legacy'"
+                ><input v-model="layers.coverage" type="checkbox" /><span>检测范围</span></label
+              >
+              <label v-if="mapKind === 'scene'"
+                ><input v-model="layers.points" type="checkbox" /><span>业务点位</span></label
+              >
+              <label v-else><input v-model="layers.semantic" type="checkbox" /><span>语义点</span></label>
             </div>
           </div>
         </header>
+        <SceneMapCanvas
+          v-if="mapKind === 'scene' && sceneView"
+          :view="sceneView"
+          :pose-state="consoleScene.poseState.value"
+          :alarms="activeAlarms"
+          :selected-point-id="selectedScenePointId"
+          :show-route="layers.route"
+          :show-points="layers.points"
+          @point-click="selectScenePoint($event.point_id)"
+        />
+        <div
+          v-else-if="mapKind === 'none' || mapKind === 'loading'"
+          class="map-canvas operations-map"
+          data-testid="scene-map-empty"
+        >
+          <div class="map-empty">
+            <template v-if="mapKind === 'loading'"><strong>正在读取车辆地图…</strong></template>
+            <template v-else-if="consoleScene.error.value"
+              ><strong>地图服务暂不可用</strong><span>不回退到示例停车场</span></template
+            >
+            <template v-else>
+              <strong>{{ robot?.vehicle_id }} 暂无匹配地图</strong>
+              <span>未绑定场景且车辆不在站点运营地图上；不显示示例停车场，不推断车辆位置</span>
+            </template>
+          </div>
+        </div>
         <MapCanvas
+          v-else
           :map-version="monitor.snapshot.map_version"
           :slots="monitor.snapshot.parking_slots"
           :inspection-points="monitor.snapshot.inspection_points"
@@ -663,8 +739,14 @@ onUnmounted(() => {
           :show-coverage="mapMode === 'live' && layers.coverage"
           @slot-click="selectedSlotId = $event.id"
         />
+        <ScenePointBar
+          v-if="mapKind === 'scene' && selectedScenePoint"
+          :point="selectedScenePoint"
+          :disabled-reason="scenePointReason"
+          @cancel="selectedScenePointId = null"
+        />
         <MapSelectionBar
-          v-if="selectedSlot"
+          v-if="mapKind === 'legacy' && selectedSlot"
           :parking-slot="selectedSlot"
           :preset="selectedPreset"
           :robot="robot"
