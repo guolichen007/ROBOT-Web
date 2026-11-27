@@ -296,8 +296,13 @@ def test_route_and_geometry_rules(client, auth, mutation, code):
 
 
 # ------------------------------------------------------------------ teach from vehicle pose
-def _set_latest(vehicle: str, **over):
+def _set_latest(vehicle: str, boot: str | None = None, **over):
+    now = datetime.now(UTC).isoformat()
     base = {
+        # WEB-R2 R2-3: teach reads the pose-specific provenance, not server_received_at
+        "pose_observed_at": now,
+        "pose_received_at": now,
+        "pose_boot_id": boot,
         "vehicle_id": vehicle,
         "x": 2.25,
         "y": -1.5,
@@ -317,7 +322,7 @@ def _set_latest(vehicle: str, **over):
     [
         ({}, "ONLINE", None),
         (
-            {"server_received_at": (datetime.now(UTC) - timedelta(seconds=5)).isoformat()},
+            {"pose_received_at": (datetime.now(UTC) - timedelta(seconds=5)).isoformat()},
             "ONLINE",
             "POSE_STALE",
         ),
@@ -328,11 +333,19 @@ def _set_latest(vehicle: str, **over):
 )
 def test_teach_uses_only_a_live_server_pose_on_the_same_nav_map(client, auth, over, online, code):
     s = _scene(client, auth)
+    # WEB-R2 R2-3: automatic teach requires the registered navigation-map identity
+    s = client.put(
+        f"/api/v1/scenes/{s['scene_id']}/nav-map-checksum",
+        json={"expected_revision": s["revision"], "map_checksum": CHECKSUM},
+        headers=auth,
+    ).json()
+    boot = str(uuid4())
     with SessionLocal.begin() as db:
         robot = db.scalar(select(Robot).where(Robot.vehicle_id == "R002"))
         previous, robot.online_state = robot.online_state, online
+        previous_boot, robot.boot_id = robot.boot_id, boot
     try:
-        _set_latest("R002", **over)
+        _set_latest("R002", boot, **over)
         body = {
             "expected_revision": s["revision"],
             "vehicle_id": "R002",
@@ -363,7 +376,8 @@ def test_teach_uses_only_a_live_server_pose_on_the_same_nav_map(client, auth, ov
             )
     finally:
         with SessionLocal.begin() as db:
-            db.scalar(select(Robot).where(Robot.vehicle_id == "R002")).online_state = previous
+            robot = db.scalar(select(Robot).where(Robot.vehicle_id == "R002"))
+            robot.online_state, robot.boot_id = previous, previous_boot
 
 
 # ------------------------------------------------------------------ atomic publish / immutability

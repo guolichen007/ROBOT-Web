@@ -823,6 +823,117 @@ class TeachIn(BaseModel):
     kind: Literal["INSPECTION", "FIRE_OPERATION", "RETURN_HOME", "WAITING", "TRANSIT"]
 
 
+TEACH_POSE_FUTURE_TOLERANCE_S = 0.5
+TEACH_OBSERVED_MAX_AGE_S = 3.0
+
+
+def _iso(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def teach_eligibility(
+    db, version: MapVersion, robot, latest: dict[str, Any], now: datetime
+) -> tuple[str | None, str, dict[str, Any] | None]:
+    """WEB-R2 R2-3: (refusal code | None, readable detail, pose). Automatic teach needs a pose the
+    server can trust: online, localised, a POSE-specific receive time <= 2 s (never the shared
+    server_received_at that any sensor sample refreshes), a vehicle observation time that is
+    neither stale nor from the future, the CURRENT boot session, and the scene's registered
+    navigation-map identity echoed by the vehicle (checksum present and equal). Anything less is
+    refused; manual coordinate editing stays available."""
+    if version.status != "DRAFT":
+        return "SCENE_NOT_DRAFT", "已发布/归档场景不可修改", None
+    if robot.online_state != "ONLINE":
+        return "POSE_NOT_LIVE", f"车辆 {robot.online_state}", None
+    if latest.get("localization_status") != "OK" or latest.get("x") is None:
+        return "POSE_NOT_LIVE", "定位不可用", None
+    received = _iso(latest.get("pose_received_at"))
+    if received is None:
+        return "POSE_PROVENANCE_MISSING", "位姿缺少专属接收时间，不能确认新鲜度", None
+    age = (now - received).total_seconds()
+    if not -TEACH_POSE_FUTURE_TOLERANCE_S <= age <= TEACH_POSE_MAX_AGE_S:
+        return "POSE_STALE", f"位姿 {age:.1f}s 前接收", None
+    observed = _iso(latest.get("pose_observed_at"))
+    if observed is None:
+        return "POSE_PROVENANCE_MISSING", "位姿缺少车端观测时间", None
+    observed_age = (now - observed).total_seconds()
+    if observed_age < -TEACH_POSE_FUTURE_TOLERANCE_S:
+        return "POSE_FROM_FUTURE", f"车端观测时间超前 {-observed_age:.1f}s", None
+    if observed_age > TEACH_OBSERVED_MAX_AGE_S:
+        return "POSE_STALE", f"车端观测 {observed_age:.1f}s 前", None
+    if robot.boot_id is None or latest.get("pose_boot_id") != robot.boot_id:
+        return "POSE_BOOT_MISMATCH", "位姿不属于车辆当前启动会话", None
+    map_row = db.get(Map, version.map_id)
+    if (latest.get("map_code"), latest.get("map_version")) != (
+        map_row.code if map_row else None,
+        version.version,
+    ):
+        return (
+            "POSE_MAP_MISMATCH",
+            f"车辆地图 {latest.get('map_code')}/{latest.get('map_version')} 与场景不一致",
+            None,
+        )
+    if not version.nav_map_checksum:
+        return (
+            "NAV_MAP_IDENTITY_NOT_REGISTERED",
+            "场景未登记车端导航地图校验和，不能自动示教（可人工编辑坐标）",
+            None,
+        )
+    if not latest.get("map_checksum"):
+        return "POSE_MAP_UNVERIFIED", "车辆未上报导航地图校验和", None
+    if latest.get("map_checksum") != version.nav_map_checksum:
+        return "POSE_MAP_MISMATCH", "导航地图校验和不一致", None
+    try:
+        x, y, theta = float(latest["x"]), float(latest["y"]), float(latest["theta"])
+    except (KeyError, TypeError, ValueError):
+        return "POSE_NOT_LIVE", "位姿字段缺失", None
+    yaw = math.atan2(math.sin(theta), math.cos(theta))
+    if not all(map(math.isfinite, (x, y, yaw))):
+        return "POSE_NOT_LIVE", "位姿非有限数", None
+    return (
+        None,
+        "可示教",
+        {
+            "x": x,
+            "y": y,
+            "yaw": yaw,
+            "observed_at": observed.isoformat(),
+            "received_at": received.isoformat(),
+            "boot_id": robot.boot_id,
+            "source": latest.get("pose_source"),
+        },
+    )
+
+
+def _latest_pose(robot) -> dict[str, Any]:
+    from app.core.events import get_redis
+
+    raw = get_redis().get(f"robot:{robot.vehicle_id}:latest")
+    return json.loads(raw) if raw else {}
+
+
+@router.get("/{scene_id}/teach-eligibility")
+def teach_check(
+    scene_id: str,
+    vehicle_id: str,
+    db: DbSession,
+    auth: AuthContext = Depends(require_permission("map.edit")),
+) -> dict:
+    """Read-only pre-check of 当前位置示教 (same rules as POST /teach; writes nothing)."""
+    from app.modules.robots.router import find_robot
+
+    version = _v2(db, scene_id)
+    robot = find_robot(db, vehicle_id, auth)
+    latest = _latest_pose(robot)
+    code, detail, pose = teach_eligibility(db, version, robot, latest, datetime.now(UTC))
+    return {"eligible": code is None, "code": code, "detail": detail, "pose": pose}
+
+
 @router.post("/{scene_id}/teach")
 def teach_point(
     scene_id: str,
@@ -832,47 +943,17 @@ def teach_point(
     auth: AuthContext = Depends(require_permission("map.edit")),
 ) -> dict:
     """当前位置示教: the SERVER reads the vehicle's live pose (never the browser's numbers).
-    Only a fresh, localised pose on THIS scene's nav map is accepted; read-only on the vehicle."""
-    from app.core.events import get_redis
+    Only a trusted pose (teach_eligibility) is accepted; read-only on the vehicle."""
     from app.modules.robots.router import find_robot
 
     version = _v2(db, scene_id)
-    if version.status != "DRAFT":
-        raise PlatformError("SCENE_NOT_DRAFT", "已发布/归档场景不可修改", status_code=409)
     robot = find_robot(db, payload.vehicle_id, auth)
-    raw = get_redis().get(f"robot:{robot.vehicle_id}:latest")
-    latest = json.loads(raw) if raw else {}
-    if robot.online_state != "ONLINE":
-        raise PlatformError("POSE_NOT_LIVE", f"车辆 {robot.online_state}", status_code=409)
-    if latest.get("localization_status") != "OK" or latest.get("x") is None:
-        raise PlatformError("POSE_NOT_LIVE", "定位不可用", status_code=409)
-    received = latest.get("server_received_at")
-    age = (
-        (datetime.now(UTC) - datetime.fromisoformat(received)).total_seconds()
-        if received
-        else math.inf
-    )
-    if not 0 <= age <= TEACH_POSE_MAX_AGE_S:
-        raise PlatformError("POSE_STALE", f"位姿 {age:.1f}s 前", status_code=409)
-    map_row = db.get(Map, version.map_id)
-    if (latest.get("map_code"), latest.get("map_version")) != (
-        map_row.code if map_row else None,
-        version.version,
-    ):
-        raise PlatformError(
-            "POSE_MAP_MISMATCH",
-            f"车辆地图 {latest.get('map_code')}/{latest.get('map_version')} 与场景不一致",
-            status_code=409,
-        )
-    if version.nav_map_checksum and latest.get("map_checksum") not in (
-        None,
-        version.nav_map_checksum,
-    ):
-        raise PlatformError("POSE_MAP_MISMATCH", "导航地图校验和不一致", status_code=409)
-    x, y = float(latest["x"]), float(latest["y"])
-    yaw = math.atan2(math.sin(float(latest["theta"])), math.cos(float(latest["theta"])))
-    if not all(map(math.isfinite, (x, y, yaw))):
-        raise PlatformError("POSE_NOT_LIVE", "位姿非有限数", status_code=409)
+    latest = _latest_pose(robot)
+    code, detail, pose = teach_eligibility(db, version, robot, latest, datetime.now(UTC))
+    if code is not None or pose is None:
+        raise PlatformError(code or "POSE_NOT_LIVE", detail, status_code=409)
+    x, y, yaw = pose["x"], pose["y"], pose["yaw"]
+    received = pose["received_at"]
     if db.scalar(
         select(ScenePoint.id).where(
             ScenePoint.map_version_id == scene_id, ScenePoint.code == payload.code
@@ -910,6 +991,8 @@ def teach_point(
             "boot_id": latest.get("boot_id"),
             "pose": {"x": x, "y": y, "yaw": yaw},
             "pose_received_at": received,
+            "pose_observed_at": pose["observed_at"],
+            "pose_source": pose["source"],
         },
         **request_meta(request),
     )
