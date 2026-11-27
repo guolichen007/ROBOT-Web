@@ -157,6 +157,7 @@ export const reasonCodeLabel = (v?: string): string =>
     READINESS_VEHICLE_MISMATCH: '控制资格不属于当前车辆',
     READINESS_BOOT_MISMATCH: '车辆已重启，控制资格作废',
     READINESS_NOT_AUTHORITATIVE: '控制资格来源不是服务端权威',
+    READINESS_CLOCK_INVALID: '控制资格时间异常（来自未来），不可用',
     PATROL_NOT_PAUSED: '巡检未处于暂停状态',
     NO_RESUMABLE_PATROL: '没有可继续的巡检',
     NO_TARGET_SELECTED: '请先在地图或下拉框选择目标车位',

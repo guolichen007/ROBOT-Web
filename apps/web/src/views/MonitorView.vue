@@ -305,7 +305,9 @@ function friendlyError(reason: unknown): string {
 }
 // 每个命令用自己的服务器 readiness 做二次防护；reason 只负责展示，不再作为统一真值。
 function requireControl(ready: boolean, label: string): boolean {
-  if (ready) return true
+  // WEB-R2 R2-3: re-evaluate expiry on the click itself (a stale computed never admits)
+  ops.tick()
+  if (ready && !ops.failure.value) return true
   toast(dockReason.value || `${label}未就绪`)
   return false
 }

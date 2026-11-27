@@ -18,6 +18,7 @@ export type ReadinessFailure =
   | 'READINESS_VEHICLE_MISMATCH'
   | 'READINESS_BOOT_MISMATCH'
   | 'READINESS_NOT_AUTHORITATIVE'
+  | 'READINESS_CLOCK_INVALID'
 
 /**
  * WEB-R1C: the console's SINGLE control authority = server OperationReadiness.
@@ -47,6 +48,11 @@ export function useOperationReadiness(
   let timer = 0
   /** local upper bound on how long any answer is trusted, whatever valid_until says */
   const MAX_LOCAL_AGE_MS = 3000
+  /**
+   * WEB-R2 R2-3: an answer evaluated further in the future than this (relative to the moment the
+   * request was sent) is a broken clock / replay, never a usable authority.
+   */
+  const MAX_FUTURE_SKEW_MS = 30_000
 
   const permissionKey = computed(() => [...(auth.user?.permissions ?? [])].sort().join(','))
   const scopeKey = computed(
@@ -67,6 +73,9 @@ export function useOperationReadiness(
     if (!vid) return
     const mine = generation
     const seq = ++requestSeq
+    // WEB-R2 R2-3: the answer's age is measured from when it was REQUESTED — a reply that was
+    // slow on the wire (or delivered late) is never treated as fresher than it is
+    const sentAt = clock()
     try {
       const { data } = await api.get<OperationReadiness>(`/robots/${vid}/operation-readiness`)
       // late / superseded: another vehicle, boot or permission scope, or an older overlapping poll
@@ -74,8 +83,8 @@ export function useOperationReadiness(
       appliedSeq = seq
       if (!data || typeof data !== 'object' || !data.actions) throw new Error('READINESS_UNAVAILABLE')
       latest.value = data
-      receivedAt.value = clock()
-      now.value = receivedAt.value
+      receivedAt.value = sentAt
+      now.value = clock()
       failed.value = ''
     } catch {
       if (mine !== generation || seq < appliedSeq - 1) return
@@ -96,9 +105,12 @@ export function useOperationReadiness(
     { immediate: true },
   )
   timer = window.setInterval(() => void poll(), intervalMs)
+  // the validity window elapses between polls too (a throttled / failing poll never extends it)
+  const ticker = window.setInterval(() => (now.value = clock()), 250)
   onUnmounted(() => {
     generation += 1
     window.clearInterval(timer)
+    window.clearInterval(ticker)
   })
 
   const failure = computed<ReadinessFailure | null>(() => {
@@ -112,6 +124,8 @@ export function useOperationReadiness(
     const evaluated = Date.parse(r.evaluated_at)
     if (!Number.isFinite(validUntil) || !Number.isFinite(evaluated) || validUntil <= evaluated)
       return 'READINESS_EXPIRED'
+    // abnormal future evaluation time (broken server clock / replayed answer): never usable
+    if (evaluated - receivedAt.value > MAX_FUTURE_SKEW_MS) return 'READINESS_CLOCK_INVALID'
     // server validity window, measured on the local clock from the receive time (immune to a
     // skewed client clock), and additionally against wall-clock valid_until
     const window = validUntil - evaluated
@@ -145,9 +159,14 @@ export function useOperationReadiness(
       labels: codes.map((code) => reasonCodeLabel(code) || code),
     }
   }
-  /** test/diagnostic hook: advance the local clock used for expiry */
+  /** advance the local clock used for expiry (call right before acting on a decision) */
   function tick(): void {
     now.value = clock()
   }
-  return { readiness: latest, authority, failure, allowed, reasons, state, tick, poll }
+  /** WEB-R2 R2-3: decision evaluated on the CURRENT clock — use at the moment of a click. */
+  function allowedNow(action: string): boolean {
+    tick()
+    return allowed(action)
+  }
+  return { readiness: latest, authority, failure, allowed, allowedNow, reasons, state, tick, poll }
 }
