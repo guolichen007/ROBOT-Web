@@ -229,6 +229,17 @@ export async function teachPoint(
   return (await api.post(`/scenes/${id}/teach`, { expected_revision: rev, ...body })).data
 }
 
+/** WEB-R2: read-only pre-check of 当前位置示教 (same server rules as teachPoint, writes nothing). */
+export interface TeachEligibility {
+  eligible: boolean
+  code: string | null
+  detail: string
+  pose: { x: number; y: number; yaw: number; observed_at: string; received_at: string } | null
+}
+export async function teachEligibility(id: string, vehicleId: string): Promise<TeachEligibility> {
+  return (await api.get(`/scenes/${id}/teach-eligibility`, { params: { vehicle_id: vehicleId } })).data
+}
+
 /** Machine code of an API error, e.g. REVISION_CONFLICT; '' when absent. */
 export function apiErrorCode(error: unknown): string {
   const e = error as { response?: { data?: { error?: { code?: string } } } }

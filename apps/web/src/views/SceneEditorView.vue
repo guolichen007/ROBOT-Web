@@ -141,12 +141,56 @@
           </div>
           <div v-for="r in editor.scene.routes" :key="r.route_id" class="se-item static">
             {{ r.code }} · {{ r.point_refs.length }} 点
-            <button type="button" class="link" @click="act(() => editor!.reverseRoute(r.route_id))">
+            <button
+              type="button"
+              class="link"
+              :data-testid="`se-reverse-${r.code}`"
+              @click="act(() => editor!.reverseRoute(r.route_id))"
+            >
               反向
+            </button>
+            <button
+              type="button"
+              class="link"
+              :disabled="!selected"
+              :data-testid="`se-append-${r.code}`"
+              @click="act(() => editor!.appendToRoute(r.route_id, selected!.point_id))"
+            >
+              追加选中点
             </button>
             <ol class="se-waypoints" :data-testid="`se-route-${r.code}`">
               <li v-for="(ref, i) in r.point_refs" :key="i">
                 {{ pointCode(ref) }}
+                <button
+                  type="button"
+                  class="link"
+                  :disabled="i === 0"
+                  :data-testid="`se-up-${r.code}-${i}`"
+                  aria-label="上移"
+                  @click="act(() => editor!.moveRouteRef(r.route_id, i, i - 1))"
+                >
+                  ↑
+                </button>
+                <button
+                  type="button"
+                  class="link"
+                  :disabled="i === r.point_refs.length - 1"
+                  :data-testid="`se-down-${r.code}-${i}`"
+                  aria-label="下移"
+                  @click="act(() => editor!.moveRouteRef(r.route_id, i, i + 1))"
+                >
+                  ↓
+                </button>
+                <button
+                  type="button"
+                  class="link"
+                  :disabled="r.point_refs.length <= 2"
+                  :data-testid="`se-remove-${r.code}-${i}`"
+                  aria-label="移出路线"
+                  @click="act(() => editor!.removeRouteRef(r.route_id, i))"
+                >
+                  ✕
+                </button>
                 <button
                   type="button"
                   class="link"
@@ -199,14 +243,31 @@
           /></label>
           <button
             type="button"
-            :disabled="!sceneId || busy || editor.dirty"
+            :disabled="!sceneId || busy || !teachVehicle.trim()"
+            data-testid="se-teach-check"
+            @click="checkTeach"
+          >
+            检查示教资格
+          </button>
+          <p
+            v-if="teachCheck"
+            class="se-meta"
+            :class="teachCheck.eligible ? 'ok' : 'warn'"
+            data-testid="se-teach-result"
+          >
+            {{ teachCheck.eligible ? '可示教' : `不可示教：${teachCheck.code}` }} · {{ teachCheck.detail }}
+          </p>
+          <button
+            type="button"
+            :disabled="!sceneId || busy || editor.dirty || !teachCheck?.eligible"
             data-testid="se-teach-go"
             @click="teach"
           >
             以车辆实时位姿建巡检点
           </button>
           <p class="se-meta">
-            服务端读取车辆实时位姿（在线、定位 OK、≤2 s、同一导航地图），不使用浏览器坐标。
+            服务端读取车辆实时位姿：在线、定位 OK、位姿接收 ≤2 s 且车端观测时间可信、当前启动会话、
+            场景已登记且车辆上报一致的导航地图校验和；不使用浏览器坐标。不满足时仍可人工编辑坐标。
           </p>
         </div>
         <div class="se-group" data-testid="se-checksum">
@@ -221,6 +282,19 @@
             登记
           </button>
         </div>
+        <div class="se-group" data-testid="se-console">
+          <div class="se-group-head"><span>首页显示（不是加载/授权）</span></div>
+          <input v-model="consoleVehicle" data-testid="se-console-vehicle" placeholder="vehicle_id" />
+          <button
+            type="button"
+            :disabled="!sceneId || busy || !consoleVehicle.trim()"
+            data-testid="se-console-bind"
+            @click="bindConsole"
+          >
+            设为该车首页场景
+          </button>
+          <p v-if="consoleState" class="se-meta" data-testid="se-console-state">{{ consoleState }}</p>
+        </div>
       </aside>
 
       <div ref="canvasHost" class="se-canvas" data-testid="se-canvas">
@@ -228,9 +302,11 @@
           :width="vp.width"
           :height="vp.height"
           @click="onCanvasClick"
+          @pointerdown="startPan"
           @pointermove="onMove"
           @pointerup="endDrag"
           @pointerleave="endDrag"
+          @wheel.prevent="onWheel"
         >
           <image
             v-if="preview"
@@ -282,6 +358,21 @@
           </g>
         </svg>
         <div class="se-cursor num" aria-live="polite">{{ cursorText }}</div>
+        <div class="se-tools">
+          <button
+            v-for="l in layerOptions"
+            :key="l.kind"
+            type="button"
+            :class="{ active: baseKind === l.kind }"
+            :data-testid="`se-layer-${l.kind}`"
+            @click="setBase(l.kind)"
+          >
+            {{ l.label }}
+          </button>
+          <button type="button" data-testid="se-zoom-in" aria-label="放大" @click="zoomBy(1.25)">＋</button>
+          <button type="button" data-testid="se-zoom-out" aria-label="缩小" @click="zoomBy(0.8)">－</button>
+          <button type="button" data-testid="se-zoom-reset" aria-label="全图" @click="zoomReset">全图</button>
+        </div>
       </div>
 
       <aside class="se-inspector" aria-label="属性检查器" data-testid="se-inspector">
@@ -390,6 +481,10 @@ import { useRoute, useRouter } from 'vue-router'
 import { api } from '@/lib/api'
 import {
   apiErrorCode,
+  bindConsoleScene,
+  teachEligibility,
+  type TeachEligibility,
+  fetchLayerUrl,
   importScene,
   listScenes,
   loadNavImage,
@@ -430,6 +525,30 @@ const busy = ref(false)
 const scenes = ref<SceneListItem[]>([])
 const digest = ref<string | null>(null)
 const teachVehicle = ref('')
+const consoleVehicle = ref('R002')
+const teachCheck = ref<TeachEligibility | null>(null)
+async function checkTeach(): Promise<void> {
+  if (!sceneId.value) return
+  try {
+    teachCheck.value = await teachEligibility(sceneId.value, teachVehicle.value.trim())
+  } catch (err) {
+    teachCheck.value = null
+    error.value = `示教资格检查失败：${apiErrorCode(err) || (err as Error).message}`
+  }
+}
+const consoleState = ref('')
+// WEB-R2: the editor shows the same server-verified display layer as the console home page
+const currentScene = shallowRef<ServerScene | null>(null)
+const baseKind = ref<'OPERATIONAL' | 'RAW' | 'NAV'>('NAV')
+let navPreview = ''
+const layerOptions = computed(() => {
+  const layers = currentScene.value?.display_layers ?? []
+  const out: { kind: 'OPERATIONAL' | 'RAW' | 'NAV'; label: string }[] = []
+  if (layers.some((l) => l.kind === 'OPERATIONAL')) out.push({ kind: 'OPERATIONAL', label: '运营图' })
+  if (layers.some((l) => l.kind === 'RAW')) out.push({ kind: 'RAW', label: '原始图' })
+  if (!out.length) out.push({ kind: 'NAV', label: '导航栅格' })
+  return out
+})
 const checksumInput = ref('')
 
 const kindLabel: Record<PointKind, string> = {
@@ -538,16 +657,95 @@ const imgBox = computed(() => {
   }
 })
 
+/** pointer -> SVG user space via the inverse screen CTM (no manual DOM offsets) -> world */
+function svgXY(e: MouseEvent): Point {
+  const el = (e.currentTarget as Element).closest('svg') as SVGSVGElement | null
+  const ctm = el?.getScreenCTM()
+  if (!el || !ctm) {
+    const rect = (e.currentTarget as SVGElement).getBoundingClientRect()
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top }
+  }
+  const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(ctm.inverse())
+  return { x: p.x, y: p.y }
+}
 function eventWorld(e: MouseEvent): Point {
-  const rect = (e.currentTarget as SVGElement).getBoundingClientRect()
-  return adapter.screenToWorld({ x: e.clientX - rect.left, y: e.clientY - rect.top })
+  return adapter.screenToWorld(svgXY(e))
+}
+let pan: { x: number; y: number; moved: boolean } | null = null
+let suppressClick = false
+function startPan(e: PointerEvent): void {
+  if (addKind.value || dragId.value || e.button !== 0) return
+  const at = svgXY(e)
+  pan = { x: at.x, y: at.y, moved: false }
+}
+function zoomBy(factor: number, at?: Point): void {
+  const anchor = at ?? { x: vp.width / 2, y: vp.height / 2 }
+  const world = adapter.screenToWorld(anchor)
+  adapter.setZoom(adapter.getZoom() * factor)
+  const after = adapter.worldToScreen(world)
+  adapter.panBy(anchor.x - after.x, anchor.y - after.y)
+  triggerRef(editor)
+}
+function zoomReset(): void {
+  adapter.reset()
+  triggerRef(editor)
+}
+function onWheel(e: WheelEvent): void {
+  zoomBy(e.deltaY < 0 ? 1.2 : 1 / 1.2, svgXY(e))
+}
+async function setBase(kind: 'OPERATIONAL' | 'RAW' | 'NAV'): Promise<void> {
+  baseKind.value = kind
+  const s = currentScene.value
+  const layer = s?.display_layers?.find((l) => l.kind === kind)
+  if (!s || !layer) {
+    preview.value = navPreview
+    return
+  }
+  try {
+    const url = await fetchLayerUrl(s.scene_id, layer)
+    if (currentScene.value?.scene_id === s.scene_id && baseKind.value === kind) preview.value = url
+  } catch {
+    error.value = '展示底图加载失败'
+  }
+}
+async function bindConsole(): Promise<void> {
+  if (!sceneId.value) return
+  busy.value = true
+  try {
+    const v = await bindConsoleScene(sceneId.value, consoleVehicle.value.trim())
+    const label: Record<string, string> = {
+      LOADED: '车端已加载确认',
+      BOUND_PUBLISHED: '已发布 · 未加载',
+      BOUND_DRAFT_PREVIEW: '草稿预览（不可用于任务）',
+      BOUND_ARCHIVED: '已归档',
+      NONE: '未绑定',
+    }
+    consoleState.value = `${v.vehicle_id} 首页：${label[v.mode] ?? v.mode} · 地图身份 ${v.map_identity.state}`
+    error.value = ''
+  } catch (err) {
+    error.value = `设为首页场景被拒绝：${apiErrorCode(err) || (err as Error).message}`
+  } finally {
+    busy.value = false
+  }
 }
 function onMove(e: PointerEvent): void {
+  if (pan) {
+    const at = svgXY(e)
+    if (Math.hypot(at.x - pan.x, at.y - pan.y) > 3) pan.moved = true
+    if (pan.moved) {
+      adapter.panBy(at.x - pan.x, at.y - pan.y)
+      pan.x = at.x
+      pan.y = at.y
+      triggerRef(editor)
+    }
+  }
   cursor.value = eventWorld(e)
   if (dragId.value) dragPos.value = { x: round(cursor.value.x), y: round(cursor.value.y) }
 }
 /** Drag shows a ghost and commits ONE undo step on release. */
 function endDrag(): void {
+  if (pan?.moved) suppressClick = true
+  pan = null
   const id = dragId.value
   const pos = dragPos.value
   dragId.value = null
@@ -565,6 +763,10 @@ function round(v: number): number {
   return Math.round(v * 1000) / 1000
 }
 function onCanvasClick(e: MouseEvent): void {
+  if (suppressClick) {
+    suppressClick = false
+    return
+  }
   if (!editor.value || !addKind.value) return
   const w = eventWorld(e)
   const kind = addKind.value
@@ -717,9 +919,18 @@ async function onImport(e: Event): Promise<void> {
 
 async function openServerScene(id: string, localImage?: File): Promise<void> {
   const s = await loadScene(id)
-  const bytes = localImage ? new Uint8Array(await localImage.arrayBuffer()) : await loadNavImage(s)
-  const name = localImage?.name ?? (bytes[0] === 0x89 ? 'nav.png' : 'nav.pgm')
-  const raster = parseRaster(name, bytes)
+  const layers = s.display_layers ?? []
+  const hasLayer = layers.length > 0 && !localImage
+  // with a verified display layer the 4 MB navigation raster is not downloaded/decoded at all
+  const bytes = hasLayer
+    ? null
+    : localImage
+      ? new Uint8Array(await localImage.arrayBuffer())
+      : await loadNavImage(s)
+  const name = localImage?.name ?? (bytes && bytes[0] === 0x89 ? 'nav.png' : 'nav.pgm')
+  const raster: RasterInfo = bytes
+    ? parseRaster(name, bytes)
+    : { format: 'pgm', width: s.nav_map.width_px, height: s.nav_map.height_px }
   const m: NavMapMeta = {
     image: name,
     resolution: s.nav_map.resolution_m_per_px,
@@ -734,7 +945,11 @@ async function openServerScene(id: string, localImage?: File): Promise<void> {
   grid.value = g
   adapter.setMap(g.geometry())
   adapter.reset()
-  preview.value = await rasterPreview(raster, localImage ?? new File([new Uint8Array(bytes)], name))
+  navPreview = bytes ? await rasterPreview(raster, localImage ?? new File([new Uint8Array(bytes)], name)) : ''
+  currentScene.value = s
+  preview.value = navPreview
+  baseKind.value = 'NAV'
+  if (hasLayer) await setBase(layers.some((l) => l.kind === 'OPERATIONAL') ? 'OPERATIONAL' : 'RAW')
   applyServer(s)
   sceneId.value = s.scene_id
   selectedId.value = null
@@ -765,6 +980,7 @@ function pointCode(id: string): string {
   return editor.value?.scene.points.find((p) => p.point_id === id)?.code ?? '?'
 }
 function applyServer(s: ServerScene): void {
+  if (currentScene.value?.scene_id === s.scene_id) currentScene.value = s
   const g = grid.value ?? undefined
   editor.value = new SceneEditor(toEditorState(s), g)
   serverRevision.value = s.revision
@@ -1028,6 +1244,10 @@ input:focus-visible {
 }
 .se-item.static {
   cursor: default;
+  flex-wrap: wrap;
+}
+.se-item.static > .se-waypoints {
+  flex-basis: 100%;
 }
 .se-item .link {
   border: 0;
@@ -1053,6 +1273,24 @@ input:focus-visible {
 .se-canvas image,
 .se-point line,
 .se-point text,
+.se-tools {
+  position: absolute;
+  right: 10px;
+  top: 10px;
+  display: flex;
+  gap: 4px;
+}
+.se-tools button {
+  padding: 3px 8px;
+  border: 1px solid var(--yd-border-strong);
+  border-radius: 6px;
+  background: #fff;
+  font-size: 12px;
+}
+.se-tools button.active {
+  color: var(--yd-primary);
+  background: var(--yd-primary-soft);
+}
 .se-route {
   pointer-events: none;
 }
@@ -1139,6 +1377,12 @@ input:focus-visible {
   font-size: 12px;
   color: var(--yd-text-2);
 }
+.se-meta.ok {
+  color: #0f7a4b;
+}
+.se-meta.warn {
+  color: #9a5a00;
+}
 .se-meta-list {
   display: grid;
   grid-template-columns: auto 1fr;
@@ -1189,8 +1433,21 @@ input:focus-visible {
 }
 .se-waypoints {
   margin: 4px 0 0;
-  padding-left: 18px;
+  padding-left: 22px;
   font-size: 12px;
+}
+.se-waypoints li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  line-height: 22px;
+}
+.se-waypoints li > button:first-of-type {
+  margin-left: auto;
+}
+.se-waypoints .link:disabled {
+  color: var(--yd-text-3);
+  cursor: not-allowed;
 }
 .se-waypoints button[aria-pressed='true'] {
   color: var(--yd-danger);
