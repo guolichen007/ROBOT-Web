@@ -35,6 +35,7 @@ def main() -> None:
         f"firebot_rev8_{suffix}": "20260902_0008",
         f"firebot_rev10_{suffix}": "20261122_0010",
         f"firebot_rev11_{suffix}": "20261127_0011",
+        f"firebot_rev12_{suffix}": "20261127_0012",
     }
     try:
         with admin.connect() as connection:
@@ -48,7 +49,7 @@ def main() -> None:
             engine = create_engine(url)
             with engine.connect() as connection:
                 revision = connection.scalar(text("SELECT version_num FROM alembic_version"))
-                assert revision == "20261127_0012", (name, revision)
+                assert revision == "20261127_0013", (name, revision)
                 legacy = connection.scalar(
                     text("SELECT count(*) FROM map_versions WHERE storage_version <> 1")
                 )
@@ -73,6 +74,8 @@ def main() -> None:
                     "scene_route_corridors",
                     "scene_load_requests",
                     "scene_load_receipts",
+                    "scene_display_layers",
+                    "robot_console_scenes",
                 ):
                     exists = connection.scalar(
                         text("SELECT to_regclass(:table_name)"), {"table_name": table}

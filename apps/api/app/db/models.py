@@ -387,6 +387,44 @@ class SceneLoadReceiptRow(Base):
     payload_json: Mapped[dict[str, Any]] = mapped_column(JsonType)
 
 
+class SceneDisplayLayer(Base):
+    """WEB-R2 0013: verified presentation layer (OPERATIONAL / RAW) of one scene version."""
+
+    __tablename__ = "scene_display_layers"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_str)
+    map_version_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("map_versions.id", ondelete="CASCADE")
+    )
+    kind: Mapped[str] = mapped_column(String(16))
+    asset_id: Mapped[str] = mapped_column(String(36), ForeignKey("assets.id"))
+    sha256: Mapped[str] = mapped_column(String(64))
+    width_px: Mapped[int] = mapped_column(Integer)
+    height_px: Mapped[int] = mapped_column(Integer)
+    nav_image_sha256: Mapped[str] = mapped_column(String(64))
+    palette_json: Mapped[dict[str, Any]] = mapped_column(JsonType)
+    class_counts_json: Mapped[dict[str, Any]] = mapped_column(JsonType)
+    source_note: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_by: Mapped[str] = mapped_column(String(36), ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    __table_args__ = (
+        UniqueConstraint("map_version_id", "kind", name="uq_scene_display_layers_kind"),
+    )
+
+
+class RobotConsoleScene(Base):
+    """WEB-R2 0013: which V2 scene the console shows for a vehicle (display only)."""
+
+    __tablename__ = "robot_console_scenes"
+    robot_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("robots.id", ondelete="CASCADE"), primary_key=True
+    )
+    map_version_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("map_versions.id", ondelete="CASCADE")
+    )
+    bound_by: Mapped[str] = mapped_column(String(36), ForeignKey("users.id"))
+    bound_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class InspectionPoint(Base):
     __tablename__ = "inspection_points"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_str)

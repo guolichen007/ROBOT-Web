@@ -273,7 +273,15 @@ def scene_payload(db, version: MapVersion) -> dict[str, Any]:
             }
             for r in routes
         ],
+        # WEB-R2: verified presentation layers (never part of the manifest / digest)
+        "display_layers": _display_layers(db, version.id),
     }
+
+
+def _display_layers(db, version_id: str) -> list[dict[str, Any]]:
+    from app.modules.scenes.console import display_layers
+
+    return display_layers(db, version_id)
 
 
 def _store_asset(
