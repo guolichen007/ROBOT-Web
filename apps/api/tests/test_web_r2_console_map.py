@@ -475,3 +475,37 @@ def test_real_corp_operational_and_raw_layers_verify_against_corp_pgm(client, au
     s2 = _layer(client, auth, s["scene_id"], "OPERATIONAL", soft.read_bytes())
     # the softened art preview recolours known-free cells: it is not the classification
     assert s2.status_code == 422
+
+
+# ------------------------------------------------------------------ R2-4 SIM / REAL isolation
+def test_sim_and_real_vehicle_views_never_mix_identity_or_pose(client, auth):
+    sim = "firebot-sim-r002-01"
+    with SessionLocal.begin() as db:
+        r002 = db.scalar(select(Robot).where(Robot.vehicle_id == "R002"))
+        robot = db.scalar(select(Robot).where(Robot.vehicle_id == sim))
+        created = robot is None
+        if created:
+            robot = Robot(vehicle_id=sim, site_id=r002.site_id, name="SIM R002")
+            db.add(robot)
+    try:
+        s = _scene(client, auth)
+        for vid in ("R002", sim):
+            assert _bind(client, auth, s["scene_id"], vid).status_code == 200
+        _robot(sim)
+        _robot("R002")
+        # only the SIM vehicle reports a pose on this map
+        _latest(sim, map_code=s["map_code"], map_version="r2-1", map_checksum=CHECKSUM)
+        get_redis().delete("robot:R002:latest")
+        sim_view = client.get(f"/api/v1/scenes/console/{sim}", headers=auth).json()
+        real_view = client.get("/api/v1/scenes/console/R002", headers=auth).json()
+        assert (sim_view["environment"], real_view["environment"]) == ("SIM", "REAL")
+        assert sim_view["pose"]["state"] == "LIVE" and sim_view["map_identity"]["state"] == "MATCH"
+        # the REAL vehicle never borrows the SIM vehicle's pose or identity
+        assert real_view["pose"]["x"] is None and real_view["pose"]["state"] == "UNKNOWN"
+        assert real_view["map_identity"]["state"] == "UNKNOWN"
+        assert real_view["map_identity"]["vehicle"]["map_checksum"] is None
+    finally:
+        with SessionLocal.begin() as db:
+            db.execute(delete(RobotConsoleScene))
+            if created:
+                db.execute(delete(Robot).where(Robot.vehicle_id == sim))
