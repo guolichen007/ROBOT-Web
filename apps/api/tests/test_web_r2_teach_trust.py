@@ -67,6 +67,7 @@ def _latest(vehicle: str, boot: str, **over) -> None:
         "pose_observed_at": now,
         "pose_received_at": now,
         "pose_boot_id": boot,
+        "frame_id": "map",
         "server_received_at": now,
     }
     get_redis().set(f"robot:{vehicle}:latest", json.dumps({**base, **over}))
@@ -90,6 +91,9 @@ def _ago(seconds: float) -> str:
         # OWNER repro: identity registered, vehicle checksum missing -> refused
         ({"map_checksum": None}, CHECKSUM, "POSE_MAP_UNVERIFIED"),
         ({"map_checksum": "other"}, CHECKSUM, "POSE_MAP_MISMATCH"),
+        # WEB-R3 D: other nav-map version string, same code + checksum -> still eligible
+        ({"map_version": "nav-v7"}, CHECKSUM, None),
+        ({"frame_id": "odom"}, CHECKSUM, "POSE_FRAME_NOT_MAP"),
         # no registered identity at all -> automatic teach is not trustworthy
         ({}, None, "NAV_MAP_IDENTITY_NOT_REGISTERED"),
     ],

@@ -290,6 +290,7 @@ def _latest(vehicle: str, **over) -> None:
         "pose_received_at": now.isoformat(),
         "pose_boot_id": boot,
         "pose_source": "MOCK:location",
+        "frame_id": "map",
         "server_received_at": now.isoformat(),
     }
     get_redis().set(f"robot:{vehicle}:latest", json.dumps({**base, **over}))
@@ -386,9 +387,19 @@ def test_binding_rules(client, auth):
     ("over", "online", "identity", "state", "coords"),
     [
         ({}, "ONLINE", "MATCH", "LIVE", True),
-        ({"map_checksum": None}, "ONLINE", "UNVERIFIED", "LIVE", True),
+        # WEB-R3 D: the vehicle's nav-map version is not the business scene version — same
+        # map_code + checksum with another version string is the SAME navigation map
+        ({"map_version": "nav-v1"}, "ONLINE", "MATCH", "LIVE", True),
+        # WEB-R3 E: an unverified identity is a marked preview, never LIVE
+        ({"map_checksum": None}, "ONLINE", "UNVERIFIED", "UNVERIFIED", True),
         ({"map_checksum": "other-checksum"}, "ONLINE", "MISMATCH", "HIDDEN", False),
-        ({"map_version": "r2-9"}, "ONLINE", "MISMATCH", "HIDDEN", False),
+        ({"map_code": "other-map"}, "ONLINE", "MISMATCH", "HIDDEN", False),
+        # WEB-R3 E: freshly received but observed 24 h ago -> STALE
+        ({"_observed_age": 86400}, "ONLINE", "MATCH", "STALE", True),
+        # WEB-R3 E: heading missing -> UNKNOWN (no coordinates)
+        ({"theta": None}, "ONLINE", "MATCH", "UNKNOWN", False),
+        # WEB-R3 E: a pose in frame odom is never drawn as a map position
+        ({"frame_id": "odom"}, "ONLINE", "MATCH", "HIDDEN", False),
         ({"map_code": None}, "ONLINE", "UNKNOWN", "HIDDEN", False),
         ({"x": None, "y": None}, "ONLINE", "MATCH", "UNKNOWN", False),
         ({"pose_received_at": None}, "ONLINE", "MATCH", "UNKNOWN", False),
@@ -411,6 +422,8 @@ def test_pose_is_live_only_when_fresh_same_boot_and_same_map(
     if "_age" in over:
         old = (now - timedelta(seconds=over.pop("_age"))).isoformat()
         over.update(pose_received_at=old, pose_observed_at=old)
+    if "_observed_age" in over:
+        over["pose_observed_at"] = (now - timedelta(seconds=over.pop("_observed_age"))).isoformat()
     if "_future" in over:
         over["pose_observed_at"] = (now + timedelta(seconds=over.pop("_future"))).isoformat()
     _latest(

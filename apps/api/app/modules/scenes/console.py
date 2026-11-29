@@ -34,13 +34,12 @@ from app.db.models import (
     SceneDisplayLayer,
     Site,
 )
-from app.modules.scenes import display
+from app.modules.scenes import display, pose_quality
 from app.modules.scenes.navmap import NavMapError
 from app.modules.scenes.router import _store_asset, _v2, scene_payload
 
 router = APIRouter(prefix="/api/v1/scenes", tags=["scenes"])
 POSE_STALE_DEFAULT_S = 3.0
-POSE_FUTURE_TOLERANCE_S = 1.0
 
 
 def _asset_bytes(asset: Asset | None, code: str) -> bytes:
@@ -243,7 +242,7 @@ def bind_console_scene(
         **request_meta(request),
     )
     db.commit()
-    return console_view(db, robot)
+    return console_view(db, robot, permissions=set(auth.permissions))
 
 
 @router.delete("/console/{vehicle_id}/binding")
@@ -270,7 +269,7 @@ def unbind_console_scene(
         )
         db.delete(row)
         db.commit()
-    return console_view(db, robot)
+    return console_view(db, robot, permissions=set(auth.permissions))
 
 
 @router.get("/console/{vehicle_id}")
@@ -281,50 +280,22 @@ def console_scene(
 ) -> dict:
     from app.modules.robots.router import find_robot
 
-    return console_view(db, find_robot(db, vehicle_id, auth))
+    return console_view(db, find_robot(db, vehicle_id, auth), permissions=set(auth.permissions))
 
 
-def _ts(value: Any) -> datetime | None:
-    if not value or not isinstance(value, str):
+def _scene_target(scene: dict[str, Any] | None) -> dict[str, Any] | None:
+    if scene is None:
         return None
-    try:
-        parsed = datetime.fromisoformat(value)
-    except ValueError:
-        return None
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+    return {
+        "map_code": scene["map_code"],
+        "map_checksum": scene["nav_map"]["map_checksum"],
+        "scene_version": scene["version"],
+    }
 
 
 def map_identity(latest: dict[str, Any], scene: dict[str, Any] | None) -> dict[str, Any]:
-    """Vehicle-reported navigation map vs the scene's map. MATCH needs the registered checksum
-    AND the vehicle's checksum to be equal; anything less is never shown as verified."""
-    vehicle = {
-        "map_code": latest.get("map_code"),
-        "map_version": latest.get("map_version"),
-        "map_checksum": latest.get("map_checksum"),
-    }
-    out: dict[str, Any] = {"vehicle": vehicle, "scene": None, "state": "UNKNOWN", "reason": None}
-    if scene is None:
-        out["reason"] = "NO_SCENE"
-        return out
-    nav = scene["nav_map"]
-    out["scene"] = {
-        "map_code": scene["map_code"],
-        "map_version": scene["version"],
-        "map_checksum": nav["map_checksum"],
-    }
-    if not vehicle["map_code"]:
-        out["reason"] = "VEHICLE_MAP_UNKNOWN"
-    elif (vehicle["map_code"], vehicle["map_version"]) != (scene["map_code"], scene["version"]):
-        out.update(state="MISMATCH", reason="MAP_CODE_OR_VERSION_MISMATCH")
-    elif not nav["map_checksum"]:
-        out.update(state="UNVERIFIED", reason="SCENE_CHECKSUM_NOT_REGISTERED")
-    elif not vehicle["map_checksum"]:
-        out.update(state="UNVERIFIED", reason="VEHICLE_CHECKSUM_MISSING")
-    elif vehicle["map_checksum"] != nav["map_checksum"]:
-        out.update(state="MISMATCH", reason="MAP_CHECKSUM_MISMATCH")
-    else:
-        out["state"] = "MATCH"
-    return out
+    """Navigation-map identity vs a scene payload (map_code + checksum; never scene version)."""
+    return pose_quality.map_identity(latest, _scene_target(scene))
 
 
 def pose_view(
@@ -335,61 +306,10 @@ def pose_view(
     now: datetime,
     stale_s: float,
 ) -> dict[str, Any]:
-    """LIVE | STALE | OFFLINE | UNKNOWN | HIDDEN. Coordinates only when they belong to this map."""
-    observed = _ts(latest.get("pose_observed_at"))
-    received = _ts(latest.get("pose_received_at"))
-    base: dict[str, Any] = {
-        "state": "UNKNOWN",
-        "reasons": [],
-        "x": None,
-        "y": None,
-        "theta": None,
-        "observed_at": observed.isoformat() if observed else None,
-        "received_at": received.isoformat() if received else None,
-        "age_s": round((now - received).total_seconds(), 3) if received else None,
-        "boot_id": latest.get("pose_boot_id"),
-        "source": latest.get("pose_source"),
-        "localization_status": latest.get("localization_status"),
-    }
-    if identity["state"] == "MISMATCH":
-        base.update(state="HIDDEN", reasons=["MAP_MISMATCH"])
-        return base
-    if latest.get("x") is None or latest.get("y") is None or received is None:
-        base["reasons"] = ["POSE_UNKNOWN"]
-        return base
-    if identity["state"] == "UNKNOWN":
-        base.update(state="HIDDEN", reasons=["VEHICLE_MAP_UNKNOWN"])
-        return base
-    base.update(x=latest["x"], y=latest["y"], theta=latest.get("theta"))
-    reasons: list[str] = []
-    if robot.online_state != "ONLINE":
-        reasons.append(f"ROBOT_{robot.online_state or 'UNKNOWN'}")
-    age = (now - received).total_seconds()
-    if age > stale_s:
-        reasons.append("POSE_STALE")
-    if age < -POSE_FUTURE_TOLERANCE_S or (
-        observed is not None and (observed - now).total_seconds() > POSE_FUTURE_TOLERANCE_S
-    ):
-        reasons.append("POSE_FROM_FUTURE")
-    if observed is None:
-        reasons.append("POSE_OBSERVED_AT_MISSING")
-    if robot.boot_id is None or latest.get("pose_boot_id") != robot.boot_id:
-        reasons.append("POSE_BOOT_MISMATCH")
-    if latest.get("localization_status") != "OK":
-        reasons.append("LOCALIZATION_NOT_OK")
-    if identity["state"] != "MATCH":
-        reasons.append(f"MAP_{identity['state']}")
-    if robot.online_state != "ONLINE":
-        state = "OFFLINE"
-    elif any(r != f"MAP_{identity['state']}" for r in reasons):
-        state = "STALE"
-    else:
-        state = "LIVE"
-    base.update(state=state, reasons=reasons)
-    return base
+    return pose_quality.pose_quality(robot, latest, identity["state"], now=now, stale_s=stale_s)
 
 
-def _legacy_map_id(db, robot: Robot) -> str | None:
+def _legacy_map(db, robot: Robot) -> tuple[Map, MapVersion] | None:
     site = db.get(Site, robot.site_id)
     if site is None:
         return None
@@ -401,15 +321,28 @@ def _legacy_map_id(db, robot: Robot) -> str | None:
     if map_row is None or not map_row.active_version_id:
         return None
     version = db.get(MapVersion, map_row.active_version_id)
-    return map_row.id if version is not None and version.storage_version == 1 else None
+    if version is None or version.storage_version != 1:
+        return None
+    return map_row, version
 
 
-def console_view(db, robot: Robot, now: datetime | None = None) -> dict[str, Any]:
+def latest_of(robot: Robot) -> dict[str, Any]:
     from app.core.events import get_redis
 
-    now = now or datetime.now(UTC)
     raw = get_redis().get(f"robot:{robot.vehicle_id}:latest")
-    latest = json.loads(raw) if raw else {}
+    return json.loads(raw) if raw else {}
+
+
+def stale_seconds(db, robot: Robot) -> float:
+    profile = db.get(RobotIntegrationProfile, robot.id)
+    return float(profile.stale_seconds) if profile else POSE_STALE_DEFAULT_S
+
+
+def console_view(
+    db, robot: Robot, now: datetime | None = None, permissions: set[str] | None = None
+) -> dict[str, Any]:
+    now = now or datetime.now(UTC)
+    latest = latest_of(robot)
     version: MapVersion | None = None
     mode = "NONE"
     if robot.loaded_scene_version_id and robot.loaded_scene_boot_id == robot.boot_id:
@@ -424,13 +357,32 @@ def console_view(db, robot: Robot, now: datetime | None = None) -> dict[str, Any
                 "DRAFT": "BOUND_DRAFT_PREVIEW",
             }.get(version.status, "BOUND_ARCHIVED")
     scene = None
+    legacy = None
     if version is not None:
         scene = scene_payload(db, version)
         scene["display_layers"] = display_layers(db, version.id)
-    identity = map_identity(latest, scene)
-    profile = db.get(RobotIntegrationProfile, robot.id)
-    stale_s = float(profile.stale_seconds) if profile else POSE_STALE_DEFAULT_S
-    legacy_id = _legacy_map_id(db, robot) if scene is None else None
+        identity = map_identity(latest, scene)
+    else:
+        legacy = _legacy_map(db, robot)
+        if legacy is not None and robot.current_map_id == legacy[0].id:
+            # R001 on the legacy operating map: identity against that map's own checksum
+            identity = pose_quality.map_identity(
+                latest,
+                {
+                    "map_code": legacy[0].code,
+                    "map_checksum": legacy[1].checksum or None,
+                    "scene_version": legacy[1].version,
+                },
+            )
+        else:
+            identity = pose_quality.map_identity(latest, None)
+    from app.modules.scenes.missions import mission_admission
+
+    admission = (
+        mission_admission(db, robot, version, scene, now=now, permissions=permissions)
+        if scene and version is not None
+        else None
+    )
     return {
         "vehicle_id": robot.vehicle_id,
         "environment": "SIM" if is_synthetic_namespace(robot.vehicle_id) else "REAL",
@@ -447,15 +399,19 @@ def console_view(db, robot: Robot, now: datetime | None = None) -> dict[str, Any
         ),
         "scene": scene,
         "map_identity": identity,
-        "pose": pose_view(robot, latest, identity, now=now, stale_s=stale_s),
+        "pose": pose_view(robot, latest, identity, now=now, stale_s=stale_seconds(db, robot)),
         # the legacy site map may be shown only for a vehicle that is itself on that map; a
         # vehicle with a V2 scene binding or another map NEVER falls back to the demo map
         "legacy_map_allowed": bool(
-            scene is None and legacy_id and robot.current_map_id == legacy_id
+            scene is None and legacy is not None and robot.current_map_id == legacy[0].id
         ),
+        # WEB-R3: server admission of scene missions (the console never decides this itself)
+        "mission_admission": admission,
         "authority": {
             "is_load": mode == "LOADED",
-            "admits_tasks": False,
+            "admits_tasks": bool(
+                admission and any(a["allowed"] for a in admission["actions"].values())
+            ),
             "authorises_motion": False,
         },
     }

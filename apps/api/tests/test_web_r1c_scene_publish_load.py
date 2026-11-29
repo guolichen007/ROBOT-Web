@@ -303,6 +303,7 @@ def _set_latest(vehicle: str, boot: str | None = None, **over):
         "pose_observed_at": now,
         "pose_received_at": now,
         "pose_boot_id": boot,
+        "frame_id": "map",
         "vehicle_id": vehicle,
         "x": 2.25,
         "y": -1.5,
@@ -327,7 +328,7 @@ def _set_latest(vehicle: str, boot: str | None = None, **over):
             "POSE_STALE",
         ),
         ({"localization_status": "LOST"}, "ONLINE", "POSE_NOT_LIVE"),
-        ({"map_version": "other-9"}, "ONLINE", "POSE_MAP_MISMATCH"),
+        ({"map_code": "OTHER_MAP"}, "ONLINE", "POSE_MAP_MISMATCH"),
         ({}, "OFFLINE", "POSE_NOT_LIVE"),
     ],
 )

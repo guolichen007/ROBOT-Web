@@ -146,12 +146,20 @@ def scene_state(robot: Robot, db) -> dict[str, Any]:
 # ---------------------------------------------------------------- platform VehicleSnapshot
 def vehicle_snapshot(db, robot: Robot, now: datetime) -> dict[str, Any]:
     """The platform's OWN view of the vehicle (Redis latest from ingress + DB)."""
+    from app.modules.scenes import console, pose_quality
+
     raw = get_redis().get(f"robot:{robot.vehicle_id}:latest")
     latest = json.loads(raw) if raw else {}
-    observed = latest.get("source_timestamp")
-    live = robot.online_state == "ONLINE" and observed and latest.get("x") is not None
+    # WEB-R3: the same pose-quality rule as the console / teach (pose-specific observation +
+    # receive time, current boot, frame map, x/y/yaw present). The nav-map identity is checked
+    # separately against the manifest checksum by the contract functions.
+    quality = pose_quality.pose_quality(
+        robot, latest, "MATCH", now=now, stale_s=console.stale_seconds(db, robot)
+    )
+    live = quality["state"] == "LIVE"
+    observed = quality["observed_at"]
     pose_value = (
-        {"x": latest["x"], "y": latest["y"], "yaw": latest["theta"], "frame_id": "map"}
+        {"x": quality["x"], "y": quality["y"], "yaw": quality["theta"], "frame_id": "map"}
         if live
         else None
     )

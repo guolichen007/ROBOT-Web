@@ -868,30 +868,39 @@ def teach_eligibility(
         return "POSE_STALE", f"车端观测 {observed_age:.1f}s 前", None
     if robot.boot_id is None or latest.get("pose_boot_id") != robot.boot_id:
         return "POSE_BOOT_MISMATCH", "位姿不属于车辆当前启动会话", None
+    if latest.get("frame_id") != "map":
+        return "POSE_FRAME_NOT_MAP", f"位姿坐标系 {latest.get('frame_id')} 不是 map", None
+    # WEB-R3: navigation-map identity = map_code + checksum (shared rule, pose_quality.py);
+    # the business scene version is NOT the vehicle's navigation-map version
+    from app.modules.scenes.pose_quality import map_identity
+
     map_row = db.get(Map, version.map_id)
-    if (latest.get("map_code"), latest.get("map_version")) != (
-        map_row.code if map_row else None,
-        version.version,
-    ):
+    identity = map_identity(
+        latest,
+        {
+            "map_code": map_row.code if map_row else None,
+            "map_checksum": version.nav_map_checksum,
+            "scene_version": version.version,
+        },
+    )
+    if identity["state"] in ("MISMATCH", "UNKNOWN"):
         return (
             "POSE_MAP_MISMATCH",
-            f"车辆地图 {latest.get('map_code')}/{latest.get('map_version')} 与场景不一致",
+            f"车辆地图 {latest.get('map_code')} 与场景地图不一致（{identity['reason']}）",
             None,
         )
-    if not version.nav_map_checksum:
+    if identity["reason"] == "SCENE_CHECKSUM_NOT_REGISTERED":
         return (
             "NAV_MAP_IDENTITY_NOT_REGISTERED",
             "场景未登记车端导航地图校验和，不能自动示教（可人工编辑坐标）",
             None,
         )
-    if not latest.get("map_checksum"):
+    if identity["state"] != "MATCH":
         return "POSE_MAP_UNVERIFIED", "车辆未上报导航地图校验和", None
-    if latest.get("map_checksum") != version.nav_map_checksum:
-        return "POSE_MAP_MISMATCH", "导航地图校验和不一致", None
     try:
         x, y, theta = float(latest["x"]), float(latest["y"]), float(latest["theta"])
     except (KeyError, TypeError, ValueError):
-        return "POSE_NOT_LIVE", "位姿字段缺失", None
+        return "POSE_NOT_LIVE", "位姿或朝向字段缺失", None
     yaw = math.atan2(math.sin(theta), math.cos(theta))
     if not all(map(math.isfinite, (x, y, yaw))):
         return "POSE_NOT_LIVE", "位姿非有限数", None
@@ -1302,7 +1311,15 @@ def request_scene_load(
         )
     if not robot.boot_id or robot.online_state != "ONLINE":
         raise PlatformError("VEHICLE_NOT_READY", "车辆未在线或启动会话未知", status_code=409)
-    _verified_asset_bytes(db, version)  # never request a load of a tampered asset
+    manifest_doc = _manifest_or_none(db, version)  # never request a load of a tampered asset
+    if manifest_doc is None or manifest_doc.get("digest_alg") != c.DIGEST_ALG_V2:
+        # WEB-R3: scene-digest/1 did not bind waypoint arrivals; the published asset is never
+        # rewritten — publish a new version instead
+        raise PlatformError(
+            "SCENE_DIGEST_V1_REPUBLISH_REQUIRED",
+            "历史 scene-digest/1 场景未绑定航点停靠属性，请发布新版本后再加载",
+            status_code=409,
+        )
     now = datetime.now(UTC)
     load = SceneLoadRequest(
         load_id=str(uuid4()),
@@ -1358,138 +1375,6 @@ def request_scene_load(
     return load.payload_json
 
 
-class SimMissionIn(BaseModel):
-    vehicle_id: str = Field(min_length=1, max_length=64)
-    route_id: str = Field(pattern=UUID)
-
-
-@router.post("/{scene_id}/sim-missions", status_code=201)
-def create_sim_mission(
-    scene_id: str,
-    payload: SimMissionIn,
-    request: Request,
-    db: DbSession,
-    auth: AuthContext = Depends(require_permission("patrol.create")),
-) -> dict:
-    """WEB-R1C R1C-4: admit a PATROL MissionRequest on the isolated SIM stack only.
-
-    Admission = contracts_v21.mission_admissible over the platform's OWN snapshot + server
-    OperationReadiness + the vehicle's CONFIRMED loaded scene. The request is frozen into the
-    task (route snapshot incl. every waypoint's arrival); no platform->vehicle publish happens
-    here — the SIM executor reads it from GET /sim-missions/{mission_id}."""
-    from app.core.config import is_synthetic_namespace
-    from app.modules.commands.operation_readiness import operation_readiness
-    from app.modules.commands.readiness import robot_readiness
-    from app.modules.commands.service import task_code
-    from app.modules.robots.router import find_robot
-    from services import contracts_v21 as c
-    from services.sim_v21 import SIM_MISSION_TYPE, vehicle_snapshot
-
-    settings = get_settings()
-    version = _v2(db, scene_id)
-    robot = find_robot(db, payload.vehicle_id, auth)
-    if not is_synthetic_namespace(robot.vehicle_id) or settings.firebot_deployment_env != "SIM":
-        raise PlatformError("SIM_ONLY", "本期任务反馈接线只在隔离 SIM 环境", status_code=409)
-    manifest = _manifest_or_none(db, version)
-    now = datetime.now(UTC)
-    snapshot = vehicle_snapshot(db, robot, now)
-    readiness = operation_readiness(
-        robot,
-        robot_readiness(db, robot),
-        settings=settings,
-        permissions=set(auth.permissions),
-        now=now,
-    )
-    readiness["based_on_snapshot_at"] = snapshot["generated_at"]
-    ok, code = c.mission_admissible(manifest, snapshot, readiness, "patrol_start", now=now)
-    if not ok:
-        raise PlatformError(code, f"任务未准入：{code}", status_code=409, details={"code": code})
-    assert manifest is not None
-    route = next((r for r in manifest["routes"] if r["route_id"] == payload.route_id), None)
-    if route is None:
-        raise PlatformError("ROUTE_NOT_FOUND", "路线不存在", status_code=404)
-    arrivals = route_arrivals(db, scene_id)[route["route_id"]]
-    points = {p["point_id"]: p for p in manifest["points"]}
-    mission_id, command_id = str(uuid4()), str(uuid4())
-    req = {
-        "contract_version": c.CONTRACT_VERSION,
-        "kind": "MissionRequest",
-        "mission_id": mission_id,
-        "idempotency_key": f"sim-{mission_id}",
-        "vehicle_id": robot.vehicle_id,
-        "environment": "SIM",
-        "target_boot_id": robot.boot_id,
-        "mission_kind": "PATROL",
-        "scene_id": manifest["scene_id"],
-        "scene_version": manifest["scene_version"],
-        "scene_digest": manifest["digest"],
-        "route_snapshot": {
-            "route_id": route["route_id"],
-            "start_index": 0,
-            "waypoints": [
-                {
-                    "index": i,
-                    "point_id": ref,
-                    "pose": points[ref]["pose"],
-                    "arrival": arrivals[i],
-                }
-                for i, ref in enumerate(route["point_refs"])
-            ],
-        },
-        "nav_map_checksum": manifest["nav_map"]["map_checksum"],
-        "resume_of": None,
-        "issued_at": now.isoformat(),
-        "expires_at": (now + timedelta(seconds=120)).isoformat(),
-        "operator_id": auth.user.id,
-        "command_id": command_id,
-        "execution_gen": 1,
-    }
-    c.validate("MissionRequest", req)
-    task = Task(
-        task_code=task_code("S"),
-        robot_id=robot.id,
-        type=SIM_MISSION_TYPE,
-        status="QUEUED",
-        phase="DISPATCHED",
-        progress=0,
-        target_pose_snapshot_json=req["route_snapshot"]["waypoints"][-1]["pose"],
-        map_id_snapshot=version.map_id,
-        map_version_snapshot=version.version,
-        semantic_revision_snapshot=manifest["scene_version"],
-        parameters_json={
-            "mission_id": mission_id,
-            "request": req,
-            "v21": {
-                "vehicle_id": robot.vehicle_id,
-                "environment": "SIM",
-                "mission_id": mission_id,
-                "command_id": command_id,
-                "execution_gen": 1,
-                "boot_id": robot.boot_id,
-                "state": "DISPATCHED",
-                "last_seq": None,
-                "waypoint_index": None,
-                "waypoint_total": len(route["point_refs"]),
-                "goal_id": None,
-                "goals_used": [],
-            },
-        },
-        created_by=auth.user.id,
-    )
-    db.add(task)
-    write_audit(
-        db,
-        action="SIM_MISSION_ADMIT",
-        resource_type="TASK",
-        user_id=auth.user.id,
-        resource_id=mission_id,
-        after={"scene_digest": manifest["digest"], "vehicle_id": robot.vehicle_id},
-        **request_meta(request),
-    )
-    db.commit()
-    return {"task_id": task.id, "mission_request": req}
-
-
 def _manifest_or_none(db, version: MapVersion) -> dict | None:
     if version.status != "PUBLISHED" or not version.scene_asset_id:
         return None
@@ -1523,6 +1408,9 @@ def read_sim_mission(
         "state": p["v21"],
         "confirm_code": p.get("confirm_code"),
         "rejected": p.get("rejected", {}),
+        "mission_kind": p["request"].get("mission_kind"),
+        "executor": p.get("executor", "SIM_EXECUTOR"),
+        "cancel_requested_at": p.get("cancel_requested_at"),
     }
 
 
