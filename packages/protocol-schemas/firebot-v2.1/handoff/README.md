@@ -25,6 +25,14 @@
 11. 位姿观测超前平台时钟 2 s 以上一律不作为证据（`POSE_FROM_FUTURE`）；准入时位姿观测本身须 ≤5 s，快照新生成但位姿旧同样拒绝（`POSE_STALE`）。
 12. SUCCEEDED 必须出现在下发路线的最后一个航点（`waypoint_index` 等于路线末点 index，`waypoint_total` 与路线长度一致），且 mission/command/代次/车辆/环境与请求完全一致（`TARGET_WAYPOINT_NOT_REACHED` / `MISSION_IDENTITY_MISMATCH`）。用例：`MissionFeedback.vectors.json#success_cases` 与 `OperationReadiness.vectors.json#admission_cases` 中 `R1C_*`。
 
+## WEB-R4 平台侧收紧（合同版本号不变，仍 draft.3；仅增可选字段；对车端的影响）
+
+13. 终态静止证据 = 至少 3 帧独立 location：同一当前 boot、任务导航地图（map_code + map_checksum）、`seq` 与观测时间严格递增、`linear_speed`/`angular_speed` 均为有限数且 <0.01、全部晚于 SUCCEEDED 声明、最新 ≤2 s。**location 必须携带真实速度**，否则永远停留在“待终态确认”（`STATIONARY_EVIDENCE_*`）。
+14. 导航地图身份 = `map_code + map_checksum`，任务请求冻结 `nav_map_code`；同 checksum 不同 code 视为不同地图（`NAV_MAP_MISMATCH`）。
+15. MissionFeedback 的 `boot_id` 必须是车辆**当前**启动会话；重启后旧会话反馈一律拒绝（`BOOT_NOT_CURRENT`），平台把原任务置为“待人工核实”。
+16. 未启动的任务可直接回 `CANCELLED`；请求过期后不得再 `ACCEPTED`（`MISSION_EXPIRED`）。加载回执在请求过期后到达不确认（`RECEIPT_RECEIVED_AFTER_EXPIRY`）。
+17. 闭合路线快照已含回到起点的末航点（`closing: true`，STOP），只跑一圈；`corridor_refs` 若执行器不能遵守须在能力声明中写明，平台据此拒绝。用例：各向量文件中 `R4_*`。详见 `docs/技术合同/web-v2.1/R4_CONTRACT_AMENDMENT.md`。
+
 ## 需 VM CC 确认（回填即冻结候选）
 
 | # | 问题 | 当前假设 |
