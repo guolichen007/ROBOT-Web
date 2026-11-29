@@ -356,10 +356,11 @@ def handle_mission_feedback(db, robot: Robot | None, fb: dict[str, Any], now: da
         return "MISSION_UNKNOWN"
     params = dict(task.parameters_json)
     if task.status in TERMINAL_STATUSES:
-        _count("TASK_ALREADY_TERMINAL")
-        return "TASK_ALREADY_TERMINAL"  # e.g. expired unclaimed / closed after review
-    # WEB-R4 P0-02: the vehicle's CURRENT boot is part of the decision (old session refused)
-    ok, code, nxt = c.apply_feedback(params["v21"], fb, now=now, current_boot_id=robot.boot_id)
+        # e.g. expired unclaimed / closed after review: refused AND recorded like any rejection
+        ok, code, nxt = False, "TASK_ALREADY_TERMINAL", params["v21"]
+    else:
+        # WEB-R4 P0-02: the vehicle's CURRENT boot is part of the decision (old session refused)
+        ok, code, nxt = c.apply_feedback(params["v21"], fb, now=now, current_boot_id=robot.boot_id)
     if not ok:
         _count(code)
         rejected = dict(params.get("rejected") or {})
