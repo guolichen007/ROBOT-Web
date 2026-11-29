@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatSmoke, smokeLabel } from '@/lib/measurements'
 import { computed, onUnmounted, ref, watch, type Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Dropdown as TDropdown } from 'tdesign-vue-next'
@@ -186,13 +187,6 @@ function batteryText(): string {
     (v) => `${v.toFixed(0)}%`,
   )
 }
-function metricValue(value: number | null | undefined, channel: string, unit: string): string {
-  return telemetryValueLabel(
-    value,
-    effectiveChannelState(channel),
-    (v) => `${v.toFixed(channel === 'smoke' ? 2 : 1)} ${unit}`,
-  )
-}
 
 const userInitial = computed(() => (auth.user?.display_name || auth.user?.username || '?').slice(0, 1))
 
@@ -338,8 +332,12 @@ function onUserMenuClick(data: { value?: unknown }): void {
             <div class="status-telemetry-row">
               <!-- G3-R2：不配置独立红外测温传感器，顶栏不展示顶部/底部红外温度数值（API 字段保留兼容） -->
               <span class="status-cell status-telemetry"
-                ><span>烟雾浓度</span
-                ><b :class="sevLabel(sevClass.smoke)">{{ metricValue(robot?.smoke, 'smoke', '%') }}</b></span
+                ><span>{{ smokeLabel(robot) }}</span
+                ><b :class="sevLabel(sevClass.smoke)" data-testid="shell-smoke">{{
+                  telemetryValueLabel(robot?.smoke, effectiveChannelState('smoke'), (v) =>
+                    formatSmoke(v, robot),
+                  )
+                }}</b></span
               >
               <span class="status-cell status-telemetry"
                 ><span>数据更新</span><b :class="sevLabel(sevClass.freshness)">{{ freshness }}</b></span

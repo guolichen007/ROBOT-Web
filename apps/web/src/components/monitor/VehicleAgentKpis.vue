@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { smokeLabel, smokeSemantics } from '@/lib/measurements'
 import { computed } from 'vue'
 import { useMonitorStore } from '@/stores/monitor'
 import { useSystemClock } from '@/composables/useSystemClock'
@@ -44,10 +45,11 @@ const cards = computed(() => {
     {
       key: 'smoke',
       // Canonical 1.3 sensor.smoke 无已验证单位：在标签上常显，避免被误读为 % 或 ppm
-      label: v1 ? '烟雾' : '烟雾（单位待验证）',
+      // WEB-R3: label/unit from the server measurement semantics (lib/measurements.ts)
+      label: v1 ? '烟雾' : smokeLabel(robot),
       // V1 合同字段为 smog.percentage（0–100）；Canonical 1.3 sensor.smoke 单位未定义 → 不加单位
       value: v1 ? metric(telemetry?.smog?.percentage, '%') : metric(robot?.smoke),
-      unitNote: v1 ? '' : '单位待验证',
+      unitNote: v1 || smokeSemantics(robot).unit_verified ? '' : '单位待验证',
       stale: freshness.value.stale,
     },
     {

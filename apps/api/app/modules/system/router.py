@@ -352,6 +352,19 @@ def assemble_robot_state(robot: Robot, raw: str | None) -> dict:
     state.setdefault("current_mode", robot.current_mode)
     state.setdefault("battery", robot.battery)
     state.setdefault("estop_active", robot.estop_active)
+    # WEB-R3: ONE server-side measurement semantic for every page. Only the vehicle_agent v1
+    # contract defines a smoke unit (smog.percentage, 0–100 %). Canonical 1.3 sensor.smoke has no
+    # verified unit: unit None, and no business threshold (300 ppm applies only to a ppm reading).
+    v1 = robot.agent_protocol == "VEHICLE_AGENT_V1"
+    state["measurement_semantics"] = {
+        "smoke": {
+            "unit": "%" if v1 else None,
+            "unit_verified": v1,
+            "threshold": None,
+            "threshold_note": "300 ppm 阈值仅在单位确认为 ppm 后启用",
+        },
+        "battery": {"unit": "%", "unit_verified": True, "threshold": 50},
+    }
     return state
 
 
