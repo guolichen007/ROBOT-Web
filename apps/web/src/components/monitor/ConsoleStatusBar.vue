@@ -261,9 +261,10 @@ function select(event: Event): void {
           >yaw <b>{{ serverPoseView.yaw }}°</b></span
         ><span
           >定位 <b>{{ serverPoseView.localization }}</b></span
-        ><span
-          >位姿 <b>{{ serverPoseView.quality }}</b></span
-        ><time>{{ serverPoseView.at }}</time>
+        ><time :title="`位姿质量：${serverPoseView.quality}`"
+          >{{ serverPoseView.state === 'LIVE' ? '实时 ' : `${serverPoseView.quality} · 旧数据 `
+          }}{{ serverPoseView.at }}</time
+        >
       </template>
       <template v-else
         ><span
