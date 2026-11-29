@@ -363,3 +363,21 @@ export function fetchLayerUrl(sceneId: string, layer: DisplayLayer): Promise<str
   }
   return hit
 }
+
+// ---------------------------------------------------------------- WEB-R3 version lifecycle
+export async function newDraftFrom(sceneId: string, version: string): Promise<ServerScene> {
+  return (await api.post(`/scenes/${sceneId}/drafts`, { version })).data
+}
+export async function archiveScene(sceneId: string): Promise<ServerScene> {
+  return (await api.post(`/scenes/${sceneId}/archive`)).data
+}
+export interface PointCheck {
+  point_id: string
+  code: string
+  col: number
+  row: number
+  cell: 'free' | 'occupied' | 'unknown' | 'outside'
+}
+export async function pointChecks(sceneId: string): Promise<{ points: PointCheck[]; note: string }> {
+  return (await api.get(`/scenes/${sceneId}/point-checks`)).data
+}

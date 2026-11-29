@@ -228,3 +228,49 @@ describe('manifest export', () => {
     expect(m.digest).toBeNull()
   })
 })
+
+describe('WEB-R3 route business attributes', () => {
+  function withRoute() {
+    const ed = new SceneEditor(blank())
+    const ids = [
+      ed.addPoint({ kind: 'INSPECTION', code: 'WP01', pose: makePose(0, 0, 0.5) }),
+      ed.addPoint({ kind: 'INSPECTION', code: 'WP02', pose: makePose(3, 0, 1.0) }),
+      ed.addPoint({ kind: 'INSPECTION', code: 'WP03', pose: makePose(3, 4, -1.0) }),
+    ]
+    const r = ed.addRoute('CORP-REF', ids)
+    return { ed, ids, r }
+  }
+  it('rename (unique), closed flag and reference length (closing segment only when closed)', () => {
+    const { ed, ids, r } = withRoute()
+    ed.renameRoute(r, 'AREA-A')
+    expect(ed.scene.routes[0].code).toBe('AREA-A')
+    ed.addRoute('OTHER', ids.slice(0, 2))
+    expect(code(() => ed.renameRoute(r, 'OTHER'))).toBe('DUPLICATE_ROUTE_CODE')
+    expect(ed.routeLength(r)).toBeCloseTo(3 + 4, 9)
+    ed.setRouteClosed(r, true)
+    expect(ed.scene.routes[0].closed).toBe(true)
+    expect(ed.routeLength(r)).toBeCloseTo(3 + 4 + 5, 9)
+    ed.undo()
+    expect(ed.scene.routes[0].closed).toBe(false)
+  })
+  it('reverse flips the order, arrivals travel with their waypoint, point yaws are unchanged', () => {
+    const { ed, ids, r } = withRoute()
+    ed.setArrival(r, 0, 'PASS_THROUGH')
+    const before = ed.scene.points.map((p) => p.pose.yaw)
+    const arrivals = [...ed.scene.routes[0].arrivals]
+    ed.reverseRoute(r)
+    expect(ed.scene.routes[0].point_refs).toEqual([...ids].reverse())
+    expect(ed.scene.routes[0].arrivals).toEqual([...arrivals].reverse())
+    expect(ed.scene.points.map((p) => p.pose.yaw)).toEqual(before)
+  })
+  it('all five point kinds can be created and a kind can be changed without touching the pose', () => {
+    const ed = new SceneEditor(blank())
+    for (const kind of ['INSPECTION', 'FIRE_OPERATION', 'RETURN_HOME', 'WAITING', 'TRANSIT'] as const)
+      ed.addPoint({ kind, code: kind, pose: makePose(1, 1, 0.25) })
+    const id = ed.scene.points.find((p) => p.code === 'WAITING')!.point_id
+    ed.updatePoint(id, { kind: 'TRANSIT' })
+    const p = ed.scene.points.find((q) => q.point_id === id)!
+    expect(p.kind).toBe('TRANSIT')
+    expect(p.pose).toMatchObject({ x: 1, y: 1, yaw: 0.25 })
+  })
+})

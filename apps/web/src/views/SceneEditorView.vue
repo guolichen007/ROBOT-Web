@@ -47,6 +47,24 @@
         >
           {{ saving ? '保存中…' : '保存草稿' }}
         </button>
+        <button
+          v-if="editor && sceneId && editor.scene.status !== 'DRAFT'"
+          type="button"
+          :disabled="busy"
+          data-testid="se-new-draft"
+          @click="copyToDraft"
+        >
+          复制为新草稿
+        </button>
+        <button
+          v-if="editor && sceneId && editor.scene.status === 'PUBLISHED'"
+          type="button"
+          :disabled="busy"
+          data-testid="se-archive"
+          @click="archive"
+        >
+          归档
+        </button>
         <button type="button" :disabled="!editor" data-testid="se-validate" @click="runValidate">
           发布前校验
         </button>
@@ -106,7 +124,15 @@
       <aside class="se-tree" aria-label="资产树">
         <div v-for="group in groups" :key="group.kind" class="se-group">
           <div class="se-group-head">
-            <span>{{ group.label }}（{{ group.items.length }}）</span>
+            <button
+              type="button"
+              class="se-fold"
+              :aria-expanded="!folded[group.kind]"
+              :data-testid="`se-fold-${group.kind}`"
+              @click="folded[group.kind] = !folded[group.kind]"
+            >
+              {{ folded[group.kind] ? '▸' : '▾' }} {{ group.label }}（{{ group.items.length }}）
+            </button>
             <button
               type="button"
               :class="{ active: addKind === group.kind }"
@@ -117,14 +143,24 @@
             </button>
           </div>
           <button
-            v-for="p in group.items"
+            v-for="p in folded[group.kind] ? [] : group.items"
             :key="p.point_id"
             type="button"
             class="se-item"
             :class="{ selected: p.point_id === selectedId }"
             @click="selectedId = p.point_id"
           >
-            {{ p.code }} <span class="num">{{ p.pose.x.toFixed(2) }}, {{ p.pose.y.toFixed(2) }}</span>
+            {{ p.code }}
+            <span class="num"
+              >{{ p.pose.x.toFixed(2) }}, {{ p.pose.y.toFixed(2) }}
+              <i
+                v-if="cellOf(p.point_id)"
+                class="se-cell"
+                :data-cell="cellOf(p.point_id)"
+                :title="CELL_LABEL[cellOf(p.point_id)!]"
+                >{{ CELL_MARK[cellOf(p.point_id)!] }}</i
+              ></span
+            >
           </button>
         </div>
         <div class="se-group">
@@ -140,12 +176,34 @@
             </button>
           </div>
           <div v-for="r in editor.scene.routes" :key="r.route_id" class="se-item static">
-            {{ r.code }} · {{ r.point_refs.length }} 点
+            <input
+              class="se-route-code"
+              :value="r.code"
+              :data-testid="`se-route-name-${r.code}`"
+              aria-label="路线名称"
+              @change="
+                act(() => editor!.renameRoute(r.route_id, ($event.target as HTMLInputElement).value.trim()))
+              "
+            />
+            <span class="se-meta"
+              >{{ r.point_refs.length }} 点 · 参考连线 {{ editor.routeLength(r.route_id).toFixed(1) }} m ·
+              {{ r.arrivals.filter((a) => a === 'STOP').length }} 停靠</span
+            >
+            <label class="se-meta"
+              ><input
+                type="checkbox"
+                :checked="r.closed"
+                :data-testid="`se-route-closed-${r.code}`"
+                @change="
+                  act(() => editor!.setRouteClosed(r.route_id, ($event.target as HTMLInputElement).checked))
+                "
+              />闭合</label
+            >
             <button
               type="button"
               class="link"
               :data-testid="`se-reverse-${r.code}`"
-              @click="act(() => editor!.reverseRoute(r.route_id))"
+              @click="reverseWithNotice(r.route_id)"
             >
               反向
             </button>
@@ -353,6 +411,15 @@
             <g :transform="`rotate(${headingDeg(p)})`">
               <circle r="8" />
               <line x1="0" y1="0" x2="16" y2="0" />
+              <circle
+                v-if="p.point_id === selectedId && editor.scene.status === 'DRAFT'"
+                cx="22"
+                cy="0"
+                r="6"
+                class="se-rotate"
+                :data-testid="`se-rotate-${p.code}`"
+                @pointerdown.stop="startRotate(p.point_id)"
+              />
             </g>
             <text x="11" y="-10">{{ p.code }}</text>
           </g>
@@ -426,7 +493,30 @@
                 )
               "
           /></label>
+          <label
+            >类型<select
+              :value="selected.kind"
+              data-testid="se-kind"
+              @change="patch({ kind: ($event.target as HTMLSelectElement).value as PointKind })"
+            >
+              <option v-for="(label, kind) in kindLabel" :key="kind" :value="kind">{{ label }}</option>
+            </select></label
+          >
           <p class="se-meta">来源：{{ taughtLabel[selected.taught_from ?? 'MANUAL_INPUT'] }} · frame=map</p>
+          <p
+            class="se-meta"
+            data-testid="se-cell-line"
+            :class="cellOf(selected.point_id) === 'free' ? 'ok' : 'warn'"
+          >
+            栅格：{{
+              cellOf(selected.point_id)
+                ? CELL_LABEL[cellOf(selected.point_id)!]
+                : '未保存或未检查（保存后由服务器按导航栅格检查）'
+            }}
+          </p>
+          <p class="se-meta">
+            坐标合法 ≠ 栅格空闲 ≠ 整车可通行；可通行性由车端导航验证。拖动地图上的方向箭头可旋转朝向。
+          </p>
           <button
             type="button"
             class="danger"
@@ -482,6 +572,10 @@ import { api } from '@/lib/api'
 import {
   apiErrorCode,
   bindConsoleScene,
+  archiveScene,
+  newDraftFrom,
+  pointChecks,
+  type PointCheck,
   teachEligibility,
   type TeachEligibility,
   fetchLayerUrl,
@@ -527,6 +621,55 @@ const digest = ref<string | null>(null)
 const teachVehicle = ref('')
 const consoleVehicle = ref('R002')
 const teachCheck = ref<TeachEligibility | null>(null)
+const folded = reactive<Record<string, boolean>>({})
+const checks = ref<Record<string, PointCheck['cell']>>({})
+const CELL_LABEL: Record<PointCheck['cell'], string> = {
+  free: '中心栅格空闲（不代表整车可通行）',
+  occupied: '中心栅格为占用区，请复核',
+  unknown: '中心栅格为未知区，请复核',
+  outside: '点位在导航地图范围外',
+}
+const CELL_MARK: Record<PointCheck['cell'], string> = { free: '✓', occupied: '!', unknown: '?', outside: '✗' }
+function cellOf(id: string): PointCheck['cell'] | undefined {
+  return checks.value[id]
+}
+async function refreshChecks(): Promise<void> {
+  if (!sceneId.value) return
+  try {
+    const r = await pointChecks(sceneId.value)
+    checks.value = Object.fromEntries(r.points.map((p) => [p.point_id, p.cell]))
+  } catch {
+    checks.value = {}
+  }
+}
+const rotateId = ref<string | null>(null)
+function startRotate(id: string): void {
+  rotateId.value = id
+}
+function reverseWithNotice(routeId: string): void {
+  if (act(() => editor.value!.reverseRoute(routeId)))
+    error.value =
+      '已反向：仅反转航点顺序（停靠属性随航点移动）；各点位朝向保持原值，请逐点确认反向行驶时的到达朝向'
+}
+async function copyToDraft(): Promise<void> {
+  if (!sceneId.value || !editor.value) return
+  const version = `${editor.value.scene.nav_map.map_version}-d${Date.now().toString(36)}`.slice(0, 32)
+  busy.value = true
+  try {
+    const created = await newDraftFrom(sceneId.value, version)
+    await openServerScene(created.scene_id)
+    await router.replace({ query: { ...route.query, scene: created.scene_id } })
+    error.value = `已复制为新草稿 ${created.version}；原发布版本保持不变`
+  } catch (err) {
+    error.value = `复制新草稿被拒绝：${apiErrorCode(err) || (err as Error).message}`
+  } finally {
+    busy.value = false
+  }
+}
+async function archive(): Promise<void> {
+  if (!sceneId.value) return
+  await guarded('归档', () => archiveScene(sceneId.value!))
+}
 async function checkTeach(): Promise<void> {
   if (!sceneId.value) return
   try {
@@ -605,11 +748,13 @@ const statusText = computed(() =>
 )
 const groups = computed(() => {
   const s = editor.value?.scene
-  return (['INSPECTION', 'FIRE_OPERATION', 'RETURN_HOME'] as PointKind[]).map((kind) => ({
-    kind,
-    label: kindLabel[kind],
-    items: s ? s.points.filter((p) => p.kind === kind) : [],
-  }))
+  return (['INSPECTION', 'FIRE_OPERATION', 'RETURN_HOME', 'WAITING', 'TRANSIT'] as PointKind[]).map(
+    (kind) => ({
+      kind,
+      label: kindLabel[kind],
+      items: s ? s.points.filter((p) => p.kind === kind) : [],
+    }),
+  )
 })
 const selected = computed<ScenePoint | undefined>(() =>
   editor.value?.scene.points.find((p) => p.point_id === selectedId.value),
@@ -632,8 +777,9 @@ function scr(p: Point): Point {
 }
 /** Screen heading from two world points, so map rotation and the y-flip are both honoured. */
 function headingDeg(p: ScenePoint): number {
+  const yaw = p.point_id === rotateId.value && rotatePreview.value != null ? rotatePreview.value : p.pose.yaw
   const a = scr(posOf(p))
-  const b = scr({ x: posOf(p).x + Math.cos(p.pose.yaw), y: posOf(p).y + Math.sin(p.pose.yaw) })
+  const b = scr({ x: posOf(p).x + Math.cos(yaw), y: posOf(p).y + Math.sin(yaw) })
   return (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI
 }
 function seg(s: { from: Point; to: Point }) {
@@ -740,10 +886,26 @@ function onMove(e: PointerEvent): void {
     }
   }
   cursor.value = eventWorld(e)
+  if (rotateId.value) {
+    const p = editor.value?.scene.points.find((q) => q.point_id === rotateId.value)
+    if (p) rotatePreview.value = Math.atan2(cursor.value.y - p.pose.y, cursor.value.x - p.pose.x)
+    return
+  }
   if (dragId.value) dragPos.value = { x: round(cursor.value.x), y: round(cursor.value.y) }
 }
 /** Drag shows a ghost and commits ONE undo step on release. */
+const rotatePreview = ref<number | null>(null)
 function endDrag(): void {
+  if (rotateId.value) {
+    const id = rotateId.value
+    const yaw = rotatePreview.value
+    rotateId.value = null
+    rotatePreview.value = null
+    suppressClick = true
+    // one undo step per rotation, yaw rounded to 0.001 rad
+    if (yaw != null) act(() => editor.value!.updatePoint(id, { yaw: Math.round(yaw * 1000) / 1000 }))
+    return
+  }
   if (pan?.moved) suppressClick = true
   pan = null
   const id = dragId.value
@@ -953,6 +1115,7 @@ async function openServerScene(id: string, localImage?: File): Promise<void> {
   applyServer(s)
   sceneId.value = s.scene_id
   selectedId.value = null
+  void refreshChecks()
 }
 
 async function save(): Promise<void> {
@@ -962,6 +1125,7 @@ async function save(): Promise<void> {
     const saved = await saveScene(sceneId.value, serverRevision.value, editor.value.scene)
     serverRevision.value = saved.revision
     editor.value.markSaved()
+    void refreshChecks()
     digest.value = saved.scene_digest ?? null
     error.value = ''
     triggerRef(editor)
@@ -1376,6 +1540,39 @@ input:focus-visible {
 .se-meta {
   font-size: 12px;
   color: var(--yd-text-2);
+}
+.se-fold {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.se-cell {
+  font-style: normal;
+  font-weight: 700;
+  margin-left: 4px;
+}
+.se-cell[data-cell='free'] {
+  color: var(--yd-success);
+}
+.se-cell[data-cell='occupied'],
+.se-cell[data-cell='unknown'] {
+  color: #9a5a00;
+}
+.se-cell[data-cell='outside'] {
+  color: var(--yd-danger);
+}
+.se-rotate {
+  fill: #fff;
+  stroke: var(--yd-primary);
+  stroke-width: 2;
+  cursor: grab;
+}
+.se-route-code {
+  width: 120px;
+  font-weight: 600;
 }
 .se-meta.ok {
   color: #0f7a4b;

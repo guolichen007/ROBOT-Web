@@ -392,6 +392,41 @@ export class SceneEditor {
     })
   }
 
+  /** WEB-R3: route name (code) — unique inside the scene. */
+  renameRoute(routeId: string, code: string): void {
+    checkCode(code)
+    this.mutate((s) => {
+      const r = this.route(s, routeId)
+      if (s.routes.some((x) => x.code === code && x.route_id !== routeId))
+        throw new SceneEditError('DUPLICATE_ROUTE_CODE', code)
+      r.code = code
+    })
+  }
+
+  /** WEB-R3: closed = the route returns to its first waypoint after the last. */
+  setRouteClosed(routeId: string, closed: boolean): void {
+    this.mutate((s) => {
+      this.route(s, routeId).closed = closed
+    })
+  }
+
+  /** Reference polyline length in metres (straight segments; NOT a planned path length). */
+  routeLength(routeId: string): number {
+    const r = this.route(this.state, routeId)
+    const pos = r.point_refs
+      .map((id) => this.state.points.find((p) => p.point_id === id)?.pose)
+      .filter((p): p is Pose => Boolean(p))
+    if (r.closed && pos.length > 2) pos.push(pos[0])
+    let total = 0
+    for (let i = 1; i < pos.length; i++) total += Math.hypot(pos[i].x - pos[i - 1].x, pos[i].y - pos[i - 1].y)
+    return total
+  }
+
+  /**
+   * Reverse the waypoint ORDER (each waypoint keeps its own arrival). Point headings are NOT
+   * changed: a reversed route keeps the original yaw of every point, and the editor tells the
+   * operator to confirm each arrival heading (no silent change of heading semantics).
+   */
   reverseRoute(routeId: string): void {
     this.mutate((s) => {
       const r = this.route(s, routeId)

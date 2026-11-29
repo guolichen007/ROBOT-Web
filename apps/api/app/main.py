@@ -38,6 +38,7 @@ from app.modules.robots.router import router as robots_router
 from app.modules.scenes.console import router as scene_console_router
 from app.modules.scenes.missions import router as scene_missions_router
 from app.modules.scenes.router import router as scenes_router
+from app.modules.scenes.versions import router as scene_versions_router
 from app.modules.system.router import router as system_router
 from app.modules.tasks.router import router as tasks_router
 
@@ -130,6 +131,7 @@ for router in (
     # WEB-R2: registered before the scene router so /scenes/console/... never hits /{scene_id}
     scene_console_router,
     scene_missions_router,
+    scene_versions_router,
     scenes_router,
     tasks_router,
     alarms_router,
