@@ -291,12 +291,18 @@ export interface ConsoleView {
     localization_status: string | null
   }
   legacy_map_allowed: boolean
+  /** WEB-R4 P0-01: decided by configuration, never by the map the vehicle reports */
+  business_mode?: 'SCENE_V2' | 'LEGACY_V1' | 'LEGACY_TEST'
+  scene_status?: 'SCENE' | 'SCENE_V2_NOT_CONFIGURED' | 'SCENE_V2_MAP_MISMATCH' | 'LEGACY_MAP' | 'NO_MAP'
   /** WEB-R3: server admission of scene missions (null when no V2 scene) */
   mission_admission: MissionAdmission | null
   authority: { is_load: boolean; admits_tasks: boolean; authorises_motion: false }
 }
 export type SceneAction = 'patrol_start' | 'navigate_to_point' | 'return_home'
 export interface MissionAdmission {
+  /** WEB-R4 P1-05: the vehicle / boot session this answer was evaluated for */
+  vehicle_id?: string
+  boot_id?: string | null
   scene_id: string
   scene_version: number
   scene_status: 'DRAFT' | 'PUBLISHED' | 'ARCHIVED'
@@ -306,7 +312,11 @@ export interface MissionAdmission {
   actions: Record<SceneAction, { allowed: boolean; reasons: string[] }>
   home_point_id: string | null
   active_task_id: string | null
+  active_task_status?: string | null
   executor: 'SIM_EXECUTOR' | null
+  executor_capabilities?: Record<string, unknown> | null
+  /** WEB-R4 P1-03: per published route, what the executor cannot honour (empty = executable) */
+  routes?: { route_id: string; code: string; closed: boolean; reasons: string[] }[]
 }
 export type MissionKind = 'PATROL' | 'NAVIGATE_TO_POINT' | 'RETURN_HOME'
 export interface SceneMissionCreated {
@@ -314,6 +324,11 @@ export interface SceneMissionCreated {
   idempotent_replay: boolean
   mission_request: { mission_id: string; mission_kind: MissionKind; scene_version: number }
 }
+/**
+ * WEB-R4 P1-04: the Idempotency-Key identifies ONE operator intent. The caller keeps the same key
+ * when it retries after a lost response (see lib/mission-intent.ts); the server answers the same
+ * mission for the same key + body and 409 for the same key with another body.
+ */
 export async function createSceneMission(
   sceneId: string,
   body: {
@@ -321,10 +336,25 @@ export async function createSceneMission(
     mission_kind: MissionKind
     route_id?: string
     point_id?: string
-    client_request_id: string
   },
+  idempotencyKey: string,
 ): Promise<SceneMissionCreated> {
-  return (await api.post(`/scenes/${sceneId}/sim-missions`, body)).data
+  return (
+    await api.post(`/scenes/${sceneId}/sim-missions`, body, {
+      headers: { 'Idempotency-Key': idempotencyKey },
+    })
+  ).data
+}
+export async function disposeSceneMission(
+  missionId: string,
+  note: string,
+): Promise<{ status: string; phase: string; failure_code: string }> {
+  return (
+    await api.post(`/scenes/sim-missions/${missionId}/disposition`, {
+      note,
+      confirm_vehicle_inspected: true,
+    })
+  ).data
 }
 export async function cancelSceneMission(missionId: string): Promise<{ status: string }> {
   return (await api.post(`/scenes/sim-missions/${missionId}/cancel`)).data

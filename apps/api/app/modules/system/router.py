@@ -222,7 +222,7 @@ def build_operation_context(db, robot: Robot) -> dict:
     moment a robot has either a running mission, an interrupted mission, or
     nothing.
     """
-    active_states = {"CREATED", "QUEUED", "ACCEPTED", "EXECUTING"}
+    active_states = {"CREATED", "QUEUED", "ACCEPTED", "EXECUTING", "NEEDS_REVIEW"}
 
     def cursor_of(task: Task) -> dict:
         return (task.parameters_json or {}).get("live_route_cursor") or {}

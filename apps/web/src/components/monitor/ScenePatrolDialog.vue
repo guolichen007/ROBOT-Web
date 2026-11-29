@@ -11,11 +11,20 @@ const props = defineProps<{
   busy?: boolean
 }>()
 const emit = defineEmits<{ close: []; confirm: [routeId: string] }>()
-const routeId = ref(props.scene.routes[0]?.route_id ?? '')
+// WEB-R4 P1-03: per route, what the executor cannot honour (corridor, closed loop) — such a route
+// is shown with its reason and cannot be confirmed (never silently ignored)
+const routeReasons = (id: string): string[] =>
+  props.admission?.routes?.find((r) => r.route_id === id)?.reasons ?? []
+const firstExecutable = () =>
+  props.scene.routes.find((r) => !routeReasons(r.route_id).length)?.route_id ??
+  props.scene.routes[0]?.route_id ??
+  ''
+const routeId = ref(firstExecutable())
 watch(
   () => props.scene.scene_id,
-  () => (routeId.value = props.scene.routes[0]?.route_id ?? ''),
+  () => (routeId.value = firstExecutable()),
 )
+const selectedRouteReasons = computed(() => routeReasons(routeId.value).map((c) => reasonCodeLabel(c) || c))
 const route = computed(() => props.scene.routes.find((r) => r.route_id === routeId.value))
 const stops = computed(() => route.value?.points.filter((p) => p.arrival === 'STOP').length ?? 0)
 const entry = computed(() => props.admission?.actions.patrol_start)
@@ -47,14 +56,28 @@ const code = (id: string) => props.scene.points.find((p) => p.point_id === id)?.
         <dt>巡检路线</dt>
         <dd>
           <select v-model="routeId" data-testid="patrol-route">
-            <option v-for="r in scene.routes" :key="r.route_id" :value="r.route_id">{{ r.code }}</option>
+            <option
+              v-for="r in scene.routes"
+              :key="r.route_id"
+              :value="r.route_id"
+              :disabled="routeReasons(r.route_id).length > 0"
+            >
+              {{ r.code }}{{ r.closed ? '（闭合·单圈）' : ''
+              }}{{ routeReasons(r.route_id).length ? ' · 不可执行' : '' }}
+            </option>
           </select>
         </dd>
       </dl>
       <p v-if="route" class="meta" data-testid="patrol-route-summary">
         {{ route.points.length }} 个航点 · {{ stops }} 停靠 / {{ route.points.length - stops }} 经过 ·
         {{ code(route.points[0]?.point_id) }} → {{ code(route.points[route.points.length - 1]?.point_id) }} ·
+        <template v-if="route.closed"
+          >完成一圈后回到起点 {{ code(route.points[0]?.point_id) }} 停靠并结束 ·
+        </template>
         实际可通行性待车端验证
+      </p>
+      <p v-if="selectedRouteReasons.length" class="warn" data-testid="patrol-route-reasons">
+        该路线当前执行器不能执行：{{ selectedRouteReasons.join('、') }}
       </p>
       <p v-if="!entry?.allowed" class="warn" data-testid="patrol-reasons">
         当前不满足任务创建资格：{{ [...new Set(reasons)].join('、') }}
@@ -62,7 +85,7 @@ const code = (id: string) => props.scene.points.find((p) => p.point_id === id)?.
       <footer>
         <button type="button" class="text-button" @click="emit('close')">取消</button>
         <t-button
-          :disabled="!entry?.allowed || !route || busy"
+          :disabled="!entry?.allowed || !route || busy || selectedRouteReasons.length > 0"
           data-testid="patrol-confirm"
           @click="emit('confirm', routeId)"
           >确认开始巡检</t-button

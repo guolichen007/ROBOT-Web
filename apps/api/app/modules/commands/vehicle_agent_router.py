@@ -78,7 +78,7 @@ def bind_protocol(
     active = db.scalar(
         select(Task).where(
             Task.robot_id == robot.id,
-            Task.status.in_(["CREATED", "QUEUED", "ACCEPTED", "EXECUTING"]),
+            Task.status.in_(["CREATED", "QUEUED", "ACCEPTED", "EXECUTING", "NEEDS_REVIEW"]),
         )
     )
     if pending or active:
@@ -260,7 +260,7 @@ def command(
     active = db.scalar(
         select(Task).where(
             Task.robot_id == robot.id,
-            Task.status.in_(["CREATED", "QUEUED", "ACCEPTED", "EXECUTING"]),
+            Task.status.in_(["CREATED", "QUEUED", "ACCEPTED", "EXECUTING", "NEEDS_REVIEW"]),
         )
     )
     task_id = None

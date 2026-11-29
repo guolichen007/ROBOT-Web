@@ -185,6 +185,9 @@ def mission_admission(
         actions[action] = {"allowed": not reasons, "reasons": reasons}
     home = homes[0] if len(homes) == 1 else None
     return {
+        # WEB-R4 P1-05: what the answer is about, so the console can refuse a mismatching one
+        "vehicle_id": robot.vehicle_id,
+        "boot_id": robot.boot_id,
         "scene_id": version.id,
         "scene_version": version.revision,
         "scene_status": version.status,

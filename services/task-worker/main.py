@@ -43,7 +43,7 @@ configure_logging("task-worker")
 logger = logging.getLogger("task-worker")
 redis = get_redis()
 
-ACTIVE_TASK_STATES = {"CREATED", "QUEUED", "ACCEPTED", "EXECUTING"}
+ACTIVE_TASK_STATES = {"CREATED", "QUEUED", "ACCEPTED", "EXECUTING", "NEEDS_REVIEW"}
 
 
 def next_schedule_run(schedule: PatrolSchedule, base: datetime) -> datetime:

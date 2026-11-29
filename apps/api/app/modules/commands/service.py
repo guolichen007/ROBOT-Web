@@ -20,7 +20,7 @@ from app.db.models import (
 )
 from app.modules.commands.readiness import ROS_COMPAT_DOWNLINK_IMPLEMENTED, robot_readiness
 
-ACTIVE_TASK_STATES = {"CREATED", "QUEUED", "ACCEPTED", "EXECUTING"}
+ACTIVE_TASK_STATES = {"CREATED", "QUEUED", "ACCEPTED", "EXECUTING", "NEEDS_REVIEW"}
 
 
 def command_code() -> str:

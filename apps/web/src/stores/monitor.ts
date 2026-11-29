@@ -4,7 +4,7 @@ import { api } from '@/lib/api'
 import type { AgentCommand, Alarm, MonitorSnapshot, RealtimeEvent, RobotState, Task } from '@/types'
 
 const ACTIVE_VEHICLE_KEY = 'firebot.activeVehicleId'
-const ACTIVE_TASK_STATUSES = ['CREATED', 'QUEUED', 'ACCEPTED', 'EXECUTING']
+const ACTIVE_TASK_STATUSES = ['CREATED', 'QUEUED', 'ACCEPTED', 'EXECUTING', 'NEEDS_REVIEW']
 
 const emptySnapshot = (): MonitorSnapshot => ({
   snapshot_watermark: '0-0',

@@ -1,5 +1,6 @@
 import { computed, onUnmounted, ref, watch, type Ref } from 'vue'
 import { api } from '@/lib/api'
+import { decisionWindowFailure } from '@/lib/readiness-validity'
 import { reasonCodeLabel } from '@/lib/ui-labels'
 import { useAuthStore } from '@/stores/auth'
 import type { OperationReadiness, RobotState } from '@/types'
@@ -46,13 +47,6 @@ export function useOperationReadiness(
   let requestSeq = 0
   let appliedSeq = 0
   let timer = 0
-  /** local upper bound on how long any answer is trusted, whatever valid_until says */
-  const MAX_LOCAL_AGE_MS = 3000
-  /**
-   * WEB-R2 R2-3: an answer evaluated further in the future than this (relative to the moment the
-   * request was sent) is a broken clock / replay, never a usable authority.
-   */
-  const MAX_FUTURE_SKEW_MS = 30_000
 
   const permissionKey = computed(() => [...(auth.user?.permissions ?? [])].sort().join(','))
   const scopeKey = computed(
@@ -120,17 +114,15 @@ export function useOperationReadiness(
     if (r.source !== 'SERVER_OPERATION_READINESS') return 'READINESS_NOT_AUTHORITATIVE'
     // boot: the answer must be about the boot session the console currently shows
     if ((r.boot_id ?? null) !== (robot.value?.boot_id ?? null)) return 'READINESS_BOOT_MISMATCH'
-    const validUntil = Date.parse(r.valid_until)
-    const evaluated = Date.parse(r.evaluated_at)
-    if (!Number.isFinite(validUntil) || !Number.isFinite(evaluated) || validUntil <= evaluated)
-      return 'READINESS_EXPIRED'
-    // abnormal future evaluation time (broken server clock / replayed answer): never usable
-    if (evaluated - receivedAt.value > MAX_FUTURE_SKEW_MS) return 'READINESS_CLOCK_INVALID'
-    // server validity window, measured on the local clock from the receive time (immune to a
-    // skewed client clock), and additionally against wall-clock valid_until
-    const window = validUntil - evaluated
-    if (now.value - receivedAt.value > Math.min(window, MAX_LOCAL_AGE_MS)) return 'READINESS_EXPIRED'
-    if (now.value > validUntil + MAX_LOCAL_AGE_MS) return 'READINESS_EXPIRED'
+    // WEB-R4 P1-05: the shared window rule (also used by the scene mission admission)
+    const window = decisionWindowFailure({
+      evaluatedAt: r.evaluated_at,
+      validUntil: r.valid_until,
+      requestedAt: receivedAt.value,
+      now: now.value,
+    })
+    if (window === 'CLOCK_INVALID') return 'READINESS_CLOCK_INVALID'
+    if (window === 'EXPIRED') return 'READINESS_EXPIRED'
     return null
   })
 

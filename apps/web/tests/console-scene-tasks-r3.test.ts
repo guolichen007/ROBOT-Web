@@ -86,6 +86,9 @@ const scene = (status: ServerScene['status']): ServerScene =>
 function admission(allowed: boolean, reasons: string[] = []): MissionAdmission {
   const entry = { allowed, reasons: allowed ? [] : reasons }
   return {
+    // WEB-R4 P1-05: the server states which vehicle / boot the answer is about
+    vehicle_id: SIM,
+    boot_id: BOOT,
     scene_id: '00000000-0000-4000-8000-00000000c0de',
     scene_version: 4,
     scene_status: 'PUBLISHED',
@@ -223,10 +226,11 @@ describe('R3 scene task entry', () => {
     expect(dialog.textContent).toContain('1 停靠 / 1 经过')
     ;(dialog.querySelector('[data-testid="patrol-confirm"]') as HTMLButtonElement).click()
     await flushPromises()
-    const [url, body] = postMock.mock.calls[0]
+    const [url, body, config] = postMock.mock.calls[0]
     expect(url).toBe('/scenes/00000000-0000-4000-8000-00000000c0de/sim-missions')
     expect(body).toMatchObject({ vehicle_id: SIM, mission_kind: 'PATROL', route_id: ROUTE_ID })
-    expect(body.client_request_id).toMatch(/^[0-9a-f-]{36}$/)
+    // WEB-R4 P1-04: the operator intent travels as the platform Idempotency-Key header
+    expect(config.headers['Idempotency-Key']).toMatch(/^[0-9a-f-]{36}$/)
     expect(getMock.mock.calls.map((c) => c[0])).not.toContain('/patrol-plans')
   })
 

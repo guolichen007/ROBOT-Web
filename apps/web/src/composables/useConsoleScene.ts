@@ -1,5 +1,15 @@
 import { computed, onUnmounted, ref, watch, type Ref } from 'vue'
-import { loadConsoleView, type ConsoleView, type PoseState } from '@/lib/scene-api'
+import { decisionWindowFailure } from '@/lib/readiness-validity'
+import { loadConsoleView, type ConsoleView, type PoseState, type SceneAction } from '@/lib/scene-api'
+
+/** Why the console currently holds no usable scene mission admission (null = usable). */
+export type SceneAdmissionFailure =
+  | 'SCENE_ADMISSION_UNKNOWN'
+  | 'SCENE_ADMISSION_UNAVAILABLE'
+  | 'SCENE_ADMISSION_EXPIRED'
+  | 'SCENE_ADMISSION_CLOCK_INVALID'
+  | 'SCENE_ADMISSION_VEHICLE_MISMATCH'
+  | 'SCENE_ADMISSION_BOOT_MISMATCH'
 
 /**
  * WEB-R2: the console map's server view for ONE vehicle (scene binding, map identity, pose).
@@ -10,12 +20,18 @@ import { loadConsoleView, type ConsoleView, type PoseState } from '@/lib/scene-a
  *   fresh answer arrived within `maxAgeMs` (failed polls never keep a pose "live").
  * - On a vehicle switch the view is cleared first: nothing (and never the demo map) is shown
  *   until this vehicle's own answer arrives.
+ *
+ * WEB-R4 P1-05: the scene mission admission inside the view follows the SAME validity rule as
+ * OperationReadiness (lib/readiness-validity): its own evaluated_at/valid_until window measured
+ * from the request time, the selected vehicle and its current boot, and a fresh generation on any
+ * scope change (vehicle, boot, user, permissions). A failed poll voids it immediately.
  */
 export function useConsoleScene(
   vehicleId: Ref<string | undefined>,
   intervalMs = 1000,
   clock: () => number = Date.now,
   maxAgeMs = 3000,
+  scope?: Ref<{ bootId?: string | null; scopeKey?: string }>,
 ) {
   const view = ref<ConsoleView | null>(null)
   const error = ref('')
@@ -59,8 +75,19 @@ export function useConsoleScene(
     },
     { immediate: true },
   )
+  // boot / user / permission change: the held admission is void until a new answer arrives
+  watch(
+    () => scope?.value.scopeKey ?? '',
+    (key, before) => {
+      if (key === before) return
+      generation += 1
+      if (view.value) view.value = { ...view.value, mission_admission: null }
+      fetchedAt.value = 0
+      void refresh()
+    },
+  )
   const timer = window.setInterval(() => void refresh(), intervalMs)
-  const ticker = window.setInterval(() => (now.value = clock()), 500)
+  const ticker = window.setInterval(() => (now.value = clock()), 250)
   onUnmounted(() => {
     generation += 1
     window.clearInterval(timer)
@@ -72,5 +99,49 @@ export function useConsoleScene(
     if (state === 'LIVE' && (error.value || now.value - fetchedAt.value > maxAgeMs)) return 'STALE'
     return state
   })
-  return { view, error, poseState, refresh, fetchedAt }
+
+  const admissionFailure = computed<SceneAdmissionFailure | null>(() => {
+    if (error.value) return 'SCENE_ADMISSION_UNAVAILABLE'
+    const adm = view.value?.mission_admission
+    if (!adm || !fetchedAt.value) return 'SCENE_ADMISSION_UNKNOWN'
+    if (view.value?.vehicle_id !== vehicleId.value) return 'SCENE_ADMISSION_VEHICLE_MISMATCH'
+    if (adm.vehicle_id && adm.vehicle_id !== vehicleId.value) return 'SCENE_ADMISSION_VEHICLE_MISMATCH'
+    const boot = scope?.value.bootId
+    if (boot !== undefined && (adm.boot_id ?? null) !== (boot ?? null)) return 'SCENE_ADMISSION_BOOT_MISMATCH'
+    const window = decisionWindowFailure({
+      evaluatedAt: adm.evaluated_at,
+      validUntil: adm.valid_until,
+      requestedAt: fetchedAt.value,
+      now: now.value,
+    })
+    if (window === 'CLOCK_INVALID') return 'SCENE_ADMISSION_CLOCK_INVALID'
+    if (window === 'EXPIRED') return 'SCENE_ADMISSION_EXPIRED'
+    return null
+  })
+
+  function sceneAllowed(action: SceneAction): boolean {
+    return admissionFailure.value === null && view.value?.mission_admission?.actions[action]?.allowed === true
+  }
+  /** evaluate on the CURRENT clock — use at the moment of a click */
+  function sceneAllowedNow(action: SceneAction): boolean {
+    now.value = clock()
+    return sceneAllowed(action)
+  }
+  function sceneReasons(action: SceneAction): string[] {
+    if (admissionFailure.value) return [admissionFailure.value]
+    const entry = view.value?.mission_admission?.actions[action]
+    if (!entry) return ['SCENE_ADMISSION_UNKNOWN']
+    return entry.allowed ? [] : entry.reasons
+  }
+  return {
+    view,
+    error,
+    poseState,
+    refresh,
+    fetchedAt,
+    admissionFailure,
+    sceneAllowed,
+    sceneAllowedNow,
+    sceneReasons,
+  }
 }

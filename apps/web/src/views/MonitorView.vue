@@ -6,7 +6,14 @@ import SceneMapCanvas from '@/components/SceneMapCanvas.vue'
 import ScenePointBar from '@/components/monitor/ScenePointBar.vue'
 import SceneMissionStrip from '@/components/monitor/SceneMissionStrip.vue'
 import ScenePatrolDialog from '@/components/monitor/ScenePatrolDialog.vue'
-import { cancelSceneMission, createSceneMission, type MissionKind, type SceneAction } from '@/lib/scene-api'
+import {
+  cancelSceneMission,
+  createSceneMission,
+  disposeSceneMission,
+  type MissionKind,
+  type SceneAction,
+} from '@/lib/scene-api'
+import { intentKey, keyFor, settle } from '@/lib/mission-intent'
 import { useConsoleScene } from '@/composables/useConsoleScene'
 import SituationBanner from '@/components/monitor/SituationBanner.vue'
 import MapSelectionBar from '@/components/monitor/MapSelectionBar.vue'
@@ -78,7 +85,19 @@ const robot = computed(() => monitor.robot)
 // WEB-R2: the console map comes from the server's per-vehicle scene view. A vehicle bound to a
 // V2 scene shows that scene (draft = marked preview); the legacy site map is shown only when the
 // server says this vehicle is on it; otherwise an explicit empty state — never the demo map.
-const consoleScene = useConsoleScene(computed(() => robot.value?.vehicle_id))
+// WEB-R4 P1-05: the admission is void on any boot / user / permission change (same scope key
+// rule as useOperationReadiness)
+const consoleScope = computed(() => ({
+  bootId: robot.value?.boot_id ?? null,
+  scopeKey: `${robot.value?.boot_id ?? ''}|${auth.user?.id ?? ''}|${[...(auth.user?.permissions ?? [])].sort().join(',')}`,
+}))
+const consoleScene = useConsoleScene(
+  computed(() => robot.value?.vehicle_id),
+  1000,
+  Date.now,
+  3000,
+  consoleScope,
+)
 const sceneView = computed(() => {
   const view = consoleScene.view.value
   return view && view.scene && view.mode !== 'NONE' ? view : null
@@ -96,14 +115,16 @@ const selectedScenePoint = computed(() =>
 )
 // WEB-R3: in scene mode EVERY task button is decided by the server scene admission (the same
 // rule mission creation enforces); legacy plans / return-dock / parking presets are R001-only.
+// WEB-R4 P1-05: an admission is used only while valid (window, vehicle, boot, generation) —
+// a failed / stale poll disables the buttons instead of keeping the last answer.
 const admission = computed(() => sceneView.value?.mission_admission ?? null)
 function sceneAllowed(action: SceneAction): boolean {
-  return Boolean(admission.value?.actions[action]?.allowed)
+  return consoleScene.sceneAllowed(action)
 }
 function sceneReason(action: SceneAction): string {
-  const entry = admission.value?.actions[action]
-  if (!entry) return '场景任务资格未知'
-  return [...new Set(entry.reasons.map((c) => reasonCodeLabel(c.split(':').pop()) || c))].join('、')
+  const codes = consoleScene.sceneReasons(action)
+  if (!codes.length) return ''
+  return [...new Set(codes.map((c) => reasonCodeLabel(c.split(':').pop()) || c))].join('、')
 }
 const scenePointReason = computed(() =>
   selectedScenePoint.value?.kind === 'RETURN_HOME'
@@ -119,22 +140,55 @@ const sceneTask = computed(() =>
   activeTask.value?.type === 'SIM_V21_MISSION' ? activeTask.value : undefined,
 )
 const patrolDialogOpen = ref(false)
+const KIND_ACTION: Record<MissionKind, SceneAction> = {
+  PATROL: 'patrol_start',
+  NAVIGATE_TO_POINT: 'navigate_to_point',
+  RETURN_HOME: 'return_home',
+}
 async function startSceneMission(kind: MissionKind, ids: { route_id?: string; point_id?: string }) {
   const view = sceneView.value
-  if (!view?.scene || !robot.value) return
+  const vehicle = robot.value?.vehicle_id
+  if (!view?.scene || !vehicle) return
+  // WEB-R4 P1-05: re-check at the moment of sending — same vehicle, same scene, admission still
+  // valid on the current clock (the server re-admits anyway)
+  if (!consoleScene.sceneAllowedNow(KIND_ACTION[kind])) {
+    toast(`任务未提交：${sceneReason(KIND_ACTION[kind]) || '场景任务资格已失效'}`)
+    return
+  }
+  const sceneId = view.scene.scene_id
+  const intent = intentKey([sceneId, vehicle, kind, ids.route_id, ids.point_id])
   busyCommand.value = kind
   try {
-    const created = await createSceneMission(view.scene.scene_id, {
-      vehicle_id: robot.value.vehicle_id,
-      mission_kind: kind,
-      client_request_id: newUuid(),
-      ...ids,
-    })
+    const created = await createSceneMission(
+      sceneId,
+      { vehicle_id: vehicle, mission_kind: kind, ...ids },
+      keyFor(intent),
+    )
+    settle(intent, 201)
     await monitor.loadSnapshot()
     await consoleScene.refresh()
     toast(
-      `任务已提交（${created.mission_request.mission_kind}，场景 rev ${created.mission_request.scene_version}），等待执行器反馈`,
+      `${created.idempotent_replay ? '同一请求已提交过，沿用原任务' : '任务已提交'}（${created.mission_request.mission_kind}，场景 rev ${created.mission_request.scene_version}），等待执行器反馈`,
     )
+  } catch (reason) {
+    // keep the key only while the outcome is unknown (no answer / 5xx): a retry is the same intent
+    settle(intent, (reason as { response?: { status?: number } })?.response?.status)
+    toast(friendlyError(reason))
+  } finally {
+    busyCommand.value = ''
+  }
+}
+const canCancelScene = computed(() => auth.can('robot.control.stop'))
+const canDisposeScene = computed(() => auth.can('robot.control.task'))
+async function disposeSceneTask(note: string) {
+  const mid = sceneTask.value?.parameters_json?.mission_id as string | undefined
+  if (!mid) return
+  busyCommand.value = 'dispose'
+  try {
+    await disposeSceneMission(mid, note)
+    await monitor.loadSnapshot()
+    await consoleScene.refresh()
+    toast('任务已按人工核实结果关闭（记为失败，不视为成功）')
   } catch (reason) {
     toast(friendlyError(reason))
   } finally {
@@ -837,6 +891,19 @@ onUnmounted(() => {
             <template v-else-if="consoleScene.error.value"
               ><strong>地图服务暂不可用</strong><span>不回退到示例停车场</span></template
             >
+            <template v-else-if="consoleScene.view.value?.scene_status === 'SCENE_V2_NOT_CONFIGURED'">
+              <strong data-testid="scene-v2-not-configured">{{ robot?.vehicle_id }} 未配置业务场景</strong>
+              <span
+                >该车只使用 V2.1 场景（地图场景 → 发布 → 绑定/加载）；不显示旧停车场，不提供旧任务入口</span
+              >
+            </template>
+            <template v-else-if="consoleScene.view.value?.scene_status === 'SCENE_V2_MAP_MISMATCH'">
+              <strong data-testid="scene-v2-map-mismatch">{{ robot?.vehicle_id }} 地图错配</strong>
+              <span
+                >车辆上报导航地图 {{ consoleScene.view.value?.map_identity.vehicle.map_code || '未知' }}，
+                未绑定对应 V2.1 场景；不回退旧停车场，不推断位置</span
+              >
+            </template>
             <template v-else>
               <strong>{{ robot?.vehicle_id }} 暂无匹配地图</strong>
               <span>未绑定场景且车辆不在站点运营地图上；不显示示例停车场，不推断车辆位置</span>
@@ -873,8 +940,11 @@ onUnmounted(() => {
           v-if="mapKind === 'scene' && sceneTask"
           :task="sceneTask"
           :busy="Boolean(busyCommand)"
-          :can-cancel="true"
+          :can-cancel="canCancelScene"
+          :can-dispose="canDisposeScene"
+          :link-lost="robot?.online_state !== 'ONLINE'"
           @cancel="cancelSceneTask"
+          @dispose="disposeSceneTask"
         />
         <ScenePatrolDialog
           v-if="patrolDialogOpen && sceneView?.scene && robot"

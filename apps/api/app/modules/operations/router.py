@@ -849,7 +849,7 @@ def stop_current_operation(
         .where(
             Task.robot_id == robot.id,
             Task.type.in_({"PATROL", "RETURN_DOCK", "NAVIGATE_TO_PRESET", "EXTINGUISH"}),
-            Task.status.in_({"CREATED", "QUEUED", "ACCEPTED", "EXECUTING"}),
+            Task.status.in_({"CREATED", "QUEUED", "ACCEPTED", "EXECUTING", "NEEDS_REVIEW"}),
         )
         .order_by(Task.created_at.desc())
     )

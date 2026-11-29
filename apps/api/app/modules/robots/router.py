@@ -250,7 +250,7 @@ def assert_robot_can_disable(db, robot, redis) -> None:
     active = db.scalar(
         select(Task).where(
             Task.robot_id == robot.id,
-            Task.status.in_({"CREATED", "QUEUED", "ACCEPTED", "EXECUTING"}),
+            Task.status.in_({"CREATED", "QUEUED", "ACCEPTED", "EXECUTING", "NEEDS_REVIEW"}),
         )
     )
     if active:
