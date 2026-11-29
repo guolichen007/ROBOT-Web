@@ -197,10 +197,14 @@ function onPointClick(point: ServerPoint, event: MouseEvent): void {
     return
   }
   const rect = frame.value?.getBoundingClientRect()
+  // keep the whole picker inside the map frame (it flips up / left near the edges)
+  const estH = 56 + near.length * 30
+  const x = rect ? event.clientX - rect.left + 8 : 40
+  const y = rect ? event.clientY - rect.top + 8 : 40
   overlap.value = {
     points: near.map((i) => i.point),
-    x: rect ? event.clientX - rect.left + 8 : 40,
-    y: rect ? event.clientY - rect.top + 8 : 40,
+    x: rect ? Math.max(4, Math.min(x, rect.width - 170)) : x,
+    y: rect ? Math.max(4, Math.min(y, rect.height - estH - 4)) : y,
   }
 }
 function pickOverlap(point: ServerPoint): void {

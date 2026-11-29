@@ -66,6 +66,15 @@ if (action === 'shot') {
   await shot()
 } else if (action === 'point') {
   await page.locator(`.scene-point[data-code="${arg}"] .point-dot`).click()
+  // WEB-R4: points closer than 18 px on screen open a picker instead of a guessed selection
+  const picker = page.getByTestId('overlap-picker')
+  if (await picker.isVisible().catch(() => false)) {
+    result.overlap = await picker
+      .locator('button[data-code]')
+      .evaluateAll((b) => b.map((x) => x.dataset.code))
+    await shot('_overlap')
+    await picker.locator(`button[data-code="${arg}"]`).click()
+  }
   await page.waitForSelector('[data-testid="scene-point-bar"]')
   await shot('_selected')
   const go = page.getByTestId('scene-point-go')

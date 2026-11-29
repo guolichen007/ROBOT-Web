@@ -259,6 +259,11 @@ def phase_a(f: Flow, resource: str) -> dict:
     # A2 navigate to WP08 (where the mock stands): success from >= 3 independent ingress frames
     d = f.ui("point", "a2_navigate_wp08", "WP08")
     step("a2_go_enabled", d["go_enabled"], bar=d["facts"]["point_bar"])
+    step(
+        "a2_overlap_picker_offered_wp08_and_home",
+        {"WP08", "HOME"} <= set(d.get("overlap") or []),
+        overlap=d.get("overlap"),
+    )
     mid, req = f.latest()
     step(
         "a2_request_freezes_nav_map_code",
