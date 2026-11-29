@@ -177,6 +177,7 @@ async function mountWith(v: ConsoleView) {
   getMock.mockImplementation((url: string) => {
     if (url.startsWith('/scenes/console/')) return Promise.resolve({ data: v })
     if (url.endsWith('/operation-readiness')) return Promise.resolve({ data: readiness() })
+    if (url.startsWith('/monitor/snapshot')) return Promise.resolve({ data: store.snapshot })
     return Promise.resolve({ data: null })
   })
   postMock.mockResolvedValue({
