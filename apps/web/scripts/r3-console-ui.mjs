@@ -2,6 +2,7 @@
 // WEB-R3 real-browser console actions for the SIM mission flows (loopback isolated stack only).
 // usage: node scripts/r3-console-ui.mjs <outDir> <vehicle> <action> [arg] [WxH]
 //   action: shot <name> | patrol <name> | point <name> <CODE> | home <name> | cancel <name>
+//   WEB-R4: dispose <name> <note> (controlled review close) | plain <name> (vehicle without scene)
 // Prints one JSON line with what the page actually shows (scene mode, admission, mission strip).
 import { chromium } from '@playwright/test'
 import { join } from 'node:path'
@@ -22,7 +23,8 @@ const errors = []
 page.on('pageerror', (e) => errors.push(String(e)))
 await login(ctx, page)
 await page.goto('/monitor')
-await page.waitForSelector('[data-testid="scene-map"] image.scene-base[href]', { timeout: 20000 })
+if (action === 'plain') await page.waitForSelector('[data-testid="scene-map-empty"]', { timeout: 20000 })
+else await page.waitForSelector('[data-testid="scene-map"] image.scene-base[href]', { timeout: 20000 })
 await page.waitForTimeout(2200)
 const facts = () =>
   page.evaluate(() => {
@@ -42,6 +44,7 @@ const facts = () =>
       mission_status:
         document.querySelector('[data-testid="scene-mission-strip"]')?.getAttribute('data-status') ?? null,
       point_bar: t('[data-testid="scene-point-bar"]'),
+      map_empty: t('[data-testid="scene-map-empty"]'),
       toast: t('.toast'),
     }
   })
@@ -78,6 +81,19 @@ if (action === 'shot') {
   if (result.home_enabled) {
     await home.click()
     await page.waitForTimeout(1500)
+  }
+  await shot()
+} else if (action === 'plain') {
+  await shot()
+} else if (action === 'dispose') {
+  await page.getByTestId('scene-mission-dispose-open').click()
+  await page.getByTestId('dispose-note').fill(arg || '现场确认车辆已停止')
+  await page.getByTestId('dispose-inspected').check()
+  await shot('_form')
+  result.submit_enabled = await page.getByTestId('dispose-submit').isEnabled()
+  if (result.submit_enabled) {
+    await page.getByTestId('dispose-submit').click()
+    await page.waitForTimeout(1800)
   }
   await shot()
 } else if (action === 'cancel') {

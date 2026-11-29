@@ -626,8 +626,11 @@ class MockRobot:
                     self.linear = self.angular = 0
                     self.mode = "IDLE"
                 self.theta += self.angular * dt
-                self.x = max(0.5, min(47.5, self.x + math.cos(self.theta) * self.linear * dt))
-                self.y = max(0.5, min(33.5, self.y + math.sin(self.theta) * self.linear * dt))
+                if self.linear:
+                    # demo-lot bounds apply to MOVEMENT only: a mock placed on a real-map point
+                    # (MOCK_HOME_X/Y, e.g. corp HOME at y<0) stands exactly where it was placed
+                    self.x = max(0.5, min(47.5, self.x + math.cos(self.theta) * self.linear * dt))
+                    self.y = max(0.5, min(33.5, self.y + math.sin(self.theta) * self.linear * dt))
                 self.battery = max(5, self.battery - 0.0003)
                 location = self.message(
                     "location",
