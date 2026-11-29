@@ -7,7 +7,7 @@ import { useAsyncList } from '@/composables/useAsyncList'
 import { api, errorMessage } from '@/lib/api'
 import { newUuid } from '@/lib/id'
 import { canExport, cleanParams, exportCsv } from '@/lib/records'
-import { taskTypeLabel } from '@/lib/ui-labels'
+import { stateChipLabel, taskTypeLabel } from '@/lib/ui-labels'
 import { useAuthStore } from '@/stores/auth'
 import { useMonitorStore } from '@/stores/monitor'
 
@@ -80,11 +80,20 @@ onMounted(async () => {
       >状态<select v-model="filters.status">
         <option value="">全部</option>
         <option
-          v-for="s in ['CREATED', 'QUEUED', 'ACCEPTED', 'EXECUTING', 'SUCCEEDED', 'FAILED', 'CANCELLED']"
+          v-for="s in [
+            'CREATED',
+            'QUEUED',
+            'ACCEPTED',
+            'EXECUTING',
+            'NEEDS_REVIEW',
+            'SUCCEEDED',
+            'FAILED',
+            'CANCELLED',
+          ]"
           :key="s"
           :value="s"
         >
-          {{ s }}
+          {{ stateChipLabel(s) }}
         </option>
       </select></label
     >
@@ -92,7 +101,7 @@ onMounted(async () => {
       >类型<select v-model="filters.type">
         <option value="">全部</option>
         <option
-          v-for="t in ['PATROL', 'EXTINGUISH', 'RETURN_DOCK', 'NAVIGATE_TO_PRESET']"
+          v-for="t in ['SIM_V21_MISSION', 'PATROL', 'EXTINGUISH', 'RETURN_DOCK', 'NAVIGATE_TO_PRESET']"
           :key="t"
           :value="t"
         >
@@ -129,7 +138,9 @@ onMounted(async () => {
           <button type="button" @click="openDetail(row)">查看详情</button>
           <button
             v-if="
-              !['SUCCEEDED', 'FAILED', 'CANCELLED'].includes(row.status) && auth.can('robot.control.task')
+              row.type !== 'SIM_V21_MISSION' &&
+              !['SUCCEEDED', 'FAILED', 'CANCELLED'].includes(row.status) &&
+              auth.can('robot.control.task')
             "
             type="button"
             @click="cancel(row)"
@@ -159,6 +170,61 @@ onMounted(async () => {
         <dt>完成时间</dt>
         <dd>{{ fmt(detail.completed_at) }}</dd>
       </dl>
+      <template v-if="detail.scene_mission">
+        <h3>场景任务追溯</h3>
+        <dl class="detail-grid" data-testid="scene-mission-trace">
+          <dt>任务编号 / 类型</dt>
+          <dd>{{ detail.scene_mission.mission_id }} · {{ detail.scene_mission.mission_kind }}</dd>
+          <dt>执行器</dt>
+          <dd>
+            {{ detail.scene_mission.executor === 'SIM_EXECUTOR' ? 'SIM 模拟执行器（非 Gazebo）' : '—' }}
+          </dd>
+          <dt>导航地图</dt>
+          <dd>
+            {{ detail.scene_mission.nav_map?.map_code || '未冻结' }} ·
+            {{ detail.scene_mission.nav_map?.map_checksum || '—' }}
+          </dd>
+          <dt>场景版本</dt>
+          <dd>
+            rev {{ detail.scene_mission.scene_version }} ·
+            {{ String(detail.scene_mission.scene_digest || '').slice(0, 12) }}
+          </dd>
+          <dt>任务对象</dt>
+          <dd>
+            <template v-if="detail.scene_mission.route"
+              >路线 {{ detail.scene_mission.route.waypoints.length }} 航点{{
+                detail.scene_mission.route.closed ? '（闭合·单圈）' : ''
+              }}</template
+            >
+            <template v-else>目标点 {{ detail.scene_mission.target?.point_id }}</template>
+          </dd>
+          <dt>终态证据</dt>
+          <dd>
+            <template v-if="detail.scene_mission.terminal_evidence"
+              >平台确认 · 连续静止
+              {{ detail.scene_mission.terminal_evidence.stationary_samples?.length }} 帧</template
+            >
+            <template v-else-if="detail.scene_mission.review"
+              >人工核实：{{ detail.scene_mission.review.phase }}
+              {{ detail.scene_mission.review.note || '' }}</template
+            >
+            <template v-else>{{ detail.scene_mission.confirm_code || '—' }}</template>
+          </dd>
+          <dt>取消</dt>
+          <dd>
+            {{
+              detail.scene_mission.cancel_requested_at
+                ? `请求 ${fmt(detail.scene_mission.cancel_requested_at)}`
+                : '—'
+            }}
+            {{
+              detail.scene_mission.cancel_confirmed_at
+                ? ` · 确认 ${fmt(detail.scene_mission.cancel_confirmed_at)}`
+                : ''
+            }}
+          </dd>
+        </dl>
+      </template>
       <h3>状态变化</h3>
       <ul class="timeline-list">
         <li v-for="event in detail.events" :key="event.id">

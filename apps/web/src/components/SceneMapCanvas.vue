@@ -110,7 +110,8 @@ const bar = computed(() => scaleBar(grid.value.r, 1 / k.value))
 const pointsView = () => grid.value.boundsView(points.value.map((p) => ({ x: p.x, y: p.y })))
 const defaultView = (): ViewBox => {
   const b = pointsView()
-  return { x: b.x, y: b.y - b.h * 0.1, w: b.w, h: b.h * 1.24 }
+  // WEB-R4 UI: more head-room so the status chips never cover the top points (corp WP04)
+  return { x: b.x, y: b.y - b.h * 0.16, w: b.w, h: b.h * 1.32 }
 }
 
 // ---------------------------------------------------------------- vehicle pose
@@ -182,6 +183,30 @@ const palette = computed(() => {
   const css = (c?: number[]) => (c ? `rgb(${c.join(',')})` : 'transparent')
   return { free: css(p?.free), occupied: css(p?.occupied), unknown: css(p?.unknown) }
 })
+// WEB-R4 UI: points closer than this on screen are offered as a list instead of guessing
+const OVERLAP_PX = 18
+const overlap = ref<{ points: ServerPoint[]; x: number; y: number } | null>(null)
+function onPointClick(point: ServerPoint, event: MouseEvent): void {
+  const me = pointUv.value.find((i) => i.point.point_id === point.point_id)
+  const near = me
+    ? pointUv.value.filter((i) => Math.hypot(i.uv.u - me.uv.u, i.uv.v - me.uv.v) / k.value <= OVERLAP_PX)
+    : []
+  if (near.length <= 1) {
+    overlap.value = null
+    emit('pointClick', point)
+    return
+  }
+  const rect = frame.value?.getBoundingClientRect()
+  overlap.value = {
+    points: near.map((i) => i.point),
+    x: rect ? event.clientX - rect.left + 8 : 40,
+    y: rect ? event.clientY - rect.top + 8 : 40,
+  }
+}
+function pickOverlap(point: ServerPoint): void {
+  overlap.value = null
+  emit('pointClick', point)
+}
 const pointKindLabel: Record<string, string> = {
   INSPECTION: '巡检点',
   FIRE_OPERATION: '消防作业点',
@@ -351,22 +376,21 @@ defineExpose({ vb, follow, layerKind })
           :data-u="item.uv.u.toFixed(3)"
           :data-v="item.uv.v.toFixed(3)"
           :data-heading="item.heading.toFixed(3)"
-          @click.stop="emit('pointClick', item.point)"
+          @click.stop="onPointClick(item.point, $event)"
           @keydown.enter.prevent="emit('pointClick', item.point)"
         >
           <g :transform="`rotate(${item.heading})`">
             <line x1="0" y1="0" x2="17" y2="0" class="yaw-stem" />
             <path d="M17,-4 L24,0 L17,4 Z" class="yaw-head" />
           </g>
-          <rect
-            v-if="item.point.kind === 'RETURN_HOME'"
-            x="-8"
-            y="-8"
-            width="16"
-            height="16"
-            rx="3"
-            class="point-dot"
-          />
+          <!-- WEB-R4 UI: shape + colour + text per kind (never colour alone) -->
+          <g v-if="item.point.kind === 'RETURN_HOME'">
+            <rect x="-9" y="-9" width="18" height="18" rx="3" class="point-dot" />
+            <text y="4" text-anchor="middle" class="glyph-text">H</text>
+          </g>
+          <path v-else-if="item.point.kind === 'FIRE_OPERATION'" d="M0,-10 L9,7 L-9,7 Z" class="point-dot" />
+          <path v-else-if="item.point.kind === 'WAITING'" d="M0,-9 L9,0 L0,9 L-9,0 Z" class="point-dot" />
+          <circle v-else-if="item.point.kind === 'TRANSIT'" r="5" class="point-dot" />
           <circle v-else r="7" class="point-dot" />
           <text
             :x="labelSlot.get(item.point.point_id)?.x ?? 0"
@@ -471,7 +495,34 @@ defineExpose({ vb, follow, layerKind })
       </button>
     </div>
 
+    <div
+      v-if="overlap"
+      class="overlap-picker"
+      role="listbox"
+      aria-label="重叠点位选择"
+      data-testid="overlap-picker"
+      :style="{ left: `${overlap.x}px`, top: `${overlap.y}px` }"
+      @click.stop
+      @pointerdown.stop
+      @keydown.esc="overlap = null"
+    >
+      <small>此处有 {{ overlap.points.length }} 个点位，请选择：</small>
+      <button
+        v-for="p in overlap.points"
+        :key="p.point_id"
+        type="button"
+        role="option"
+        :data-code="p.code"
+        @click="pickOverlap(p)"
+      >
+        <b>{{ p.code }}</b> {{ pointKindLabel[p.kind] || p.kind }}
+      </button>
+      <button type="button" class="cancel" @click="overlap = null">取消</button>
+    </div>
     <div class="map-legend scene-legend">
+      <span class="glyphs" title="点位图形：巡检●  消防▲  返航■H  等待◆  过渡·"
+        >巡检● 消防▲ 返航■ 等待◆ 过渡·</span
+      >
       <span><i class="swatch" :style="{ background: palette.free }"></i>空闲</span>
       <span><i class="swatch" :style="{ background: palette.occupied }"></i>占用</span>
       <span><i class="swatch" :style="{ background: palette.unknown }"></i>未知</span>
@@ -535,7 +586,54 @@ defineExpose({ vb, follow, layerKind })
   stroke: #fff;
 }
 .scene-point.fire_operation .point-dot {
+  fill: #fff1f0;
   stroke: #ed3f3f;
+}
+.scene-point.waiting .point-dot {
+  fill: #fff7e6;
+  stroke: #c47a00;
+}
+.scene-point.transit .point-dot {
+  fill: #fff;
+  stroke: #7d8aa0;
+  stroke-dasharray: 3 2;
+}
+.glyph-text {
+  pointer-events: none;
+  font: 700 11px var(--yd-mono);
+  fill: #fff;
+}
+.overlap-picker {
+  position: absolute;
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 150px;
+  padding: 6px;
+  border: 1px solid var(--yd-border-strong);
+  border-radius: 6px;
+  background: #fff;
+  box-shadow: var(--yd-shadow-md, 0 6px 18px rgba(0, 0, 0, 0.16));
+  cursor: default;
+}
+.overlap-picker small {
+  color: var(--yd-text-3);
+}
+.overlap-picker button {
+  text-align: left;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+}
+.overlap-picker button:hover,
+.overlap-picker button:focus-visible {
+  background: var(--yd-primary-soft);
+}
+.overlap-picker .cancel {
+  color: var(--yd-text-3);
 }
 .scene-point.selected .point-dot {
   fill: #ffcf4a;

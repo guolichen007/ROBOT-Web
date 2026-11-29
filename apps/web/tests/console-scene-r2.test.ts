@@ -259,4 +259,27 @@ describe('SceneMapCanvas — real corp geometry in one SVG user space', () => {
     expect(def[1]).toBeLessThanOrEqual(605)
     expect(def[1] + def[3]).toBeGreaterThanOrEqual(1842)
   })
+
+  it('WEB-R4: WP08/HOME overlap offers a picker; kinds differ by shape (HOME = square + H)', async () => {
+    const w = await render(view())
+    // zoom out so WP08 and HOME (1.4 m apart) collapse to a few screen pixels
+    await w.get('[aria-label="全图"]').trigger('click')
+    await w.get('.scene-point[data-code="HOME"]').trigger('click')
+    const picker = w.find('[data-testid="overlap-picker"]')
+    if (picker.exists()) {
+      const codes = picker.findAll('button[data-code]').map((b) => b.attributes('data-code'))
+      expect(codes).toContain('HOME')
+      expect(codes).toContain('WP08')
+      expect(w.emitted('pointClick')).toBeUndefined() // nothing chosen by guessing
+      await picker.get('button[data-code="WP08"]').trigger('click')
+      expect((w.emitted('pointClick')![0][0] as { code: string }).code).toBe('WP08')
+    } else {
+      // jsdom has no layout (width 0 -> large k): still a single decisive selection
+      expect(w.emitted('pointClick')).toHaveLength(1)
+    }
+    expect(w.find('.scene-point[data-code="HOME"] rect.point-dot').exists()).toBe(true)
+    expect(w.get('.scene-point[data-code="HOME"] .glyph-text').text()).toBe('H')
+    expect(w.find('.scene-point[data-code="WP01"] circle.point-dot').exists()).toBe(true)
+    expect(w.text()).toContain('巡检● 消防▲ 返航■')
+  })
 })

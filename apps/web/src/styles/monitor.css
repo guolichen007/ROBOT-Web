@@ -944,6 +944,12 @@
   background: linear-gradient(90deg, #287dff, #0d61f4);
   box-shadow: 0 8px 18px rgba(23, 109, 255, 0.22);
 }
+.dock-actions .t-button.t-is-disabled {
+  background: var(--yd-surface-2, #eef1f6);
+  border-color: var(--yd-border-strong, #c9d1dd);
+  color: var(--yd-text-3, #8a94a6);
+  box-shadow: none;
+}
 .hold-estop {
   height: 100%;
   min-height: 52px;

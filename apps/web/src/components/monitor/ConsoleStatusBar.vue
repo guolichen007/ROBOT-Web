@@ -2,7 +2,8 @@
 /**
  * WEB-1 compact console status bar (DESIGN.md §3.1 / §4), WEB-R1B semantics:
  * - 平台 (browser↔platform WebSocket) and 车辆链路 (vehicle↔platform data age) are separate.
- * - 在线 ≠ 就绪: "控制就绪" comes only from the server OperationReadiness.
+ * - 在线 ≠ 就绪: "停止通道 / 运动准入" come only from the server OperationReadiness (WEB-R4: the
+ *   stop path being available never reads as permission to move).
  * - 无活动任务记录 ≠ 空闲: "空闲" only when the vehicle itself reports IDLE on live data.
  * - 部署环境 (server deployment) and 车辆来源 (vehicle namespace / simulation) are separate badges.
  * - future-dated data is an anomaly, never "live".
@@ -99,14 +100,24 @@ const dims = computed<Dim[]>(() => {
             ? { key: 'link', label: '车辆链路', value: '离线', level: 'bad' }
             : { key: 'link', label: '车辆链路', value: '未知', level: 'unknown' }
   const ops = props.readiness
+  // WEB-R4 UI: "停止通道" (independent stop/e-stop admission) is NOT "运动准入" (any motion task
+  // admitted). R3 showed 控制就绪·就绪 whenever stop was allowed, which read as "may move".
+  const motionAllowed = ['patrol_start', 'navigate_to_point', 'return_home'].some(
+    (a) => ops?.actions[a]?.allowed,
+  )
   const ready: Dim =
     props.readinessAuthority !== 'SERVER' || !ops
-      ? { key: 'ready', label: '控制就绪', value: '未知', level: 'unknown' }
+      ? { key: 'ready', label: '停止通道', value: '未知', level: 'unknown' }
       : ops.control_frozen
-        ? { key: 'ready', label: '控制就绪', value: '已冻结', level: 'warn' }
+        ? { key: 'ready', label: '运动准入', value: '已冻结', level: 'warn' }
         : ops.actions.stop_motion?.allowed
-          ? { key: 'ready', label: '控制就绪', value: '就绪', level: 'ok' }
-          : { key: 'ready', label: '控制就绪', value: '未就绪', level: 'warn' }
+          ? {
+              key: 'ready',
+              label: '停止通道',
+              value: motionAllowed ? '可用 · 运动可准入' : '可用 · 运动未准入',
+              level: 'ok',
+            }
+          : { key: 'ready', label: '停止通道', value: '不可用', level: 'warn' }
   const t = activeTask.value
   const mode = (r?.current_mode ?? r?.mode) as string | undefined
   const sceneKind: Record<string, string> = {
@@ -121,6 +132,7 @@ const dims = computed<Dim[]>(() => {
     if (task.phase === 'SUCCEEDED_UNCONFIRMED') return `${kind} · 待终态确认`
     if (task.phase === 'WAITING_OBSTACLE') return `${kind} · 等待障碍`
     if (task.phase === 'PAUSED') return `${kind} · 车端暂停`
+    if (task.status === 'NEEDS_REVIEW') return `${kind} · 待人工核实`
     return `${kind} · ${task.status === 'QUEUED' ? '已提交' : '执行中'}`
   }
   const task: Dim = t

@@ -467,6 +467,16 @@
 .console-action-bar .dock-task .t-button--variant-base.t-button--theme-primary {
   background: linear-gradient(90deg, #287dff, #0d61f4);
 }
+/* WEB-R4 UI: a disabled primary task button must not look executable (the gradient above used to
+   override TDesign's disabled colour, so 开始巡检 stayed bright blue while disabled) */
+.console-action-bar .dock-task .t-button.t-is-disabled,
+.console-action-bar .dock-task .t-button:disabled {
+  background: var(--yd-surface-2, #eef1f6) !important;
+  border-color: var(--yd-border-strong, #c9d1dd) !important;
+  color: var(--yd-text-3, #8a94a6) !important;
+  box-shadow: none !important;
+  cursor: not-allowed;
+}
 .console-action-bar .dock-safety {
   display: grid;
   grid-template-columns: 104px 148px minmax(170px, 210px);

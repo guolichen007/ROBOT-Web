@@ -80,7 +80,14 @@
       </div>
     </header>
 
-    <p v-if="error" class="se-error" role="alert" data-testid="se-error">
+    <p
+      v-if="error"
+      class="se-error"
+      :class="`level-${noticeLevel}`"
+      :role="noticeLevel === 'error' ? 'alert' : 'status'"
+      :data-level="noticeLevel"
+      data-testid="se-error"
+    >
       <span>{{ error }}</span>
       <button
         type="button"
@@ -716,6 +723,13 @@ const grid = shallowRef<NavMapGrid | null>(null)
 const meta = shallowRef<NavMapMeta | null>(null)
 const preview = ref('')
 const error = ref('')
+// WEB-R4 UI: success / warning / refusal use distinct styles (R3 showed 已复制 in error red)
+const noticeLevel = computed<'error' | 'warning' | 'success'>(() => {
+  const text = error.value
+  if (/被拒绝|失败|错误|冲突/.test(text)) return 'error'
+  if (/未修改|注意|未核实|未知区/.test(text)) return 'warning'
+  return 'success'
+})
 const issues = ref<Issue[]>([])
 const selectedId = ref<string | null>(null)
 const addKind = ref<PointKind | null>(null)
@@ -1332,6 +1346,16 @@ input:focus-visible {
   font-size: 18px;
   cursor: pointer;
   min-height: 0;
+}
+.se-error.level-success {
+  border-color: var(--yd-success-border, #9fd9b9) !important;
+  background: var(--yd-success-soft, #e8f7ef) !important;
+  color: #0f7a4b !important;
+}
+.se-error.level-warning {
+  border-color: #f3cf96 !important;
+  background: var(--yd-warning-soft, #fff6e6) !important;
+  color: #9a5a00 !important;
 }
 .se-error {
   display: flex;

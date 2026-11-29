@@ -82,6 +82,7 @@ export const taskTypeLabel = map(
     NAVIGATE: '导航任务',
     NAVIGATE_TO_PRESET: '前往预设点',
     RETURN_DOCK: '返回待命区',
+    SIM_V21_MISSION: '场景任务（V2.1）',
   },
   '其它任务',
 )
@@ -229,6 +230,11 @@ export const auditActionLabel = (v?: string): string =>
     RESET_ESTOP: '急停复位',
     PATROL_STOP_REQUEST: '请求停止巡检',
     TASK_PATROL_CREATE: '创建巡检任务',
+    SIM_MISSION_ADMIT: '创建场景任务',
+    SIM_MISSION_CANCEL_REQUEST: '请求取消场景任务',
+    SIM_MISSION_DISPOSITION: '人工核实关闭场景任务',
+    SCENE_LOAD_REQUEST: '请求加载场景',
+    SCENE_ARCHIVE: '归档场景',
     TASK_EXTINGUISH_CREATE: '创建灭火任务',
     NAVIGATE_PRESET_CREATE: '创建导航任务',
     ALARM_MANUAL_CREATE: '人工创建火情',
@@ -332,6 +338,7 @@ const CHIP_LABELS: Record<string, string> = {
   DENIED_DISABLED: '停用拒绝',
   MATCHED: '已匹配',
   UNMATCHED: '位置未匹配',
+  NEEDS_REVIEW: '待人工核实',
 }
 
 export function stateChipLabel(value: string): string {

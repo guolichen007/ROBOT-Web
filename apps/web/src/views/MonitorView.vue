@@ -835,6 +835,10 @@ onUnmounted(() => {
               <b v-if="sceneView.draft_preview" class="draft-flag">草稿预览</b></span
             >
           </div>
+          <div v-else-if="consoleScene.view.value?.business_mode === 'SCENE_V2'">
+            <h2>运营地图</h2>
+            <span>V2.1 场景车辆 · 不使用旧停车场地图</span>
+          </div>
           <div v-else>
             <h2>停车场二维地图</h2>
             <span

@@ -423,3 +423,27 @@ def test_r002_never_gets_legacy_map_or_legacy_tasks(client, auth, monkeypatch):
     monkeypatch.setattr(get_settings(), "legacy_map_test_vehicles", "R002")
     again = client.get("/api/v1/scenes/console/R002", headers=auth).json()
     assert again["business_mode"] == "LEGACY_TEST"
+
+
+# ---------------------------------------------------------------- R4-4 task pages
+def test_task_pages_know_scene_missions_and_refuse_legacy_cancel(client, auth, sim, ready):
+    pub, _ = _ready_scene(client, auth, sim)
+    out = _mission(client, auth, pub["scene_id"], "RETURN_HOME").json()
+    tid = out["task_id"]
+    rows = client.get(
+        "/api/v1/tasks", params={"type": "SIM_V21_MISSION", "status": "QUEUED"}, headers=auth
+    ).json()
+    assert [r["id"] for r in rows] == [tid]
+    detail = client.get(f"/api/v1/tasks/{tid}", headers=auth).json()
+    trace = detail["scene_mission"]
+    assert trace["mission_kind"] == "RETURN_HOME" and trace["nav_map"]["map_code"] == MAP_CODE
+    assert trace["scene_digest"] == pub["scene_digest"] and trace["executor"] == "SIM_EXECUTOR"
+    r = client.post(
+        f"/api/v1/tasks/{tid}/cancel", headers={**auth, "Idempotency-Key": str(uuid4())}
+    )
+    assert r.status_code == 409 and r.json()["error"]["code"] == "USE_SCENE_MISSION_CANCEL"
+    audit = client.get(
+        "/api/v1/history/audit", params={"action": "SIM_MISSION_ADMIT"}, headers=auth
+    )
+    assert audit.status_code == 200, audit.text
+    assert any(x.get("resource_id") == out["mission_request"]["mission_id"] for x in audit.json())

@@ -249,6 +249,49 @@ def list_tasks(
     return [task_view(db, x, robots) for x in rows]
 
 
+def scene_mission_trace(row: Task, events: list[dict]) -> dict:
+    """WEB-R4 traceability of one V2.1 scene mission (task basics -> map/scene identity -> target
+    / frozen route -> execution events -> terminal evidence or review -> operator actions)."""
+    p = row.parameters_json or {}
+    req = p.get("request") or {}
+    snap = req.get("route_snapshot") or {}
+    return {
+        "mission_id": p.get("mission_id"),
+        "mission_kind": req.get("mission_kind"),
+        "operator_id": req.get("operator_id"),
+        "executor": p.get("executor"),
+        "scene_id": req.get("scene_id"),
+        "scene_version": req.get("scene_version"),
+        "scene_digest": req.get("scene_digest"),
+        "nav_map": {
+            "map_code": req.get("nav_map_code"),
+            "map_checksum": req.get("nav_map_checksum"),
+        },
+        "target": req.get("target"),
+        "route": {
+            "route_id": snap.get("route_id"),
+            "closed": snap.get("closed"),
+            "corridor_refs": snap.get("corridor_refs"),
+            "waypoints": [
+                {k: w.get(k) for k in ("index", "point_id", "arrival", "closing")}
+                for w in snap.get("waypoints") or []
+            ],
+        }
+        if snap
+        else None,
+        "boot_id": (p.get("v21") or {}).get("boot_id"),
+        "vehicle_state": (p.get("v21") or {}).get("state"),
+        "confirm_code": p.get("confirm_code"),
+        "terminal_evidence": p.get("terminal_evidence"),
+        "review": p.get("review"),
+        "cancel_requested_at": p.get("cancel_requested_at"),
+        "cancel_requested_by": p.get("cancel_requested_by"),
+        "cancel_confirmed_at": p.get("cancel_confirmed_at"),
+        "rejected_feedback": p.get("rejected") or {},
+        "event_count": len(events),
+    }
+
+
 @router.get("/{task_id}")
 def task_detail(
     task_id: str,
@@ -279,6 +322,8 @@ def task_detail(
             select(Command).where(Command.task_id == row.id).order_by(Command.issued_at)
         ).all()
     ]
+    if row.type == "SIM_V21_MISSION":
+        result["scene_mission"] = scene_mission_trace(row, result["events"])
     plan_id = (row.parameters_json or {}).get("patrol_plan_id")
     plan = db.get(PatrolPlan, plan_id) if plan_id else None
     result["plan"] = (
@@ -544,6 +589,14 @@ def cancel_task(
         raise HTTPException(404, "任务不存在")
     if row.status in {"SUCCEEDED", "FAILED", "CANCELLED"}:
         raise HTTPException(409, "任务已处于终态")
+    if row.type == "SIM_V21_MISSION":
+        # WEB-R4: a scene mission is cancelled only as a REQUEST the executor confirms
+        # (POST /scenes/sim-missions/{id}/cancel); never a canonical cancel_task downlink
+        raise PlatformError(
+            "USE_SCENE_MISSION_CANCEL",
+            "场景任务请在综合控制台或场景任务接口取消（取消为请求，需执行器确认）",
+            status_code=409,
+        )
     robot = db.get(Robot, row.robot_id)
     if not robot:
         raise HTTPException(409, "任务所属机器人不存在")

@@ -137,6 +137,31 @@ const thermal = c[1]
 await page.screenshot({ path: join(out, 'media_r002_thermal_disconnected.png') })
 assert.ok(rgbStillLive && !thermal.live, JSON.stringify(c))
 ok('single_stream_disconnect_isolated', { cards: c })
+
+// WEB-R4: real recovery — the publisher comes back (MEDIA_RESTART_CMD restarts the synthetic
+// R002 thermal source on this stack) and the card returns to LIVE by its bounded auto-reconnect,
+// without any operator click; then leaving the console releases every WHEP session.
+if (process.env.MEDIA_RESTART_CMD) {
+  const { spawn } = await import('node:child_process')
+  const child = spawn('sh', ['-c', process.env.MEDIA_RESTART_CMD], { stdio: 'ignore', detached: true })
+  child.unref()
+  const recovered = await page
+    .waitForFunction(() => document.querySelectorAll('.video-card .video-live-tag').length === 2, null, {
+      timeout: 20000,
+    })
+    .then(() => true)
+    .catch(() => false)
+  c = await cards()
+  await page.screenshot({ path: join(out, 'media_r002_thermal_recovered.png') })
+  assert.ok(recovered && c.every((x) => x.live), JSON.stringify(c))
+  ok('thermal_auto_reconnect_after_publisher_returns', { cards: c })
+  const before = await (await fetch('http://127.0.0.1:9997/v3/webrtcsessions/list')).json()
+  await page.goto('/tasks')
+  await page.waitForTimeout(2500)
+  const after = await (await fetch('http://127.0.0.1:9997/v3/webrtcsessions/list')).json()
+  assert.ok(after.itemCount === 0, `webrtc sessions left: ${after.itemCount}`)
+  ok('players_released_on_leave', { sessions_before: before.itemCount, sessions_after: after.itemCount })
+}
 writeFileSync(join(out, 'media_flow.json'), JSON.stringify({ steps, errors }, null, 2))
 console.log(JSON.stringify({ steps: steps.length, errors }))
 await browser.close()

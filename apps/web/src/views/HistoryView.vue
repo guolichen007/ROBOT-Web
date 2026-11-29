@@ -7,6 +7,7 @@ import { nextTick, onMounted, onUnmounted, ref } from 'vue'
 import DataTable from '@/components/DataTable.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import { api } from '@/lib/api'
+import { stateChipLabel, taskTypeLabel } from '@/lib/ui-labels'
 import { useMonitorStore } from '@/stores/monitor'
 
 const monitor = useMonitorStore()
@@ -126,6 +127,9 @@ onUnmounted(() => {
                 { key: 'created_at', label: '创建时间' },
               ]
       "
-    />
+    >
+      <template #type="{ value }">{{ tab === 'tasks' ? taskTypeLabel(String(value)) : value }}</template>
+      <template #status="{ value }">{{ tab === 'tasks' ? stateChipLabel(String(value)) : value }}</template>
+    </DataTable>
   </section>
 </template>
