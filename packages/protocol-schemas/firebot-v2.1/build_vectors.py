@@ -632,7 +632,9 @@ receipt_vectors = {
             "RECEIPT_STALE_BOOT_ID",
             receipt=mutate(receipt_rej, ["boot_id"], BOOT_OLD),
         ),
-        confirm_case("R2_rejected_while_boot_unknown", "RECEIPT_STALE_BOOT_ID", receipt_rej, boot=None),
+        confirm_case(
+            "R2_rejected_while_boot_unknown", "RECEIPT_STALE_BOOT_ID", receipt_rej, boot=None
+        ),
         confirm_case(
             "R2_rejected_dated_2020",
             "RECEIPT_OUTSIDE_LOAD_WINDOW",
@@ -681,6 +683,7 @@ mreq = {
         ],
     },
     "nav_map_checksum": nav["map_checksum"],
+    "nav_map_code": nav["map_code"],
     "resume_of": None,
     "issued_at": T0,
     "expires_at": T2,
@@ -831,8 +834,23 @@ task_dispatched = {
 }
 
 
-def apply_case(name: str, expect: str, feedback: dict, task: dict = task_exec, now: str = NOW):
-    return {"name": name, "task": task, "feedback": feedback, "now": now, "expect": expect}
+def apply_case(
+    name: str,
+    expect: str,
+    feedback: dict,
+    task: dict = task_exec,
+    now: str = NOW,
+    current_boot_id: str | None = BOOT,
+):
+    # WEB-R4 P0-02: every reducer case names the vehicle's CURRENT boot session explicitly
+    return {
+        "name": name,
+        "task": task,
+        "feedback": feedback,
+        "now": now,
+        "current_boot_id": current_boot_id,
+        "expect": expect,
+    }
 
 
 feedback_vectors = {
@@ -1331,10 +1349,35 @@ task_succeeded = {
 snap_arrived = copy.deepcopy(snap_loaded)
 snap_arrived["pose"]["observed_at"] = "2026-11-26T09:00:06+08:00"
 snap_arrived["pose"]["value"] = pose(8.05, 0.02, 0.05)
+# WEB-R4 P0-03: stillness = >= 3 independent consecutive samples of the current boot on the
+# mission's nav map, all after the claim (05.0) and fresh at NOW (07.0)
+STILL_AT = [
+    "2026-11-26T09:00:05.6+08:00",
+    "2026-11-26T09:00:05.8+08:00",
+    "2026-11-26T09:00:06+08:00",
+]
+
+
+def still(seq: int, at: str, **over) -> dict:
+    return {
+        "seq": seq,
+        "boot_id": BOOT,
+        "observed_at": at,
+        "received_at": at,
+        "linear_mps": 0.0,
+        "angular_mps": 0.0,
+        "map_code": nav["map_code"],
+        "map_checksum": nav["map_checksum"],
+        **over,
+    }
+
+
+EVIDENCE = [still(100 + i, at) for i, at in enumerate(STILL_AT)]
 snap_arrived["motion"] = {
     "stationary": True,
     "quality": "LIVE",
     "observed_at": "2026-11-26T09:00:06+08:00",
+    "evidence": EVIDENCE,
 }
 SUCCESS_NOW = "2026-11-26T09:00:07+08:00"
 
@@ -1488,12 +1531,14 @@ def vstate(latest, state="PENDING", boot=BOOT) -> dict:
     }
 
 
-def st(name, expect, state, receipt, manifest=scene_pub):
+def st(name, expect, state, receipt, manifest=scene_pub, received_at=T1):
+    # WEB-R4 P1-01: the SERVER receive time is part of every case
     return {
         "name": name,
         "vehicle_scene": state,
         "manifest": manifest,
         "receipt": receipt,
+        "received_at": received_at,
         "expect": expect,
     }
 
@@ -1544,6 +1589,132 @@ receipt_vectors["state_cases"] = [
         mutate(receipt_rej, ["reported_at"], "2020-01-01T00:00:00+08:00"),
     ),
     st("newer_load_confirmed_ok", "OK", vstate(load_req_v2), receipt_v2, scene_pub_v2),
+]
+
+# ---------------------------------------------------------------- WEB-R4 independent review
+# Function-level false accepts of R3 (b114b4f) pinned as vectors; each was True/OK before R4.
+fb_cancel_queued = {
+    **fb_accepted,
+    "seq": 1,
+    "state": "CANCELLED",
+    "phase": "CANCELLED",
+    "goal_id": None,
+}
+feedback_vectors["apply_cases"] += [
+    apply_case(
+        "R4_P0_02_feedback_of_previous_boot_session",
+        "BOOT_NOT_CURRENT",
+        {**fb, "seq": 22},
+        current_boot_id="1b1b1b1b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+    ),
+    apply_case(
+        "R4_P0_02_current_boot_unknown", "BOOT_UNKNOWN", {**fb, "seq": 22}, current_boot_id=None
+    ),
+    apply_case(
+        "R4_P1_02_queued_mission_cancel_confirmed_ok",
+        "OK",
+        fb_cancel_queued,
+        task=task_dispatched,
+    ),
+    apply_case(
+        "R4_P1_02_accept_after_request_expired",
+        "MISSION_EXPIRED",
+        fb_accepted,
+        task={**task_dispatched, "expires_at": "2026-11-26T09:00:05+08:00"},
+    ),
+    apply_case(
+        "R4_P1_02_cancel_after_request_expired_still_ends_it",
+        "OK",
+        fb_cancel_queued,
+        task={**task_dispatched, "expires_at": "2026-11-26T09:00:05+08:00"},
+    ),
+]
+
+
+def ev(*samples) -> dict:
+    return mutate(snap_arrived, ["motion", "evidence"], list(samples))
+
+
+feedback_vectors["success_cases"] += [
+    success(
+        "R4_P0_03_single_zero_speed_frame",
+        "STATIONARY_EVIDENCE_INSUFFICIENT",
+        snapshot=ev(EVIDENCE[-1]),
+    ),
+    success(
+        "R4_P0_03_no_evidence_at_all",
+        "STATIONARY_EVIDENCE_INSUFFICIENT",
+        snapshot=mutate(snap_arrived, ["motion", "evidence"], None, delete=True),
+    ),
+    success(
+        "R4_P0_03_same_frame_read_three_times",
+        "STATIONARY_EVIDENCE_NOT_INDEPENDENT",
+        snapshot=ev(EVIDENCE[-1], EVIDENCE[-1], EVIDENCE[-1]),
+    ),
+    success(
+        "R4_P0_03_one_moving_frame_in_window",
+        "NOT_STATIONARY",
+        snapshot=ev(EVIDENCE[0], {**EVIDENCE[1], "linear_mps": 0.2}, EVIDENCE[2]),
+    ),
+    success(
+        "R4_P0_03_speed_unknown_in_window",
+        "STATIONARY_EVIDENCE_INVALID",
+        snapshot=ev(EVIDENCE[0], {**EVIDENCE[1], "angular_mps": None}, EVIDENCE[2]),
+    ),
+    success(
+        "R4_P0_03_evidence_from_previous_boot",
+        "STATIONARY_EVIDENCE_BOOT_MISMATCH",
+        snapshot=ev({**EVIDENCE[0], "boot_id": BOOT_OLD}, EVIDENCE[1], EVIDENCE[2]),
+    ),
+    success(
+        "R4_P0_03_evidence_on_other_map",
+        "STATIONARY_EVIDENCE_MAP_MISMATCH",
+        snapshot=ev(EVIDENCE[0], {**EVIDENCE[1], "map_code": "OTHER_MAP"}, EVIDENCE[2]),
+    ),
+    success(
+        "R4_P0_03_evidence_before_claim",
+        "MOTION_PREDATES_CLAIM",
+        snapshot=ev(still(99, "2026-11-26T09:00:04.9+08:00"), EVIDENCE[1], EVIDENCE[2]),
+    ),
+    success(
+        "R4_P0_03_window_too_long",
+        "MOTION_STALE",
+        task={**task_succeeded, "succeeded_reported_at": "2026-11-26T09:00:00+08:00"},
+        snapshot=ev(still(99, "2026-11-26T09:00:01+08:00"), EVIDENCE[1], EVIDENCE[2]),
+    ),
+    success(
+        "R4_P0_04_other_map_code_same_checksum",
+        "NAV_MAP_MISMATCH",
+        snapshot=mutate(snap_arrived, ["pose", "map_code"], "OTHER_MAP"),
+    ),
+    success(
+        "R4_P0_04_request_without_map_code",
+        "NAV_MAP_IDENTITY_INCOMPLETE",
+        request=mutate(mreq, ["nav_map_code"], None, delete=True),
+    ),
+]
+readiness_vectors["admission_cases"] += [
+    admit(
+        "R4_P0_04_admission_other_map_code_same_checksum",
+        "NAV_MAP_MISMATCH",
+        snapshot=mutate(snap_loaded, ["pose", "map_code"], "OTHER_MAP"),
+    ),
+]
+receipt_vectors["state_cases"] += [
+    st(
+        "R4_P1_01_receipt_received_after_load_expired",
+        "RECEIPT_RECEIVED_AFTER_EXPIRY",
+        vstate(load_req),
+        receipt_ok,
+        received_at="2026-11-26T10:00:00+08:00",
+    ),
+    st(
+        "R4_P1_01_receipt_received_exactly_at_expiry_ok",
+        "OK",
+        vstate(load_req),
+        receipt_ok,
+        received_at=T_LOAD_EXP,
+    ),
 ]
 
 ALL = {

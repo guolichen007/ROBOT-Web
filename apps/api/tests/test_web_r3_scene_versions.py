@@ -81,7 +81,7 @@ def test_archive_rules(client, auth):
 
 
 def test_point_grid_checks_classify_free_occupied_unknown_outside(client, auth):
-    # the R1C test grid is 40x30 all-free (254) with origin (-10,-5), 0.05 m/px
+    # the R1C test grid is 300x120 all-free (254) with origin (-10,-5), 0.05 m/px
     draft, _ = _full_scene(client, auth)
     pts = [
         {

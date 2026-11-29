@@ -26,6 +26,7 @@ from test_web_r1c_scene_publish_load import (  # noqa: F401  (autouse cleanup fi
     _baseline,
     _full_scene,
     _publish,
+    co_site,
 )
 
 SIM_ID = "firebot-sim-r002-01"
@@ -142,6 +143,7 @@ def _reasons(client, auth, scene_id, kind="PATROL", **body) -> list[str]:
 
 def test_draft_unloaded_real_and_mismatch_are_refused_server_side(client, auth, sim):
     draft, parts = _full_scene(client, auth)
+    co_site(SIM_ID, draft["scene_id"])  # WEB-R4: same site (else SCENE_SITE_MISMATCH first)
     _pose(SIM_ID, sim)
     rid = parts["route"]["route_id"]
     assert "SCENE_DRAFT" in _reasons(client, auth, draft["scene_id"], route_id=rid)
@@ -203,7 +205,7 @@ def test_console_admission_matches_creation_and_names_every_reason(client, auth,
 
 
 def test_patrol_navigate_home_freeze_targets_from_the_manifest(client, auth, sim, ready):
-    draft, parts = _full_scene(client, auth)
+    draft, parts = _full_scene(client, auth, corridor_on_route=False)
     pub = _publish(client, auth, draft).json()
     _load(pub["scene_id"], sim, pub["scene_digest"])
     _pose(SIM_ID, sim)

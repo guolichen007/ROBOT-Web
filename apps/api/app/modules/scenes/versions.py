@@ -28,6 +28,7 @@ from app.db.models import (
     Robot,
     SceneCorridor,
     SceneDisplayLayer,
+    SceneLoadRequest,
     SceneParkingSlot,
     ScenePoint,
     SceneRoute,
@@ -144,6 +145,8 @@ def archive_scene(
     from app.modules.scenes.router import _v2, scene_payload
 
     version = _v2(db, scene_id)
+    # WEB-R4 P1-01: serialised with POST /load on the version row (no archive/load race)
+    db.refresh(version, with_for_update=True)
     if version.status != "PUBLISHED":
         raise PlatformError("SCENE_NOT_PUBLISHED", "只有已发布场景可以归档", status_code=409)
     in_use = db.scalar(
@@ -151,6 +154,19 @@ def archive_scene(
     )
     if in_use:
         raise PlatformError("SCENE_IN_USE", "车辆已加载该场景，不能归档", status_code=409)
+    pending = db.scalar(
+        select(func.count())
+        .select_from(SceneLoadRequest)
+        .where(
+            SceneLoadRequest.map_version_id == scene_id,
+            SceneLoadRequest.state == "PENDING",
+            SceneLoadRequest.expires_at >= datetime.now(UTC),
+        )
+    )
+    if pending:
+        raise PlatformError(
+            "SCENE_LOAD_PENDING", "该场景有进行中的加载请求，不能归档", status_code=409
+        )
     version.status = "ARCHIVED"
     write_audit(
         db,

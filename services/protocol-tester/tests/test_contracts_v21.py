@@ -86,7 +86,12 @@ def _named(contract: str, key: str) -> list:
 @pytest.mark.parametrize("case", _named("MissionFeedback", "apply_cases"))
 def test_feedback_reducer_cases(case: dict) -> None:
     c.validate("MissionFeedback", case["feedback"])  # every case is schema-valid on purpose
-    ok, code, nxt = c.apply_feedback(case["task"], case["feedback"], now=_dt(case["now"]))
+    ok, code, nxt = c.apply_feedback(
+        case["task"],
+        case["feedback"],
+        now=_dt(case["now"]),
+        current_boot_id=case["current_boot_id"],
+    )
     assert code == case["expect"]
     assert ok is (case["expect"] == "OK")
     if not ok:
@@ -139,7 +144,10 @@ def test_scene_receipt_only_latest_load_current_boot(case: dict) -> None:
     c.validate("SceneLoadReceipt", case["receipt"])
     before = dict(case["vehicle_scene"])
     applied, code, nxt = c.apply_scene_receipt(
-        case["vehicle_scene"], case["manifest"], case["receipt"]
+        case["vehicle_scene"],
+        case["manifest"],
+        case["receipt"],
+        received_at=_dt(case["received_at"]),
     )
     assert code == case["expect"]
     if case["expect"] == "OK":
@@ -182,6 +190,33 @@ def test_reviewed_r1c_false_accepts_all_rejected() -> None:
         },
         ("OperationReadiness", "admission_cases"): {
             "R1C_5_fresh_snapshot_stale_pose_observation": "POSE_STALE",
+        },
+    }
+    for (contract, key), names in expected.items():
+        cases = {x["name"]: x for x in _load(contract)[key]}
+        for name, code in names.items():
+            assert cases[name]["expect"] == code, name
+
+
+def test_reviewed_r4_false_accepts_all_rejected() -> None:
+    """WEB-R4 independent review: R3 function-level false accepts pinned as vectors."""
+    expected = {
+        ("MissionFeedback", "apply_cases"): {
+            "R4_P0_02_feedback_of_previous_boot_session": "BOOT_NOT_CURRENT",
+            "R4_P0_02_current_boot_unknown": "BOOT_UNKNOWN",
+            "R4_P1_02_queued_mission_cancel_confirmed_ok": "OK",
+            "R4_P1_02_accept_after_request_expired": "MISSION_EXPIRED",
+        },
+        ("MissionFeedback", "success_cases"): {
+            "R4_P0_03_single_zero_speed_frame": "STATIONARY_EVIDENCE_INSUFFICIENT",
+            "R4_P0_03_same_frame_read_three_times": "STATIONARY_EVIDENCE_NOT_INDEPENDENT",
+            "R4_P0_04_other_map_code_same_checksum": "NAV_MAP_MISMATCH",
+        },
+        ("OperationReadiness", "admission_cases"): {
+            "R4_P0_04_admission_other_map_code_same_checksum": "NAV_MAP_MISMATCH",
+        },
+        ("SceneLoadReceipt", "state_cases"): {
+            "R4_P1_01_receipt_received_after_load_expired": "RECEIPT_RECEIVED_AFTER_EXPIRY",
         },
     }
     for (contract, key), names in expected.items():
@@ -257,15 +292,20 @@ def test_full_multi_waypoint_sequence_then_resume_generation() -> None:
                 c.validate("MissionFeedback", fb)
             continue
         c.validate("MissionFeedback", fb)
-        ok, code, task = c.apply_feedback(task, fb, now=now)
+        ok, code, task = c.apply_feedback(task, fb, now=now, current_boot_id=task["boot_id"])
         assert code == expect, (over, code)
     assert task["state"] == "PAUSED" and task["waypoint_index"] == 1 and task["goal_id"] == "g1"
     # resume dispatched as generation 2 with a new command: gen-1 stragglers are rejected
     resumed = {**task, "execution_gen": 2, "command_id": "f6000000-0000-4000-8000-000000000003"}
     straggler = {**base, "seq": seq + 1, "goal_id": "g1", "waypoint_index": 1}
-    assert c.apply_feedback(resumed, straggler, now=now)[1] == "COMMAND_MISMATCH"
+    boot = resumed["boot_id"]
+    assert c.apply_feedback(resumed, straggler, now=now, current_boot_id=boot)[1] == (
+        "COMMAND_MISMATCH"
+    )
     same_cmd = {**straggler, "command_id": resumed["command_id"]}
-    assert c.apply_feedback(resumed, same_cmd, now=now)[1] == "STALE_EXECUTION_GEN"
+    assert c.apply_feedback(resumed, same_cmd, now=now, current_boot_id=boot)[1] == (
+        "STALE_EXECUTION_GEN"
+    )
 
 
 def test_reviewed_counterexamples_all_rejected() -> None:

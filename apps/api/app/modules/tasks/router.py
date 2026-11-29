@@ -20,6 +20,7 @@ from app.core.events import append_event, get_redis
 from app.core.idempotency import lookup, store
 from app.core.scope import scoped_robot_ids
 from app.core.serialization import serialize_model
+from app.core.vehicle_mode import assert_legacy_task_allowed
 from app.db.models import (
     Command,
     ExtinguishPoint,
@@ -134,6 +135,7 @@ def create_task(
     if cached:
         return cached.response_json
     robot = find_robot(db, payload.robot_id, auth)
+    assert_legacy_task_allowed(robot)  # WEB-R4 P0-01
     if task_type == "EXTINGUISH":
         mode = payload.parameters.get("extinguish_mode")
         if mode not in EXTINGUISH_MODES:
@@ -307,6 +309,7 @@ def patrol(
     if cached:
         return cached.response_json
     robot = find_robot(db, payload.robot_id, auth)
+    assert_legacy_task_allowed(robot)  # WEB-R4 P0-01
     plan = db.scalar(
         select(PatrolPlan)
         .where(PatrolPlan.robot_id == robot.id, PatrolPlan.enabled.is_(True))
@@ -359,6 +362,7 @@ def patrol_plan_task(
     if cached:
         return cached.response_json
     robot = find_robot(db, payload.robot_id, auth)
+    assert_legacy_task_allowed(robot)  # WEB-R4 P0-01
     plan = db.get(PatrolPlan, payload.patrol_plan_id)
     if not plan or plan.robot_id != robot.id:
         raise PlatformError("PATROL_PLAN_INVALID", "巡检计划不存在或不属于当前机器人")
@@ -453,6 +457,7 @@ def return_dock(
     if cached:
         return cached.response_json
     robot = find_robot(db, payload.robot_id, auth)
+    assert_legacy_task_allowed(robot)  # WEB-R4 P0-01
     # Resume context is cleared by a successful return: find the latest
     # cancelled patrol so we can reverse its route cursor back home.
     previous = db.scalar(

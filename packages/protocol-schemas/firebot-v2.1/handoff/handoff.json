@@ -3,7 +3,7 @@
   "status": "DRAFT_NOT_FROZEN",
   "schema": {
     "path": "firebot-web-v2.1.contracts.schema.json",
-    "sha256": "df03440f23e4aa200425da3e920ceaaa6d10013e121375d146af78c25af494aa"
+    "sha256": "aa350f4cfc3dc9ff994f99e49ae4b8ee57e5c8df3a512925af105465ac722541"
   },
   "core_contracts": [
     "VehicleSnapshot",
@@ -41,7 +41,7 @@
     },
     "OperationReadiness": {
       "path": "vectors/OperationReadiness.vectors.json",
-      "sha256": "3f12b38b69ae93432913f13e6465f1104b433069ef14396b601d33d546afa032",
+      "sha256": "0208e5f5de72726519ed7d6446c2cf6132f3f102d7b99713840bc27459410a61",
       "case_sets": [
         "admission_cases",
         "invalid",
@@ -58,7 +58,7 @@
     },
     "SceneLoadReceipt": {
       "path": "vectors/SceneLoadReceipt.vectors.json",
-      "sha256": "7660df589e3fa1011bb21d3f864e17c005e173059f97803e705d402699ab91c5",
+      "sha256": "e591707a216d2d1adf25f7180ffdf0eb554bfd42f9585980c10b7bea1df99b1c",
       "case_sets": [
         "confirm_cases",
         "invalid",
@@ -68,7 +68,7 @@
     },
     "MissionRequest": {
       "path": "vectors/MissionRequest.vectors.json",
-      "sha256": "3c6b5593268b5fcd7e63672c8ba4dfc3c8d91c9f5abba9887343c783573fc27a",
+      "sha256": "a4e345e2ed9b8831287a9b07f10b42bbad8e1698b456cf8e44e53c5eab8a3410",
       "case_sets": [
         "invalid",
         "valid"
@@ -76,7 +76,7 @@
     },
     "MissionFeedback": {
       "path": "vectors/MissionFeedback.vectors.json",
-      "sha256": "a138e244b7ef4919a230adb5a1eafa342843b03976d1e15fc3dde6a038f8df34",
+      "sha256": "42c18f0a7296b36820333f94ce33da2e8a78a70ab2791db520e441fc2b8c6dd3",
       "case_sets": [
         "apply_cases",
         "invalid",

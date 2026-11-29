@@ -15,6 +15,7 @@ from sqlalchemy import select
 
 from app.core.errors import PlatformError
 from app.core.events import get_redis
+from app.core.vehicle_mode import assert_legacy_task_allowed
 from app.db.models import NavigationPreset, Robot, Task, TaskEvent, Trajectory
 from app.modules.commands.service import create_durable_command, task_code
 from app.modules.navigation.route_builder import REMOTE_WAITING, build_return_waypoints
@@ -46,6 +47,7 @@ def build_return_task(
     source: str,
     previous_task: Task | None,
 ) -> tuple[Task, str]:
+    assert_legacy_task_allowed(robot)  # WEB-R4 P0-01 (also covers the scheduler)
     waiting = db.scalar(
         select(NavigationPreset).where(
             NavigationPreset.map_version_id.in_(

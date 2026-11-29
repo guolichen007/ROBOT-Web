@@ -406,6 +406,7 @@
         "observed_at": "2026-11-26T09:00:05+08:00"
       },
       "now": "2026-11-26T09:00:06+08:00",
+      "current_boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
       "expect": "OK"
     },
     {
@@ -444,6 +445,7 @@
         "observed_at": "2026-11-26T09:00:05+08:00"
       },
       "now": "2026-11-26T09:00:06+08:00",
+      "current_boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
       "expect": "OK"
     },
     {
@@ -484,6 +486,7 @@
         "observed_at": "2026-11-26T09:00:05+08:00"
       },
       "now": "2026-11-26T09:00:06+08:00",
+      "current_boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
       "expect": "OK"
     },
     {
@@ -524,6 +527,7 @@
         "observed_at": "2026-11-26T09:00:05+08:00"
       },
       "now": "2026-11-26T09:00:06+08:00",
+      "current_boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
       "expect": "WAYPOINT_SKIPPED"
     },
     {
@@ -564,6 +568,7 @@
         "observed_at": "2026-11-26T09:00:05+08:00"
       },
       "now": "2026-11-26T09:00:06+08:00",
+      "current_boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
       "expect": "GOAL_REUSED"
     },
     {
@@ -601,6 +606,7 @@
         "observed_at": "2026-11-26T09:00:05+08:00"
       },
       "now": "2026-11-26T09:00:06+08:00",
+      "current_boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
       "expect": "GOAL_REUSED"
     },
     {
@@ -648,6 +654,7 @@
         "stationary": true
       },
       "now": "2026-11-26T09:00:06+08:00",
+      "current_boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
       "expect": "INTERMEDIATE_SUCCEEDED"
     },
     {
@@ -688,6 +695,7 @@
         "observed_at": "2026-11-26T09:00:05+08:00"
       },
       "now": "2026-11-26T09:00:06+08:00",
+      "current_boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
       "expect": "OK"
     },
     {
@@ -728,6 +736,7 @@
         "observed_at": "2026-11-26T09:00:05+08:00"
       },
       "now": "2026-11-26T09:00:06+08:00",
+      "current_boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
       "expect": "GOAL_REQUIRED"
     },
     {
@@ -768,6 +777,7 @@
         "observed_at": "2026-11-26T09:00:05+08:00"
       },
       "now": "2026-11-26T09:00:06+08:00",
+      "current_boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
       "expect": "ILLEGAL_TRANSITION"
     },
     {
@@ -815,6 +825,7 @@
         "stationary": true
       },
       "now": "2026-11-26T09:00:06+08:00",
+      "current_boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
       "expect": "ILLEGAL_TRANSITION"
     },
     {
@@ -853,6 +864,7 @@
         "observed_at": "2026-11-26T09:00:05+08:00"
       },
       "now": "2026-11-26T09:00:06+08:00",
+      "current_boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
       "expect": "ILLEGAL_TRANSITION"
     },
     {
@@ -893,6 +905,7 @@
         "observed_at": "2026-11-26T09:00:05+08:00"
       },
       "now": "2026-11-26T09:00:06+08:00",
+      "current_boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
       "expect": "STALE_GOAL_ID"
     },
     {
@@ -933,6 +946,7 @@
         "observed_at": "2026-11-26T09:00:05+08:00"
       },
       "now": "2026-11-26T09:00:06+08:00",
+      "current_boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
       "expect": "WAYPOINT_REGRESSION"
     },
     {
@@ -973,6 +987,7 @@
         "observed_at": "2026-11-26T09:00:05+08:00"
       },
       "now": "2026-11-26T09:00:06+08:00",
+      "current_boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
       "expect": "WAYPOINT_TOTAL_MISMATCH"
     },
     {
@@ -1013,6 +1028,7 @@
         "observed_at": "2026-11-26T09:00:05+08:00"
       },
       "now": "2026-11-26T09:00:06+08:00",
+      "current_boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
       "expect": "STALE_BOOT_ID"
     },
     {
@@ -1053,6 +1069,7 @@
         "observed_at": "2026-11-26T09:00:05+08:00"
       },
       "now": "2026-11-26T09:00:06+08:00",
+      "current_boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
       "expect": "STALE_EXECUTION_GEN"
     },
     {
@@ -1093,6 +1110,7 @@
         "observed_at": "2026-11-26T09:00:05+08:00"
       },
       "now": "2026-11-26T09:00:06+08:00",
+      "current_boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
       "expect": "UNKNOWN_EXECUTION_GEN"
     },
     {
@@ -1133,6 +1151,7 @@
         "observed_at": "2026-11-26T09:00:05+08:00"
       },
       "now": "2026-11-26T09:00:06+08:00",
+      "current_boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
       "expect": "COMMAND_MISMATCH"
     },
     {
@@ -1173,6 +1192,7 @@
         "observed_at": "2026-11-26T09:00:05+08:00"
       },
       "now": "2026-11-26T09:00:06+08:00",
+      "current_boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
       "expect": "MISSION_MISMATCH"
     },
     {
@@ -1213,6 +1233,7 @@
         "observed_at": "2026-11-26T09:00:05+08:00"
       },
       "now": "2026-11-26T09:00:06+08:00",
+      "current_boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
       "expect": "VEHICLE_MISMATCH"
     },
     {
@@ -1253,6 +1274,7 @@
         "observed_at": "2026-11-26T09:00:05+08:00"
       },
       "now": "2026-11-26T09:00:06+08:00",
+      "current_boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
       "expect": "STALE_SEQ"
     },
     {
@@ -1293,6 +1315,7 @@
         "observed_at": "2026-11-26T09:00:05+08:00"
       },
       "now": "2026-11-26T09:00:06+08:00",
+      "current_boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
       "expect": "STALE_SEQ"
     },
     {
@@ -1333,6 +1356,7 @@
         "observed_at": "2026-11-26T09:00:05+08:00"
       },
       "now": "2026-11-26T09:00:16+08:00",
+      "current_boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
       "expect": "FEEDBACK_TOO_OLD"
     },
     {
@@ -1373,6 +1397,7 @@
         "observed_at": "2026-11-26T09:00:09+08:00"
       },
       "now": "2026-11-26T09:00:06+08:00",
+      "current_boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
       "expect": "FEEDBACK_FROM_FUTURE"
     },
     {
@@ -1413,7 +1438,209 @@
         "observed_at": "2026-11-26T09:00:05+08:00"
       },
       "now": "2026-11-26T09:00:06+08:00",
+      "current_boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
       "expect": "TASK_ALREADY_TERMINAL"
+    },
+    {
+      "name": "R4_P0_02_feedback_of_previous_boot_session",
+      "task": {
+        "vehicle_id": "firebot-sim-r002-01",
+        "environment": "SIM",
+        "mission_id": "f1000000-0000-4000-8000-000000000001",
+        "command_id": "f6000000-0000-4000-8000-000000000001",
+        "execution_gen": 1,
+        "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+        "state": "EXECUTING",
+        "last_seq": 20,
+        "waypoint_index": 1,
+        "waypoint_total": 3,
+        "goal_id": "move_base-1732582800-7",
+        "goals_used": [
+          "move_base-1732582800-7"
+        ]
+      },
+      "feedback": {
+        "contract_version": "2.1.0-draft.3",
+        "kind": "MissionFeedback",
+        "vehicle_id": "firebot-sim-r002-01",
+        "environment": "SIM",
+        "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+        "seq": 22,
+        "mission_id": "f1000000-0000-4000-8000-000000000001",
+        "command_id": "f6000000-0000-4000-8000-000000000001",
+        "execution_gen": 1,
+        "goal_id": "move_base-1732582800-7",
+        "state": "EXECUTING",
+        "phase": "NAVIGATING",
+        "progress": 33.3,
+        "waypoint_index": 1,
+        "waypoint_total": 3,
+        "current_point_id": "b1000000-0000-4000-8000-000000000002",
+        "observed_at": "2026-11-26T09:00:05+08:00"
+      },
+      "now": "2026-11-26T09:00:06+08:00",
+      "current_boot_id": "1b1b1b1b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+      "expect": "BOOT_NOT_CURRENT"
+    },
+    {
+      "name": "R4_P0_02_current_boot_unknown",
+      "task": {
+        "vehicle_id": "firebot-sim-r002-01",
+        "environment": "SIM",
+        "mission_id": "f1000000-0000-4000-8000-000000000001",
+        "command_id": "f6000000-0000-4000-8000-000000000001",
+        "execution_gen": 1,
+        "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+        "state": "EXECUTING",
+        "last_seq": 20,
+        "waypoint_index": 1,
+        "waypoint_total": 3,
+        "goal_id": "move_base-1732582800-7",
+        "goals_used": [
+          "move_base-1732582800-7"
+        ]
+      },
+      "feedback": {
+        "contract_version": "2.1.0-draft.3",
+        "kind": "MissionFeedback",
+        "vehicle_id": "firebot-sim-r002-01",
+        "environment": "SIM",
+        "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+        "seq": 22,
+        "mission_id": "f1000000-0000-4000-8000-000000000001",
+        "command_id": "f6000000-0000-4000-8000-000000000001",
+        "execution_gen": 1,
+        "goal_id": "move_base-1732582800-7",
+        "state": "EXECUTING",
+        "phase": "NAVIGATING",
+        "progress": 33.3,
+        "waypoint_index": 1,
+        "waypoint_total": 3,
+        "current_point_id": "b1000000-0000-4000-8000-000000000002",
+        "observed_at": "2026-11-26T09:00:05+08:00"
+      },
+      "now": "2026-11-26T09:00:06+08:00",
+      "current_boot_id": null,
+      "expect": "BOOT_UNKNOWN"
+    },
+    {
+      "name": "R4_P1_02_queued_mission_cancel_confirmed_ok",
+      "task": {
+        "vehicle_id": "firebot-sim-r002-01",
+        "environment": "SIM",
+        "mission_id": "f1000000-0000-4000-8000-000000000001",
+        "command_id": "f6000000-0000-4000-8000-000000000001",
+        "execution_gen": 1,
+        "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+        "state": "DISPATCHED",
+        "last_seq": null,
+        "waypoint_index": null,
+        "waypoint_total": 3,
+        "goal_id": null,
+        "goals_used": []
+      },
+      "feedback": {
+        "contract_version": "2.1.0-draft.3",
+        "kind": "MissionFeedback",
+        "vehicle_id": "firebot-sim-r002-01",
+        "environment": "SIM",
+        "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+        "seq": 1,
+        "mission_id": "f1000000-0000-4000-8000-000000000001",
+        "command_id": "f6000000-0000-4000-8000-000000000001",
+        "execution_gen": 1,
+        "goal_id": null,
+        "state": "CANCELLED",
+        "phase": "CANCELLED",
+        "progress": 0,
+        "waypoint_index": 0,
+        "waypoint_total": 3,
+        "current_point_id": null,
+        "observed_at": "2026-11-26T09:00:05+08:00"
+      },
+      "now": "2026-11-26T09:00:06+08:00",
+      "current_boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+      "expect": "OK"
+    },
+    {
+      "name": "R4_P1_02_accept_after_request_expired",
+      "task": {
+        "vehicle_id": "firebot-sim-r002-01",
+        "environment": "SIM",
+        "mission_id": "f1000000-0000-4000-8000-000000000001",
+        "command_id": "f6000000-0000-4000-8000-000000000001",
+        "execution_gen": 1,
+        "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+        "state": "DISPATCHED",
+        "last_seq": null,
+        "waypoint_index": null,
+        "waypoint_total": 3,
+        "goal_id": null,
+        "goals_used": [],
+        "expires_at": "2026-11-26T09:00:05+08:00"
+      },
+      "feedback": {
+        "contract_version": "2.1.0-draft.3",
+        "kind": "MissionFeedback",
+        "vehicle_id": "firebot-sim-r002-01",
+        "environment": "SIM",
+        "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+        "seq": 20,
+        "mission_id": "f1000000-0000-4000-8000-000000000001",
+        "command_id": "f6000000-0000-4000-8000-000000000001",
+        "execution_gen": 1,
+        "goal_id": null,
+        "state": "ACCEPTED",
+        "phase": "ACCEPTED",
+        "progress": 0,
+        "waypoint_index": 0,
+        "waypoint_total": 3,
+        "current_point_id": null,
+        "observed_at": "2026-11-26T09:00:05+08:00"
+      },
+      "now": "2026-11-26T09:00:06+08:00",
+      "current_boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+      "expect": "MISSION_EXPIRED"
+    },
+    {
+      "name": "R4_P1_02_cancel_after_request_expired_still_ends_it",
+      "task": {
+        "vehicle_id": "firebot-sim-r002-01",
+        "environment": "SIM",
+        "mission_id": "f1000000-0000-4000-8000-000000000001",
+        "command_id": "f6000000-0000-4000-8000-000000000001",
+        "execution_gen": 1,
+        "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+        "state": "DISPATCHED",
+        "last_seq": null,
+        "waypoint_index": null,
+        "waypoint_total": 3,
+        "goal_id": null,
+        "goals_used": [],
+        "expires_at": "2026-11-26T09:00:05+08:00"
+      },
+      "feedback": {
+        "contract_version": "2.1.0-draft.3",
+        "kind": "MissionFeedback",
+        "vehicle_id": "firebot-sim-r002-01",
+        "environment": "SIM",
+        "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+        "seq": 1,
+        "mission_id": "f1000000-0000-4000-8000-000000000001",
+        "command_id": "f6000000-0000-4000-8000-000000000001",
+        "execution_gen": 1,
+        "goal_id": null,
+        "state": "CANCELLED",
+        "phase": "CANCELLED",
+        "progress": 0,
+        "waypoint_index": 0,
+        "waypoint_total": 3,
+        "current_point_id": null,
+        "observed_at": "2026-11-26T09:00:05+08:00"
+      },
+      "now": "2026-11-26T09:00:06+08:00",
+      "current_boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+      "expect": "OK"
     }
   ],
   "success_cases": [
@@ -1473,6 +1700,7 @@
           ]
         },
         "nav_map_checksum": "sim-gazebo-r002-v1",
+        "nav_map_code": "SIM_GAZEBO_R002",
         "resume_of": null,
         "issued_at": "2026-11-26T09:00:00+08:00",
         "expires_at": "2026-11-26T09:00:30+08:00",
@@ -1548,7 +1776,39 @@
         "motion": {
           "stationary": true,
           "quality": "LIVE",
-          "observed_at": "2026-11-26T09:00:06+08:00"
+          "observed_at": "2026-11-26T09:00:06+08:00",
+          "evidence": [
+            {
+              "seq": 100,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.6+08:00",
+              "received_at": "2026-11-26T09:00:05.6+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 101,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.8+08:00",
+              "received_at": "2026-11-26T09:00:05.8+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 102,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:06+08:00",
+              "received_at": "2026-11-26T09:00:06+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            }
+          ]
         },
         "devices": [
           {
@@ -1633,6 +1893,7 @@
           ]
         },
         "nav_map_checksum": "sim-gazebo-r002-v1",
+        "nav_map_code": "SIM_GAZEBO_R002",
         "resume_of": null,
         "issued_at": "2026-11-26T09:00:00+08:00",
         "expires_at": "2026-11-26T09:00:30+08:00",
@@ -1706,7 +1967,39 @@
         "motion": {
           "stationary": true,
           "quality": "LIVE",
-          "observed_at": "2026-11-26T09:00:06+08:00"
+          "observed_at": "2026-11-26T09:00:06+08:00",
+          "evidence": [
+            {
+              "seq": 100,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.6+08:00",
+              "received_at": "2026-11-26T09:00:05.6+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 101,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.8+08:00",
+              "received_at": "2026-11-26T09:00:05.8+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 102,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:06+08:00",
+              "received_at": "2026-11-26T09:00:06+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            }
+          ]
         },
         "devices": [
           {
@@ -1791,6 +2084,7 @@
           ]
         },
         "nav_map_checksum": "sim-gazebo-r002-v1",
+        "nav_map_code": "SIM_GAZEBO_R002",
         "resume_of": null,
         "issued_at": "2026-11-26T09:00:00+08:00",
         "expires_at": "2026-11-26T09:00:30+08:00",
@@ -1866,7 +2160,39 @@
         "motion": {
           "stationary": true,
           "quality": "LIVE",
-          "observed_at": "2026-11-26T09:00:06+08:00"
+          "observed_at": "2026-11-26T09:00:06+08:00",
+          "evidence": [
+            {
+              "seq": 100,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.6+08:00",
+              "received_at": "2026-11-26T09:00:05.6+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 101,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.8+08:00",
+              "received_at": "2026-11-26T09:00:05.8+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 102,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:06+08:00",
+              "received_at": "2026-11-26T09:00:06+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            }
+          ]
         },
         "devices": [
           {
@@ -1951,6 +2277,7 @@
           ]
         },
         "nav_map_checksum": "sim-gazebo-r002-v1",
+        "nav_map_code": "SIM_GAZEBO_R002",
         "resume_of": null,
         "issued_at": "2026-11-26T09:00:00+08:00",
         "expires_at": "2026-11-26T09:00:30+08:00",
@@ -2026,7 +2353,39 @@
         "motion": {
           "stationary": true,
           "quality": "LIVE",
-          "observed_at": "2026-11-26T09:00:06+08:00"
+          "observed_at": "2026-11-26T09:00:06+08:00",
+          "evidence": [
+            {
+              "seq": 100,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.6+08:00",
+              "received_at": "2026-11-26T09:00:05.6+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 101,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.8+08:00",
+              "received_at": "2026-11-26T09:00:05.8+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 102,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:06+08:00",
+              "received_at": "2026-11-26T09:00:06+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            }
+          ]
         },
         "devices": [
           {
@@ -2111,6 +2470,7 @@
           ]
         },
         "nav_map_checksum": "sim-gazebo-r002-v1",
+        "nav_map_code": "SIM_GAZEBO_R002",
         "resume_of": null,
         "issued_at": "2026-11-26T09:00:00+08:00",
         "expires_at": "2026-11-26T09:00:30+08:00",
@@ -2186,7 +2546,39 @@
         "motion": {
           "stationary": true,
           "quality": "LIVE",
-          "observed_at": "2026-11-26T09:00:06+08:00"
+          "observed_at": "2026-11-26T09:00:06+08:00",
+          "evidence": [
+            {
+              "seq": 100,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.6+08:00",
+              "received_at": "2026-11-26T09:00:05.6+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 101,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.8+08:00",
+              "received_at": "2026-11-26T09:00:05.8+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 102,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:06+08:00",
+              "received_at": "2026-11-26T09:00:06+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            }
+          ]
         },
         "devices": [
           {
@@ -2271,6 +2663,7 @@
           ]
         },
         "nav_map_checksum": "sim-gazebo-r002-v1",
+        "nav_map_code": "SIM_GAZEBO_R002",
         "resume_of": null,
         "issued_at": "2026-11-26T09:00:00+08:00",
         "expires_at": "2026-11-26T09:00:30+08:00",
@@ -2346,7 +2739,39 @@
         "motion": {
           "stationary": true,
           "quality": "LIVE",
-          "observed_at": "2026-11-26T09:00:06+08:00"
+          "observed_at": "2026-11-26T09:00:06+08:00",
+          "evidence": [
+            {
+              "seq": 100,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.6+08:00",
+              "received_at": "2026-11-26T09:00:05.6+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 101,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.8+08:00",
+              "received_at": "2026-11-26T09:00:05.8+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 102,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:06+08:00",
+              "received_at": "2026-11-26T09:00:06+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            }
+          ]
         },
         "devices": [
           {
@@ -2431,6 +2856,7 @@
           ]
         },
         "nav_map_checksum": "sim-gazebo-r002-v1",
+        "nav_map_code": "SIM_GAZEBO_R002",
         "resume_of": null,
         "issued_at": "2026-11-26T09:00:00+08:00",
         "expires_at": "2026-11-26T09:00:30+08:00",
@@ -2506,7 +2932,39 @@
         "motion": {
           "stationary": false,
           "quality": "LIVE",
-          "observed_at": "2026-11-26T09:00:06+08:00"
+          "observed_at": "2026-11-26T09:00:06+08:00",
+          "evidence": [
+            {
+              "seq": 100,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.6+08:00",
+              "received_at": "2026-11-26T09:00:05.6+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 101,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.8+08:00",
+              "received_at": "2026-11-26T09:00:05.8+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 102,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:06+08:00",
+              "received_at": "2026-11-26T09:00:06+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            }
+          ]
         },
         "devices": [
           {
@@ -2591,6 +3049,7 @@
           ]
         },
         "nav_map_checksum": "sim-gazebo-r002-v1",
+        "nav_map_code": "SIM_GAZEBO_R002",
         "resume_of": null,
         "issued_at": "2026-11-26T09:00:00+08:00",
         "expires_at": "2026-11-26T09:00:30+08:00",
@@ -2666,7 +3125,39 @@
         "motion": {
           "stationary": null,
           "quality": "UNKNOWN",
-          "observed_at": null
+          "observed_at": null,
+          "evidence": [
+            {
+              "seq": 100,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.6+08:00",
+              "received_at": "2026-11-26T09:00:05.6+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 101,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.8+08:00",
+              "received_at": "2026-11-26T09:00:05.8+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 102,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:06+08:00",
+              "received_at": "2026-11-26T09:00:06+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            }
+          ]
         },
         "devices": [
           {
@@ -2751,6 +3242,7 @@
           ]
         },
         "nav_map_checksum": "sim-gazebo-r002-v1",
+        "nav_map_code": "SIM_GAZEBO_R002",
         "resume_of": null,
         "issued_at": "2026-11-26T09:00:00+08:00",
         "expires_at": "2026-11-26T09:00:30+08:00",
@@ -2826,7 +3318,39 @@
         "motion": {
           "stationary": true,
           "quality": "LIVE",
-          "observed_at": "2026-11-26T09:00:06+08:00"
+          "observed_at": "2026-11-26T09:00:06+08:00",
+          "evidence": [
+            {
+              "seq": 100,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.6+08:00",
+              "received_at": "2026-11-26T09:00:05.6+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 101,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.8+08:00",
+              "received_at": "2026-11-26T09:00:05.8+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 102,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:06+08:00",
+              "received_at": "2026-11-26T09:00:06+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            }
+          ]
         },
         "devices": [
           {
@@ -2911,6 +3435,7 @@
           ]
         },
         "nav_map_checksum": "sim-gazebo-r002-v1",
+        "nav_map_code": "SIM_GAZEBO_R002",
         "resume_of": null,
         "issued_at": "2026-11-26T09:00:00+08:00",
         "expires_at": "2026-11-26T09:00:30+08:00",
@@ -2986,7 +3511,39 @@
         "motion": {
           "stationary": true,
           "quality": "LIVE",
-          "observed_at": "2026-11-26T09:00:06+08:00"
+          "observed_at": "2026-11-26T09:00:06+08:00",
+          "evidence": [
+            {
+              "seq": 100,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.6+08:00",
+              "received_at": "2026-11-26T09:00:05.6+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 101,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.8+08:00",
+              "received_at": "2026-11-26T09:00:05.8+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 102,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:06+08:00",
+              "received_at": "2026-11-26T09:00:06+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            }
+          ]
         },
         "devices": [
           {
@@ -3071,6 +3628,7 @@
           ]
         },
         "nav_map_checksum": "sim-gazebo-r002-v1",
+        "nav_map_code": "SIM_GAZEBO_R002",
         "resume_of": null,
         "issued_at": "2026-11-26T09:00:00+08:00",
         "expires_at": "2026-11-26T09:00:30+08:00",
@@ -3146,7 +3704,39 @@
         "motion": {
           "stationary": true,
           "quality": "LIVE",
-          "observed_at": "2026-11-26T09:00:06+08:00"
+          "observed_at": "2026-11-26T09:00:06+08:00",
+          "evidence": [
+            {
+              "seq": 100,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.6+08:00",
+              "received_at": "2026-11-26T09:00:05.6+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 101,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.8+08:00",
+              "received_at": "2026-11-26T09:00:05.8+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 102,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:06+08:00",
+              "received_at": "2026-11-26T09:00:06+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            }
+          ]
         },
         "devices": [
           {
@@ -3231,6 +3821,7 @@
           ]
         },
         "nav_map_checksum": "sim-gazebo-r002-v1",
+        "nav_map_code": "SIM_GAZEBO_R002",
         "resume_of": null,
         "issued_at": "2026-11-26T09:00:00+08:00",
         "expires_at": "2026-11-26T09:00:30+08:00",
@@ -3306,7 +3897,39 @@
         "motion": {
           "stationary": true,
           "quality": "LIVE",
-          "observed_at": "2026-11-26T08:00:00+08:00"
+          "observed_at": "2026-11-26T08:00:00+08:00",
+          "evidence": [
+            {
+              "seq": 100,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.6+08:00",
+              "received_at": "2026-11-26T09:00:05.6+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 101,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.8+08:00",
+              "received_at": "2026-11-26T09:00:05.8+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 102,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:06+08:00",
+              "received_at": "2026-11-26T09:00:06+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            }
+          ]
         },
         "devices": [
           {
@@ -3391,6 +4014,7 @@
           ]
         },
         "nav_map_checksum": "sim-gazebo-r002-v1",
+        "nav_map_code": "SIM_GAZEBO_R002",
         "resume_of": null,
         "issued_at": "2026-11-26T09:00:00+08:00",
         "expires_at": "2026-11-26T09:00:30+08:00",
@@ -3466,7 +4090,39 @@
         "motion": {
           "stationary": true,
           "quality": "LIVE",
-          "observed_at": "2026-11-26T09:00:05.5+08:00"
+          "observed_at": "2026-11-26T09:00:05.5+08:00",
+          "evidence": [
+            {
+              "seq": 100,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.6+08:00",
+              "received_at": "2026-11-26T09:00:05.6+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 101,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.8+08:00",
+              "received_at": "2026-11-26T09:00:05.8+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 102,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:06+08:00",
+              "received_at": "2026-11-26T09:00:06+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            }
+          ]
         },
         "devices": [
           {
@@ -3551,6 +4207,7 @@
           ]
         },
         "nav_map_checksum": "sim-gazebo-r002-v1",
+        "nav_map_code": "SIM_GAZEBO_R002",
         "resume_of": null,
         "issued_at": "2026-11-26T09:00:00+08:00",
         "expires_at": "2026-11-26T09:00:30+08:00",
@@ -3626,7 +4283,39 @@
         "motion": {
           "stationary": true,
           "quality": "LIVE",
-          "observed_at": "2026-11-26T09:00:06+08:00"
+          "observed_at": "2026-11-26T09:00:06+08:00",
+          "evidence": [
+            {
+              "seq": 100,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.6+08:00",
+              "received_at": "2026-11-26T09:00:05.6+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 101,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.8+08:00",
+              "received_at": "2026-11-26T09:00:05.8+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 102,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:06+08:00",
+              "received_at": "2026-11-26T09:00:06+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            }
+          ]
         },
         "devices": [
           {
@@ -3711,6 +4400,7 @@
           ]
         },
         "nav_map_checksum": "sim-gazebo-r002-v1",
+        "nav_map_code": "SIM_GAZEBO_R002",
         "resume_of": null,
         "issued_at": "2026-11-26T09:00:00+08:00",
         "expires_at": "2026-11-26T09:00:30+08:00",
@@ -3786,7 +4476,39 @@
         "motion": {
           "stationary": true,
           "quality": "LIVE",
-          "observed_at": "2026-11-26T09:10:00+08:00"
+          "observed_at": "2026-11-26T09:10:00+08:00",
+          "evidence": [
+            {
+              "seq": 100,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.6+08:00",
+              "received_at": "2026-11-26T09:00:05.6+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 101,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.8+08:00",
+              "received_at": "2026-11-26T09:00:05.8+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 102,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:06+08:00",
+              "received_at": "2026-11-26T09:00:06+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            }
+          ]
         },
         "devices": [
           {
@@ -3871,6 +4593,7 @@
           ]
         },
         "nav_map_checksum": "sim-gazebo-r002-v1",
+        "nav_map_code": "SIM_GAZEBO_R002",
         "resume_of": null,
         "issued_at": "2026-11-26T09:00:00+08:00",
         "expires_at": "2026-11-26T09:00:30+08:00",
@@ -3946,7 +4669,39 @@
         "motion": {
           "stationary": true,
           "quality": "LIVE",
-          "observed_at": "2026-11-26T09:00:06+08:00"
+          "observed_at": "2026-11-26T09:00:06+08:00",
+          "evidence": [
+            {
+              "seq": 100,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.6+08:00",
+              "received_at": "2026-11-26T09:00:05.6+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 101,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.8+08:00",
+              "received_at": "2026-11-26T09:00:05.8+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 102,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:06+08:00",
+              "received_at": "2026-11-26T09:00:06+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            }
+          ]
         },
         "devices": [
           {
@@ -4031,6 +4786,7 @@
           ]
         },
         "nav_map_checksum": "sim-gazebo-r002-v1",
+        "nav_map_code": "SIM_GAZEBO_R002",
         "resume_of": null,
         "issued_at": "2026-11-26T09:00:00+08:00",
         "expires_at": "2026-11-26T09:00:30+08:00",
@@ -4106,7 +4862,39 @@
         "motion": {
           "stationary": true,
           "quality": "LIVE",
-          "observed_at": "2026-11-26T09:00:06+08:00"
+          "observed_at": "2026-11-26T09:00:06+08:00",
+          "evidence": [
+            {
+              "seq": 100,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.6+08:00",
+              "received_at": "2026-11-26T09:00:05.6+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 101,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.8+08:00",
+              "received_at": "2026-11-26T09:00:05.8+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 102,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:06+08:00",
+              "received_at": "2026-11-26T09:00:06+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            }
+          ]
         },
         "devices": [
           {
@@ -4191,6 +4979,7 @@
           ]
         },
         "nav_map_checksum": "sim-gazebo-r002-v1",
+        "nav_map_code": "SIM_GAZEBO_R002",
         "resume_of": null,
         "issued_at": "2026-11-26T09:00:00+08:00",
         "expires_at": "2026-11-26T09:00:30+08:00",
@@ -4198,6 +4987,758 @@
       },
       "task": {
         "vehicle_id": "firebot-sim-r002-02",
+        "environment": "SIM",
+        "mission_id": "f1000000-0000-4000-8000-000000000001",
+        "command_id": "f6000000-0000-4000-8000-000000000001",
+        "execution_gen": 1,
+        "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+        "state": "SUCCEEDED",
+        "last_seq": 20,
+        "waypoint_index": 2,
+        "waypoint_total": 3,
+        "goal_id": "move_base-1732582805-8",
+        "goals_used": [
+          "move_base-1732582800-7",
+          "move_base-1732582805-8"
+        ],
+        "succeeded_reported_at": "2026-11-26T09:00:05+08:00"
+      },
+      "snapshot": {
+        "contract_version": "2.1.0-draft.3",
+        "kind": "VehicleSnapshot",
+        "vehicle_id": "firebot-sim-r002-01",
+        "environment": "SIM",
+        "generated_at": "2026-11-26T09:00:05+08:00",
+        "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+        "link": {
+          "state": "ONLINE",
+          "last_seen_at": "2026-11-26T09:00:05+08:00",
+          "latency_ms": 42
+        },
+        "pose": {
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:06+08:00",
+          "value": {
+            "x": 8.05,
+            "y": 0.02,
+            "yaw": 0.05,
+            "frame_id": "map"
+          },
+          "localization": "OK",
+          "map_code": "SIM_GAZEBO_R002",
+          "map_version": "sim-1",
+          "map_checksum": "sim-gazebo-r002-v1"
+        },
+        "battery_pct": {
+          "value": 87.5,
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:05+08:00"
+        },
+        "smoke": {
+          "value": 12.0,
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:05+08:00",
+          "unit": "UNVERIFIED",
+          "unit_verified": false,
+          "raw_source_field": "sensor.smoke"
+        },
+        "temperature_c": {
+          "value": null,
+          "quality": "UNSUPPORTED",
+          "observed_at": null
+        },
+        "estop": {
+          "active": false,
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:05+08:00"
+        },
+        "motion": {
+          "stationary": true,
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:06+08:00",
+          "evidence": [
+            {
+              "seq": 100,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.6+08:00",
+              "received_at": "2026-11-26T09:00:05.6+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 101,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.8+08:00",
+              "received_at": "2026-11-26T09:00:05.8+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 102,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:06+08:00",
+              "received_at": "2026-11-26T09:00:06+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            }
+          ]
+        },
+        "devices": [
+          {
+            "device": "LIDAR",
+            "state": "OK",
+            "quality": "LIVE",
+            "observed_at": "2026-11-26T09:00:05+08:00",
+            "fault_code": null
+          },
+          {
+            "device": "FIRE_SHIELD",
+            "state": "UNKNOWN",
+            "quality": "UNKNOWN",
+            "observed_at": null,
+            "fault_code": null
+          }
+        ],
+        "active_mission_id": null,
+        "scene": {
+          "loaded_scene_id": "a1000000-0000-4000-8000-000000000001",
+          "loaded_scene_version": 1,
+          "loaded_scene_digest": "b6672a8c1c6729c7f324661a3b27d10f912d5f7f1afa908f3eac8c138fd6ff71",
+          "load_state": "LOADED_CONFIRMED"
+        }
+      },
+      "now": "2026-11-26T09:00:07+08:00",
+      "expect": "MISSION_IDENTITY_MISMATCH"
+    },
+    {
+      "name": "R1C_4_task_still_at_first_waypoint",
+      "request": {
+        "contract_version": "2.1.0-draft.3",
+        "kind": "MissionRequest",
+        "mission_id": "f1000000-0000-4000-8000-000000000001",
+        "command_id": "f6000000-0000-4000-8000-000000000001",
+        "execution_gen": 1,
+        "idempotency_key": "web-v21-sim-0001",
+        "vehicle_id": "firebot-sim-r002-01",
+        "environment": "SIM",
+        "target_boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+        "mission_kind": "PATROL",
+        "scene_id": "a1000000-0000-4000-8000-000000000001",
+        "scene_version": 1,
+        "scene_digest": "b6672a8c1c6729c7f324661a3b27d10f912d5f7f1afa908f3eac8c138fd6ff71",
+        "route_snapshot": {
+          "route_id": "d1000000-0000-4000-8000-000000000001",
+          "start_index": 0,
+          "waypoints": [
+            {
+              "index": 0,
+              "point_id": "b1000000-0000-4000-8000-000000000001",
+              "pose": {
+                "x": 0.0,
+                "y": 0.0,
+                "yaw": 0.0,
+                "frame_id": "map"
+              },
+              "arrival": "PASS_THROUGH"
+            },
+            {
+              "index": 1,
+              "point_id": "b1000000-0000-4000-8000-000000000002",
+              "pose": {
+                "x": 4.0,
+                "y": 0.0,
+                "yaw": 0.0,
+                "frame_id": "map"
+              },
+              "arrival": "PASS_THROUGH"
+            },
+            {
+              "index": 2,
+              "point_id": "b1000000-0000-4000-8000-000000000003",
+              "pose": {
+                "x": 8.0,
+                "y": 0.0,
+                "yaw": 0.0,
+                "frame_id": "map"
+              },
+              "arrival": "STOP"
+            }
+          ]
+        },
+        "nav_map_checksum": "sim-gazebo-r002-v1",
+        "nav_map_code": "SIM_GAZEBO_R002",
+        "resume_of": null,
+        "issued_at": "2026-11-26T09:00:00+08:00",
+        "expires_at": "2026-11-26T09:00:30+08:00",
+        "operator_id": "11111111-2222-4333-8444-555555555555"
+      },
+      "task": {
+        "vehicle_id": "firebot-sim-r002-01",
+        "environment": "SIM",
+        "mission_id": "f1000000-0000-4000-8000-000000000001",
+        "command_id": "f6000000-0000-4000-8000-000000000001",
+        "execution_gen": 1,
+        "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+        "state": "SUCCEEDED",
+        "last_seq": 20,
+        "waypoint_index": 0,
+        "waypoint_total": 3,
+        "goal_id": "move_base-1732582805-8",
+        "goals_used": [
+          "move_base-1732582800-7",
+          "move_base-1732582805-8"
+        ],
+        "succeeded_reported_at": "2026-11-26T09:00:05+08:00"
+      },
+      "snapshot": {
+        "contract_version": "2.1.0-draft.3",
+        "kind": "VehicleSnapshot",
+        "vehicle_id": "firebot-sim-r002-01",
+        "environment": "SIM",
+        "generated_at": "2026-11-26T09:00:05+08:00",
+        "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+        "link": {
+          "state": "ONLINE",
+          "last_seen_at": "2026-11-26T09:00:05+08:00",
+          "latency_ms": 42
+        },
+        "pose": {
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:06+08:00",
+          "value": {
+            "x": 8.05,
+            "y": 0.02,
+            "yaw": 0.05,
+            "frame_id": "map"
+          },
+          "localization": "OK",
+          "map_code": "SIM_GAZEBO_R002",
+          "map_version": "sim-1",
+          "map_checksum": "sim-gazebo-r002-v1"
+        },
+        "battery_pct": {
+          "value": 87.5,
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:05+08:00"
+        },
+        "smoke": {
+          "value": 12.0,
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:05+08:00",
+          "unit": "UNVERIFIED",
+          "unit_verified": false,
+          "raw_source_field": "sensor.smoke"
+        },
+        "temperature_c": {
+          "value": null,
+          "quality": "UNSUPPORTED",
+          "observed_at": null
+        },
+        "estop": {
+          "active": false,
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:05+08:00"
+        },
+        "motion": {
+          "stationary": true,
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:06+08:00",
+          "evidence": [
+            {
+              "seq": 100,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.6+08:00",
+              "received_at": "2026-11-26T09:00:05.6+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 101,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.8+08:00",
+              "received_at": "2026-11-26T09:00:05.8+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 102,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:06+08:00",
+              "received_at": "2026-11-26T09:00:06+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            }
+          ]
+        },
+        "devices": [
+          {
+            "device": "LIDAR",
+            "state": "OK",
+            "quality": "LIVE",
+            "observed_at": "2026-11-26T09:00:05+08:00",
+            "fault_code": null
+          },
+          {
+            "device": "FIRE_SHIELD",
+            "state": "UNKNOWN",
+            "quality": "UNKNOWN",
+            "observed_at": null,
+            "fault_code": null
+          }
+        ],
+        "active_mission_id": null,
+        "scene": {
+          "loaded_scene_id": "a1000000-0000-4000-8000-000000000001",
+          "loaded_scene_version": 1,
+          "loaded_scene_digest": "b6672a8c1c6729c7f324661a3b27d10f912d5f7f1afa908f3eac8c138fd6ff71",
+          "load_state": "LOADED_CONFIRMED"
+        }
+      },
+      "now": "2026-11-26T09:00:07+08:00",
+      "expect": "TARGET_WAYPOINT_NOT_REACHED"
+    },
+    {
+      "name": "R1C_4b_task_waypoint_total_differs_from_request",
+      "request": {
+        "contract_version": "2.1.0-draft.3",
+        "kind": "MissionRequest",
+        "mission_id": "f1000000-0000-4000-8000-000000000001",
+        "command_id": "f6000000-0000-4000-8000-000000000001",
+        "execution_gen": 1,
+        "idempotency_key": "web-v21-sim-0001",
+        "vehicle_id": "firebot-sim-r002-01",
+        "environment": "SIM",
+        "target_boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+        "mission_kind": "PATROL",
+        "scene_id": "a1000000-0000-4000-8000-000000000001",
+        "scene_version": 1,
+        "scene_digest": "b6672a8c1c6729c7f324661a3b27d10f912d5f7f1afa908f3eac8c138fd6ff71",
+        "route_snapshot": {
+          "route_id": "d1000000-0000-4000-8000-000000000001",
+          "start_index": 0,
+          "waypoints": [
+            {
+              "index": 0,
+              "point_id": "b1000000-0000-4000-8000-000000000001",
+              "pose": {
+                "x": 0.0,
+                "y": 0.0,
+                "yaw": 0.0,
+                "frame_id": "map"
+              },
+              "arrival": "PASS_THROUGH"
+            },
+            {
+              "index": 1,
+              "point_id": "b1000000-0000-4000-8000-000000000002",
+              "pose": {
+                "x": 4.0,
+                "y": 0.0,
+                "yaw": 0.0,
+                "frame_id": "map"
+              },
+              "arrival": "PASS_THROUGH"
+            },
+            {
+              "index": 2,
+              "point_id": "b1000000-0000-4000-8000-000000000003",
+              "pose": {
+                "x": 8.0,
+                "y": 0.0,
+                "yaw": 0.0,
+                "frame_id": "map"
+              },
+              "arrival": "STOP"
+            }
+          ]
+        },
+        "nav_map_checksum": "sim-gazebo-r002-v1",
+        "nav_map_code": "SIM_GAZEBO_R002",
+        "resume_of": null,
+        "issued_at": "2026-11-26T09:00:00+08:00",
+        "expires_at": "2026-11-26T09:00:30+08:00",
+        "operator_id": "11111111-2222-4333-8444-555555555555"
+      },
+      "task": {
+        "vehicle_id": "firebot-sim-r002-01",
+        "environment": "SIM",
+        "mission_id": "f1000000-0000-4000-8000-000000000001",
+        "command_id": "f6000000-0000-4000-8000-000000000001",
+        "execution_gen": 1,
+        "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+        "state": "SUCCEEDED",
+        "last_seq": 20,
+        "waypoint_index": 3,
+        "waypoint_total": 4,
+        "goal_id": "move_base-1732582805-8",
+        "goals_used": [
+          "move_base-1732582800-7",
+          "move_base-1732582805-8"
+        ],
+        "succeeded_reported_at": "2026-11-26T09:00:05+08:00"
+      },
+      "snapshot": {
+        "contract_version": "2.1.0-draft.3",
+        "kind": "VehicleSnapshot",
+        "vehicle_id": "firebot-sim-r002-01",
+        "environment": "SIM",
+        "generated_at": "2026-11-26T09:00:05+08:00",
+        "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+        "link": {
+          "state": "ONLINE",
+          "last_seen_at": "2026-11-26T09:00:05+08:00",
+          "latency_ms": 42
+        },
+        "pose": {
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:06+08:00",
+          "value": {
+            "x": 8.05,
+            "y": 0.02,
+            "yaw": 0.05,
+            "frame_id": "map"
+          },
+          "localization": "OK",
+          "map_code": "SIM_GAZEBO_R002",
+          "map_version": "sim-1",
+          "map_checksum": "sim-gazebo-r002-v1"
+        },
+        "battery_pct": {
+          "value": 87.5,
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:05+08:00"
+        },
+        "smoke": {
+          "value": 12.0,
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:05+08:00",
+          "unit": "UNVERIFIED",
+          "unit_verified": false,
+          "raw_source_field": "sensor.smoke"
+        },
+        "temperature_c": {
+          "value": null,
+          "quality": "UNSUPPORTED",
+          "observed_at": null
+        },
+        "estop": {
+          "active": false,
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:05+08:00"
+        },
+        "motion": {
+          "stationary": true,
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:06+08:00",
+          "evidence": [
+            {
+              "seq": 100,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.6+08:00",
+              "received_at": "2026-11-26T09:00:05.6+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 101,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.8+08:00",
+              "received_at": "2026-11-26T09:00:05.8+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 102,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:06+08:00",
+              "received_at": "2026-11-26T09:00:06+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            }
+          ]
+        },
+        "devices": [
+          {
+            "device": "LIDAR",
+            "state": "OK",
+            "quality": "LIVE",
+            "observed_at": "2026-11-26T09:00:05+08:00",
+            "fault_code": null
+          },
+          {
+            "device": "FIRE_SHIELD",
+            "state": "UNKNOWN",
+            "quality": "UNKNOWN",
+            "observed_at": null,
+            "fault_code": null
+          }
+        ],
+        "active_mission_id": null,
+        "scene": {
+          "loaded_scene_id": "a1000000-0000-4000-8000-000000000001",
+          "loaded_scene_version": 1,
+          "loaded_scene_digest": "b6672a8c1c6729c7f324661a3b27d10f912d5f7f1afa908f3eac8c138fd6ff71",
+          "load_state": "LOADED_CONFIRMED"
+        }
+      },
+      "now": "2026-11-26T09:00:07+08:00",
+      "expect": "TARGET_WAYPOINT_NOT_REACHED"
+    },
+    {
+      "name": "R4_P0_03_single_zero_speed_frame",
+      "request": {
+        "contract_version": "2.1.0-draft.3",
+        "kind": "MissionRequest",
+        "mission_id": "f1000000-0000-4000-8000-000000000001",
+        "command_id": "f6000000-0000-4000-8000-000000000001",
+        "execution_gen": 1,
+        "idempotency_key": "web-v21-sim-0001",
+        "vehicle_id": "firebot-sim-r002-01",
+        "environment": "SIM",
+        "target_boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+        "mission_kind": "PATROL",
+        "scene_id": "a1000000-0000-4000-8000-000000000001",
+        "scene_version": 1,
+        "scene_digest": "b6672a8c1c6729c7f324661a3b27d10f912d5f7f1afa908f3eac8c138fd6ff71",
+        "route_snapshot": {
+          "route_id": "d1000000-0000-4000-8000-000000000001",
+          "start_index": 0,
+          "waypoints": [
+            {
+              "index": 0,
+              "point_id": "b1000000-0000-4000-8000-000000000001",
+              "pose": {
+                "x": 0.0,
+                "y": 0.0,
+                "yaw": 0.0,
+                "frame_id": "map"
+              },
+              "arrival": "PASS_THROUGH"
+            },
+            {
+              "index": 1,
+              "point_id": "b1000000-0000-4000-8000-000000000002",
+              "pose": {
+                "x": 4.0,
+                "y": 0.0,
+                "yaw": 0.0,
+                "frame_id": "map"
+              },
+              "arrival": "PASS_THROUGH"
+            },
+            {
+              "index": 2,
+              "point_id": "b1000000-0000-4000-8000-000000000003",
+              "pose": {
+                "x": 8.0,
+                "y": 0.0,
+                "yaw": 0.0,
+                "frame_id": "map"
+              },
+              "arrival": "STOP"
+            }
+          ]
+        },
+        "nav_map_checksum": "sim-gazebo-r002-v1",
+        "nav_map_code": "SIM_GAZEBO_R002",
+        "resume_of": null,
+        "issued_at": "2026-11-26T09:00:00+08:00",
+        "expires_at": "2026-11-26T09:00:30+08:00",
+        "operator_id": "11111111-2222-4333-8444-555555555555"
+      },
+      "task": {
+        "vehicle_id": "firebot-sim-r002-01",
+        "environment": "SIM",
+        "mission_id": "f1000000-0000-4000-8000-000000000001",
+        "command_id": "f6000000-0000-4000-8000-000000000001",
+        "execution_gen": 1,
+        "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+        "state": "SUCCEEDED",
+        "last_seq": 20,
+        "waypoint_index": 2,
+        "waypoint_total": 3,
+        "goal_id": "move_base-1732582805-8",
+        "goals_used": [
+          "move_base-1732582800-7",
+          "move_base-1732582805-8"
+        ],
+        "succeeded_reported_at": "2026-11-26T09:00:05+08:00"
+      },
+      "snapshot": {
+        "contract_version": "2.1.0-draft.3",
+        "kind": "VehicleSnapshot",
+        "vehicle_id": "firebot-sim-r002-01",
+        "environment": "SIM",
+        "generated_at": "2026-11-26T09:00:05+08:00",
+        "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+        "link": {
+          "state": "ONLINE",
+          "last_seen_at": "2026-11-26T09:00:05+08:00",
+          "latency_ms": 42
+        },
+        "pose": {
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:06+08:00",
+          "value": {
+            "x": 8.05,
+            "y": 0.02,
+            "yaw": 0.05,
+            "frame_id": "map"
+          },
+          "localization": "OK",
+          "map_code": "SIM_GAZEBO_R002",
+          "map_version": "sim-1",
+          "map_checksum": "sim-gazebo-r002-v1"
+        },
+        "battery_pct": {
+          "value": 87.5,
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:05+08:00"
+        },
+        "smoke": {
+          "value": 12.0,
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:05+08:00",
+          "unit": "UNVERIFIED",
+          "unit_verified": false,
+          "raw_source_field": "sensor.smoke"
+        },
+        "temperature_c": {
+          "value": null,
+          "quality": "UNSUPPORTED",
+          "observed_at": null
+        },
+        "estop": {
+          "active": false,
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:05+08:00"
+        },
+        "motion": {
+          "stationary": true,
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:06+08:00",
+          "evidence": [
+            {
+              "seq": 102,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:06+08:00",
+              "received_at": "2026-11-26T09:00:06+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            }
+          ]
+        },
+        "devices": [
+          {
+            "device": "LIDAR",
+            "state": "OK",
+            "quality": "LIVE",
+            "observed_at": "2026-11-26T09:00:05+08:00",
+            "fault_code": null
+          },
+          {
+            "device": "FIRE_SHIELD",
+            "state": "UNKNOWN",
+            "quality": "UNKNOWN",
+            "observed_at": null,
+            "fault_code": null
+          }
+        ],
+        "active_mission_id": null,
+        "scene": {
+          "loaded_scene_id": "a1000000-0000-4000-8000-000000000001",
+          "loaded_scene_version": 1,
+          "loaded_scene_digest": "b6672a8c1c6729c7f324661a3b27d10f912d5f7f1afa908f3eac8c138fd6ff71",
+          "load_state": "LOADED_CONFIRMED"
+        }
+      },
+      "now": "2026-11-26T09:00:07+08:00",
+      "expect": "STATIONARY_EVIDENCE_INSUFFICIENT"
+    },
+    {
+      "name": "R4_P0_03_no_evidence_at_all",
+      "request": {
+        "contract_version": "2.1.0-draft.3",
+        "kind": "MissionRequest",
+        "mission_id": "f1000000-0000-4000-8000-000000000001",
+        "command_id": "f6000000-0000-4000-8000-000000000001",
+        "execution_gen": 1,
+        "idempotency_key": "web-v21-sim-0001",
+        "vehicle_id": "firebot-sim-r002-01",
+        "environment": "SIM",
+        "target_boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+        "mission_kind": "PATROL",
+        "scene_id": "a1000000-0000-4000-8000-000000000001",
+        "scene_version": 1,
+        "scene_digest": "b6672a8c1c6729c7f324661a3b27d10f912d5f7f1afa908f3eac8c138fd6ff71",
+        "route_snapshot": {
+          "route_id": "d1000000-0000-4000-8000-000000000001",
+          "start_index": 0,
+          "waypoints": [
+            {
+              "index": 0,
+              "point_id": "b1000000-0000-4000-8000-000000000001",
+              "pose": {
+                "x": 0.0,
+                "y": 0.0,
+                "yaw": 0.0,
+                "frame_id": "map"
+              },
+              "arrival": "PASS_THROUGH"
+            },
+            {
+              "index": 1,
+              "point_id": "b1000000-0000-4000-8000-000000000002",
+              "pose": {
+                "x": 4.0,
+                "y": 0.0,
+                "yaw": 0.0,
+                "frame_id": "map"
+              },
+              "arrival": "PASS_THROUGH"
+            },
+            {
+              "index": 2,
+              "point_id": "b1000000-0000-4000-8000-000000000003",
+              "pose": {
+                "x": 8.0,
+                "y": 0.0,
+                "yaw": 0.0,
+                "frame_id": "map"
+              },
+              "arrival": "STOP"
+            }
+          ]
+        },
+        "nav_map_checksum": "sim-gazebo-r002-v1",
+        "nav_map_code": "SIM_GAZEBO_R002",
+        "resume_of": null,
+        "issued_at": "2026-11-26T09:00:00+08:00",
+        "expires_at": "2026-11-26T09:00:30+08:00",
+        "operator_id": "11111111-2222-4333-8444-555555555555"
+      },
+      "task": {
+        "vehicle_id": "firebot-sim-r002-01",
         "environment": "SIM",
         "mission_id": "f1000000-0000-4000-8000-000000000001",
         "command_id": "f6000000-0000-4000-8000-000000000001",
@@ -4293,10 +5834,10 @@
         }
       },
       "now": "2026-11-26T09:00:07+08:00",
-      "expect": "MISSION_IDENTITY_MISMATCH"
+      "expect": "STATIONARY_EVIDENCE_INSUFFICIENT"
     },
     {
-      "name": "R1C_4_task_still_at_first_waypoint",
+      "name": "R4_P0_03_same_frame_read_three_times",
       "request": {
         "contract_version": "2.1.0-draft.3",
         "kind": "MissionRequest",
@@ -4351,6 +5892,7 @@
           ]
         },
         "nav_map_checksum": "sim-gazebo-r002-v1",
+        "nav_map_code": "SIM_GAZEBO_R002",
         "resume_of": null,
         "issued_at": "2026-11-26T09:00:00+08:00",
         "expires_at": "2026-11-26T09:00:30+08:00",
@@ -4365,7 +5907,7 @@
         "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
         "state": "SUCCEEDED",
         "last_seq": 20,
-        "waypoint_index": 0,
+        "waypoint_index": 2,
         "waypoint_total": 3,
         "goal_id": "move_base-1732582805-8",
         "goals_used": [
@@ -4426,7 +5968,39 @@
         "motion": {
           "stationary": true,
           "quality": "LIVE",
-          "observed_at": "2026-11-26T09:00:06+08:00"
+          "observed_at": "2026-11-26T09:00:06+08:00",
+          "evidence": [
+            {
+              "seq": 102,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:06+08:00",
+              "received_at": "2026-11-26T09:00:06+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 102,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:06+08:00",
+              "received_at": "2026-11-26T09:00:06+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 102,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:06+08:00",
+              "received_at": "2026-11-26T09:00:06+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            }
+          ]
         },
         "devices": [
           {
@@ -4453,10 +6027,1361 @@
         }
       },
       "now": "2026-11-26T09:00:07+08:00",
-      "expect": "TARGET_WAYPOINT_NOT_REACHED"
+      "expect": "STATIONARY_EVIDENCE_NOT_INDEPENDENT"
     },
     {
-      "name": "R1C_4b_task_waypoint_total_differs_from_request",
+      "name": "R4_P0_03_one_moving_frame_in_window",
+      "request": {
+        "contract_version": "2.1.0-draft.3",
+        "kind": "MissionRequest",
+        "mission_id": "f1000000-0000-4000-8000-000000000001",
+        "command_id": "f6000000-0000-4000-8000-000000000001",
+        "execution_gen": 1,
+        "idempotency_key": "web-v21-sim-0001",
+        "vehicle_id": "firebot-sim-r002-01",
+        "environment": "SIM",
+        "target_boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+        "mission_kind": "PATROL",
+        "scene_id": "a1000000-0000-4000-8000-000000000001",
+        "scene_version": 1,
+        "scene_digest": "b6672a8c1c6729c7f324661a3b27d10f912d5f7f1afa908f3eac8c138fd6ff71",
+        "route_snapshot": {
+          "route_id": "d1000000-0000-4000-8000-000000000001",
+          "start_index": 0,
+          "waypoints": [
+            {
+              "index": 0,
+              "point_id": "b1000000-0000-4000-8000-000000000001",
+              "pose": {
+                "x": 0.0,
+                "y": 0.0,
+                "yaw": 0.0,
+                "frame_id": "map"
+              },
+              "arrival": "PASS_THROUGH"
+            },
+            {
+              "index": 1,
+              "point_id": "b1000000-0000-4000-8000-000000000002",
+              "pose": {
+                "x": 4.0,
+                "y": 0.0,
+                "yaw": 0.0,
+                "frame_id": "map"
+              },
+              "arrival": "PASS_THROUGH"
+            },
+            {
+              "index": 2,
+              "point_id": "b1000000-0000-4000-8000-000000000003",
+              "pose": {
+                "x": 8.0,
+                "y": 0.0,
+                "yaw": 0.0,
+                "frame_id": "map"
+              },
+              "arrival": "STOP"
+            }
+          ]
+        },
+        "nav_map_checksum": "sim-gazebo-r002-v1",
+        "nav_map_code": "SIM_GAZEBO_R002",
+        "resume_of": null,
+        "issued_at": "2026-11-26T09:00:00+08:00",
+        "expires_at": "2026-11-26T09:00:30+08:00",
+        "operator_id": "11111111-2222-4333-8444-555555555555"
+      },
+      "task": {
+        "vehicle_id": "firebot-sim-r002-01",
+        "environment": "SIM",
+        "mission_id": "f1000000-0000-4000-8000-000000000001",
+        "command_id": "f6000000-0000-4000-8000-000000000001",
+        "execution_gen": 1,
+        "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+        "state": "SUCCEEDED",
+        "last_seq": 20,
+        "waypoint_index": 2,
+        "waypoint_total": 3,
+        "goal_id": "move_base-1732582805-8",
+        "goals_used": [
+          "move_base-1732582800-7",
+          "move_base-1732582805-8"
+        ],
+        "succeeded_reported_at": "2026-11-26T09:00:05+08:00"
+      },
+      "snapshot": {
+        "contract_version": "2.1.0-draft.3",
+        "kind": "VehicleSnapshot",
+        "vehicle_id": "firebot-sim-r002-01",
+        "environment": "SIM",
+        "generated_at": "2026-11-26T09:00:05+08:00",
+        "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+        "link": {
+          "state": "ONLINE",
+          "last_seen_at": "2026-11-26T09:00:05+08:00",
+          "latency_ms": 42
+        },
+        "pose": {
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:06+08:00",
+          "value": {
+            "x": 8.05,
+            "y": 0.02,
+            "yaw": 0.05,
+            "frame_id": "map"
+          },
+          "localization": "OK",
+          "map_code": "SIM_GAZEBO_R002",
+          "map_version": "sim-1",
+          "map_checksum": "sim-gazebo-r002-v1"
+        },
+        "battery_pct": {
+          "value": 87.5,
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:05+08:00"
+        },
+        "smoke": {
+          "value": 12.0,
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:05+08:00",
+          "unit": "UNVERIFIED",
+          "unit_verified": false,
+          "raw_source_field": "sensor.smoke"
+        },
+        "temperature_c": {
+          "value": null,
+          "quality": "UNSUPPORTED",
+          "observed_at": null
+        },
+        "estop": {
+          "active": false,
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:05+08:00"
+        },
+        "motion": {
+          "stationary": true,
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:06+08:00",
+          "evidence": [
+            {
+              "seq": 100,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.6+08:00",
+              "received_at": "2026-11-26T09:00:05.6+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 101,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.8+08:00",
+              "received_at": "2026-11-26T09:00:05.8+08:00",
+              "linear_mps": 0.2,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 102,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:06+08:00",
+              "received_at": "2026-11-26T09:00:06+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            }
+          ]
+        },
+        "devices": [
+          {
+            "device": "LIDAR",
+            "state": "OK",
+            "quality": "LIVE",
+            "observed_at": "2026-11-26T09:00:05+08:00",
+            "fault_code": null
+          },
+          {
+            "device": "FIRE_SHIELD",
+            "state": "UNKNOWN",
+            "quality": "UNKNOWN",
+            "observed_at": null,
+            "fault_code": null
+          }
+        ],
+        "active_mission_id": null,
+        "scene": {
+          "loaded_scene_id": "a1000000-0000-4000-8000-000000000001",
+          "loaded_scene_version": 1,
+          "loaded_scene_digest": "b6672a8c1c6729c7f324661a3b27d10f912d5f7f1afa908f3eac8c138fd6ff71",
+          "load_state": "LOADED_CONFIRMED"
+        }
+      },
+      "now": "2026-11-26T09:00:07+08:00",
+      "expect": "NOT_STATIONARY"
+    },
+    {
+      "name": "R4_P0_03_speed_unknown_in_window",
+      "request": {
+        "contract_version": "2.1.0-draft.3",
+        "kind": "MissionRequest",
+        "mission_id": "f1000000-0000-4000-8000-000000000001",
+        "command_id": "f6000000-0000-4000-8000-000000000001",
+        "execution_gen": 1,
+        "idempotency_key": "web-v21-sim-0001",
+        "vehicle_id": "firebot-sim-r002-01",
+        "environment": "SIM",
+        "target_boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+        "mission_kind": "PATROL",
+        "scene_id": "a1000000-0000-4000-8000-000000000001",
+        "scene_version": 1,
+        "scene_digest": "b6672a8c1c6729c7f324661a3b27d10f912d5f7f1afa908f3eac8c138fd6ff71",
+        "route_snapshot": {
+          "route_id": "d1000000-0000-4000-8000-000000000001",
+          "start_index": 0,
+          "waypoints": [
+            {
+              "index": 0,
+              "point_id": "b1000000-0000-4000-8000-000000000001",
+              "pose": {
+                "x": 0.0,
+                "y": 0.0,
+                "yaw": 0.0,
+                "frame_id": "map"
+              },
+              "arrival": "PASS_THROUGH"
+            },
+            {
+              "index": 1,
+              "point_id": "b1000000-0000-4000-8000-000000000002",
+              "pose": {
+                "x": 4.0,
+                "y": 0.0,
+                "yaw": 0.0,
+                "frame_id": "map"
+              },
+              "arrival": "PASS_THROUGH"
+            },
+            {
+              "index": 2,
+              "point_id": "b1000000-0000-4000-8000-000000000003",
+              "pose": {
+                "x": 8.0,
+                "y": 0.0,
+                "yaw": 0.0,
+                "frame_id": "map"
+              },
+              "arrival": "STOP"
+            }
+          ]
+        },
+        "nav_map_checksum": "sim-gazebo-r002-v1",
+        "nav_map_code": "SIM_GAZEBO_R002",
+        "resume_of": null,
+        "issued_at": "2026-11-26T09:00:00+08:00",
+        "expires_at": "2026-11-26T09:00:30+08:00",
+        "operator_id": "11111111-2222-4333-8444-555555555555"
+      },
+      "task": {
+        "vehicle_id": "firebot-sim-r002-01",
+        "environment": "SIM",
+        "mission_id": "f1000000-0000-4000-8000-000000000001",
+        "command_id": "f6000000-0000-4000-8000-000000000001",
+        "execution_gen": 1,
+        "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+        "state": "SUCCEEDED",
+        "last_seq": 20,
+        "waypoint_index": 2,
+        "waypoint_total": 3,
+        "goal_id": "move_base-1732582805-8",
+        "goals_used": [
+          "move_base-1732582800-7",
+          "move_base-1732582805-8"
+        ],
+        "succeeded_reported_at": "2026-11-26T09:00:05+08:00"
+      },
+      "snapshot": {
+        "contract_version": "2.1.0-draft.3",
+        "kind": "VehicleSnapshot",
+        "vehicle_id": "firebot-sim-r002-01",
+        "environment": "SIM",
+        "generated_at": "2026-11-26T09:00:05+08:00",
+        "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+        "link": {
+          "state": "ONLINE",
+          "last_seen_at": "2026-11-26T09:00:05+08:00",
+          "latency_ms": 42
+        },
+        "pose": {
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:06+08:00",
+          "value": {
+            "x": 8.05,
+            "y": 0.02,
+            "yaw": 0.05,
+            "frame_id": "map"
+          },
+          "localization": "OK",
+          "map_code": "SIM_GAZEBO_R002",
+          "map_version": "sim-1",
+          "map_checksum": "sim-gazebo-r002-v1"
+        },
+        "battery_pct": {
+          "value": 87.5,
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:05+08:00"
+        },
+        "smoke": {
+          "value": 12.0,
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:05+08:00",
+          "unit": "UNVERIFIED",
+          "unit_verified": false,
+          "raw_source_field": "sensor.smoke"
+        },
+        "temperature_c": {
+          "value": null,
+          "quality": "UNSUPPORTED",
+          "observed_at": null
+        },
+        "estop": {
+          "active": false,
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:05+08:00"
+        },
+        "motion": {
+          "stationary": true,
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:06+08:00",
+          "evidence": [
+            {
+              "seq": 100,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.6+08:00",
+              "received_at": "2026-11-26T09:00:05.6+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 101,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.8+08:00",
+              "received_at": "2026-11-26T09:00:05.8+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": null,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 102,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:06+08:00",
+              "received_at": "2026-11-26T09:00:06+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            }
+          ]
+        },
+        "devices": [
+          {
+            "device": "LIDAR",
+            "state": "OK",
+            "quality": "LIVE",
+            "observed_at": "2026-11-26T09:00:05+08:00",
+            "fault_code": null
+          },
+          {
+            "device": "FIRE_SHIELD",
+            "state": "UNKNOWN",
+            "quality": "UNKNOWN",
+            "observed_at": null,
+            "fault_code": null
+          }
+        ],
+        "active_mission_id": null,
+        "scene": {
+          "loaded_scene_id": "a1000000-0000-4000-8000-000000000001",
+          "loaded_scene_version": 1,
+          "loaded_scene_digest": "b6672a8c1c6729c7f324661a3b27d10f912d5f7f1afa908f3eac8c138fd6ff71",
+          "load_state": "LOADED_CONFIRMED"
+        }
+      },
+      "now": "2026-11-26T09:00:07+08:00",
+      "expect": "STATIONARY_EVIDENCE_INVALID"
+    },
+    {
+      "name": "R4_P0_03_evidence_from_previous_boot",
+      "request": {
+        "contract_version": "2.1.0-draft.3",
+        "kind": "MissionRequest",
+        "mission_id": "f1000000-0000-4000-8000-000000000001",
+        "command_id": "f6000000-0000-4000-8000-000000000001",
+        "execution_gen": 1,
+        "idempotency_key": "web-v21-sim-0001",
+        "vehicle_id": "firebot-sim-r002-01",
+        "environment": "SIM",
+        "target_boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+        "mission_kind": "PATROL",
+        "scene_id": "a1000000-0000-4000-8000-000000000001",
+        "scene_version": 1,
+        "scene_digest": "b6672a8c1c6729c7f324661a3b27d10f912d5f7f1afa908f3eac8c138fd6ff71",
+        "route_snapshot": {
+          "route_id": "d1000000-0000-4000-8000-000000000001",
+          "start_index": 0,
+          "waypoints": [
+            {
+              "index": 0,
+              "point_id": "b1000000-0000-4000-8000-000000000001",
+              "pose": {
+                "x": 0.0,
+                "y": 0.0,
+                "yaw": 0.0,
+                "frame_id": "map"
+              },
+              "arrival": "PASS_THROUGH"
+            },
+            {
+              "index": 1,
+              "point_id": "b1000000-0000-4000-8000-000000000002",
+              "pose": {
+                "x": 4.0,
+                "y": 0.0,
+                "yaw": 0.0,
+                "frame_id": "map"
+              },
+              "arrival": "PASS_THROUGH"
+            },
+            {
+              "index": 2,
+              "point_id": "b1000000-0000-4000-8000-000000000003",
+              "pose": {
+                "x": 8.0,
+                "y": 0.0,
+                "yaw": 0.0,
+                "frame_id": "map"
+              },
+              "arrival": "STOP"
+            }
+          ]
+        },
+        "nav_map_checksum": "sim-gazebo-r002-v1",
+        "nav_map_code": "SIM_GAZEBO_R002",
+        "resume_of": null,
+        "issued_at": "2026-11-26T09:00:00+08:00",
+        "expires_at": "2026-11-26T09:00:30+08:00",
+        "operator_id": "11111111-2222-4333-8444-555555555555"
+      },
+      "task": {
+        "vehicle_id": "firebot-sim-r002-01",
+        "environment": "SIM",
+        "mission_id": "f1000000-0000-4000-8000-000000000001",
+        "command_id": "f6000000-0000-4000-8000-000000000001",
+        "execution_gen": 1,
+        "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+        "state": "SUCCEEDED",
+        "last_seq": 20,
+        "waypoint_index": 2,
+        "waypoint_total": 3,
+        "goal_id": "move_base-1732582805-8",
+        "goals_used": [
+          "move_base-1732582800-7",
+          "move_base-1732582805-8"
+        ],
+        "succeeded_reported_at": "2026-11-26T09:00:05+08:00"
+      },
+      "snapshot": {
+        "contract_version": "2.1.0-draft.3",
+        "kind": "VehicleSnapshot",
+        "vehicle_id": "firebot-sim-r002-01",
+        "environment": "SIM",
+        "generated_at": "2026-11-26T09:00:05+08:00",
+        "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+        "link": {
+          "state": "ONLINE",
+          "last_seen_at": "2026-11-26T09:00:05+08:00",
+          "latency_ms": 42
+        },
+        "pose": {
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:06+08:00",
+          "value": {
+            "x": 8.05,
+            "y": 0.02,
+            "yaw": 0.05,
+            "frame_id": "map"
+          },
+          "localization": "OK",
+          "map_code": "SIM_GAZEBO_R002",
+          "map_version": "sim-1",
+          "map_checksum": "sim-gazebo-r002-v1"
+        },
+        "battery_pct": {
+          "value": 87.5,
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:05+08:00"
+        },
+        "smoke": {
+          "value": 12.0,
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:05+08:00",
+          "unit": "UNVERIFIED",
+          "unit_verified": false,
+          "raw_source_field": "sensor.smoke"
+        },
+        "temperature_c": {
+          "value": null,
+          "quality": "UNSUPPORTED",
+          "observed_at": null
+        },
+        "estop": {
+          "active": false,
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:05+08:00"
+        },
+        "motion": {
+          "stationary": true,
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:06+08:00",
+          "evidence": [
+            {
+              "seq": 100,
+              "boot_id": "0b0b0b0b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.6+08:00",
+              "received_at": "2026-11-26T09:00:05.6+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 101,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.8+08:00",
+              "received_at": "2026-11-26T09:00:05.8+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 102,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:06+08:00",
+              "received_at": "2026-11-26T09:00:06+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            }
+          ]
+        },
+        "devices": [
+          {
+            "device": "LIDAR",
+            "state": "OK",
+            "quality": "LIVE",
+            "observed_at": "2026-11-26T09:00:05+08:00",
+            "fault_code": null
+          },
+          {
+            "device": "FIRE_SHIELD",
+            "state": "UNKNOWN",
+            "quality": "UNKNOWN",
+            "observed_at": null,
+            "fault_code": null
+          }
+        ],
+        "active_mission_id": null,
+        "scene": {
+          "loaded_scene_id": "a1000000-0000-4000-8000-000000000001",
+          "loaded_scene_version": 1,
+          "loaded_scene_digest": "b6672a8c1c6729c7f324661a3b27d10f912d5f7f1afa908f3eac8c138fd6ff71",
+          "load_state": "LOADED_CONFIRMED"
+        }
+      },
+      "now": "2026-11-26T09:00:07+08:00",
+      "expect": "STATIONARY_EVIDENCE_BOOT_MISMATCH"
+    },
+    {
+      "name": "R4_P0_03_evidence_on_other_map",
+      "request": {
+        "contract_version": "2.1.0-draft.3",
+        "kind": "MissionRequest",
+        "mission_id": "f1000000-0000-4000-8000-000000000001",
+        "command_id": "f6000000-0000-4000-8000-000000000001",
+        "execution_gen": 1,
+        "idempotency_key": "web-v21-sim-0001",
+        "vehicle_id": "firebot-sim-r002-01",
+        "environment": "SIM",
+        "target_boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+        "mission_kind": "PATROL",
+        "scene_id": "a1000000-0000-4000-8000-000000000001",
+        "scene_version": 1,
+        "scene_digest": "b6672a8c1c6729c7f324661a3b27d10f912d5f7f1afa908f3eac8c138fd6ff71",
+        "route_snapshot": {
+          "route_id": "d1000000-0000-4000-8000-000000000001",
+          "start_index": 0,
+          "waypoints": [
+            {
+              "index": 0,
+              "point_id": "b1000000-0000-4000-8000-000000000001",
+              "pose": {
+                "x": 0.0,
+                "y": 0.0,
+                "yaw": 0.0,
+                "frame_id": "map"
+              },
+              "arrival": "PASS_THROUGH"
+            },
+            {
+              "index": 1,
+              "point_id": "b1000000-0000-4000-8000-000000000002",
+              "pose": {
+                "x": 4.0,
+                "y": 0.0,
+                "yaw": 0.0,
+                "frame_id": "map"
+              },
+              "arrival": "PASS_THROUGH"
+            },
+            {
+              "index": 2,
+              "point_id": "b1000000-0000-4000-8000-000000000003",
+              "pose": {
+                "x": 8.0,
+                "y": 0.0,
+                "yaw": 0.0,
+                "frame_id": "map"
+              },
+              "arrival": "STOP"
+            }
+          ]
+        },
+        "nav_map_checksum": "sim-gazebo-r002-v1",
+        "nav_map_code": "SIM_GAZEBO_R002",
+        "resume_of": null,
+        "issued_at": "2026-11-26T09:00:00+08:00",
+        "expires_at": "2026-11-26T09:00:30+08:00",
+        "operator_id": "11111111-2222-4333-8444-555555555555"
+      },
+      "task": {
+        "vehicle_id": "firebot-sim-r002-01",
+        "environment": "SIM",
+        "mission_id": "f1000000-0000-4000-8000-000000000001",
+        "command_id": "f6000000-0000-4000-8000-000000000001",
+        "execution_gen": 1,
+        "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+        "state": "SUCCEEDED",
+        "last_seq": 20,
+        "waypoint_index": 2,
+        "waypoint_total": 3,
+        "goal_id": "move_base-1732582805-8",
+        "goals_used": [
+          "move_base-1732582800-7",
+          "move_base-1732582805-8"
+        ],
+        "succeeded_reported_at": "2026-11-26T09:00:05+08:00"
+      },
+      "snapshot": {
+        "contract_version": "2.1.0-draft.3",
+        "kind": "VehicleSnapshot",
+        "vehicle_id": "firebot-sim-r002-01",
+        "environment": "SIM",
+        "generated_at": "2026-11-26T09:00:05+08:00",
+        "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+        "link": {
+          "state": "ONLINE",
+          "last_seen_at": "2026-11-26T09:00:05+08:00",
+          "latency_ms": 42
+        },
+        "pose": {
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:06+08:00",
+          "value": {
+            "x": 8.05,
+            "y": 0.02,
+            "yaw": 0.05,
+            "frame_id": "map"
+          },
+          "localization": "OK",
+          "map_code": "SIM_GAZEBO_R002",
+          "map_version": "sim-1",
+          "map_checksum": "sim-gazebo-r002-v1"
+        },
+        "battery_pct": {
+          "value": 87.5,
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:05+08:00"
+        },
+        "smoke": {
+          "value": 12.0,
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:05+08:00",
+          "unit": "UNVERIFIED",
+          "unit_verified": false,
+          "raw_source_field": "sensor.smoke"
+        },
+        "temperature_c": {
+          "value": null,
+          "quality": "UNSUPPORTED",
+          "observed_at": null
+        },
+        "estop": {
+          "active": false,
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:05+08:00"
+        },
+        "motion": {
+          "stationary": true,
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:06+08:00",
+          "evidence": [
+            {
+              "seq": 100,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.6+08:00",
+              "received_at": "2026-11-26T09:00:05.6+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 101,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.8+08:00",
+              "received_at": "2026-11-26T09:00:05.8+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "OTHER_MAP",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 102,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:06+08:00",
+              "received_at": "2026-11-26T09:00:06+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            }
+          ]
+        },
+        "devices": [
+          {
+            "device": "LIDAR",
+            "state": "OK",
+            "quality": "LIVE",
+            "observed_at": "2026-11-26T09:00:05+08:00",
+            "fault_code": null
+          },
+          {
+            "device": "FIRE_SHIELD",
+            "state": "UNKNOWN",
+            "quality": "UNKNOWN",
+            "observed_at": null,
+            "fault_code": null
+          }
+        ],
+        "active_mission_id": null,
+        "scene": {
+          "loaded_scene_id": "a1000000-0000-4000-8000-000000000001",
+          "loaded_scene_version": 1,
+          "loaded_scene_digest": "b6672a8c1c6729c7f324661a3b27d10f912d5f7f1afa908f3eac8c138fd6ff71",
+          "load_state": "LOADED_CONFIRMED"
+        }
+      },
+      "now": "2026-11-26T09:00:07+08:00",
+      "expect": "STATIONARY_EVIDENCE_MAP_MISMATCH"
+    },
+    {
+      "name": "R4_P0_03_evidence_before_claim",
+      "request": {
+        "contract_version": "2.1.0-draft.3",
+        "kind": "MissionRequest",
+        "mission_id": "f1000000-0000-4000-8000-000000000001",
+        "command_id": "f6000000-0000-4000-8000-000000000001",
+        "execution_gen": 1,
+        "idempotency_key": "web-v21-sim-0001",
+        "vehicle_id": "firebot-sim-r002-01",
+        "environment": "SIM",
+        "target_boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+        "mission_kind": "PATROL",
+        "scene_id": "a1000000-0000-4000-8000-000000000001",
+        "scene_version": 1,
+        "scene_digest": "b6672a8c1c6729c7f324661a3b27d10f912d5f7f1afa908f3eac8c138fd6ff71",
+        "route_snapshot": {
+          "route_id": "d1000000-0000-4000-8000-000000000001",
+          "start_index": 0,
+          "waypoints": [
+            {
+              "index": 0,
+              "point_id": "b1000000-0000-4000-8000-000000000001",
+              "pose": {
+                "x": 0.0,
+                "y": 0.0,
+                "yaw": 0.0,
+                "frame_id": "map"
+              },
+              "arrival": "PASS_THROUGH"
+            },
+            {
+              "index": 1,
+              "point_id": "b1000000-0000-4000-8000-000000000002",
+              "pose": {
+                "x": 4.0,
+                "y": 0.0,
+                "yaw": 0.0,
+                "frame_id": "map"
+              },
+              "arrival": "PASS_THROUGH"
+            },
+            {
+              "index": 2,
+              "point_id": "b1000000-0000-4000-8000-000000000003",
+              "pose": {
+                "x": 8.0,
+                "y": 0.0,
+                "yaw": 0.0,
+                "frame_id": "map"
+              },
+              "arrival": "STOP"
+            }
+          ]
+        },
+        "nav_map_checksum": "sim-gazebo-r002-v1",
+        "nav_map_code": "SIM_GAZEBO_R002",
+        "resume_of": null,
+        "issued_at": "2026-11-26T09:00:00+08:00",
+        "expires_at": "2026-11-26T09:00:30+08:00",
+        "operator_id": "11111111-2222-4333-8444-555555555555"
+      },
+      "task": {
+        "vehicle_id": "firebot-sim-r002-01",
+        "environment": "SIM",
+        "mission_id": "f1000000-0000-4000-8000-000000000001",
+        "command_id": "f6000000-0000-4000-8000-000000000001",
+        "execution_gen": 1,
+        "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+        "state": "SUCCEEDED",
+        "last_seq": 20,
+        "waypoint_index": 2,
+        "waypoint_total": 3,
+        "goal_id": "move_base-1732582805-8",
+        "goals_used": [
+          "move_base-1732582800-7",
+          "move_base-1732582805-8"
+        ],
+        "succeeded_reported_at": "2026-11-26T09:00:05+08:00"
+      },
+      "snapshot": {
+        "contract_version": "2.1.0-draft.3",
+        "kind": "VehicleSnapshot",
+        "vehicle_id": "firebot-sim-r002-01",
+        "environment": "SIM",
+        "generated_at": "2026-11-26T09:00:05+08:00",
+        "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+        "link": {
+          "state": "ONLINE",
+          "last_seen_at": "2026-11-26T09:00:05+08:00",
+          "latency_ms": 42
+        },
+        "pose": {
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:06+08:00",
+          "value": {
+            "x": 8.05,
+            "y": 0.02,
+            "yaw": 0.05,
+            "frame_id": "map"
+          },
+          "localization": "OK",
+          "map_code": "SIM_GAZEBO_R002",
+          "map_version": "sim-1",
+          "map_checksum": "sim-gazebo-r002-v1"
+        },
+        "battery_pct": {
+          "value": 87.5,
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:05+08:00"
+        },
+        "smoke": {
+          "value": 12.0,
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:05+08:00",
+          "unit": "UNVERIFIED",
+          "unit_verified": false,
+          "raw_source_field": "sensor.smoke"
+        },
+        "temperature_c": {
+          "value": null,
+          "quality": "UNSUPPORTED",
+          "observed_at": null
+        },
+        "estop": {
+          "active": false,
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:05+08:00"
+        },
+        "motion": {
+          "stationary": true,
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:06+08:00",
+          "evidence": [
+            {
+              "seq": 99,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:04.9+08:00",
+              "received_at": "2026-11-26T09:00:04.9+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 101,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.8+08:00",
+              "received_at": "2026-11-26T09:00:05.8+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 102,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:06+08:00",
+              "received_at": "2026-11-26T09:00:06+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            }
+          ]
+        },
+        "devices": [
+          {
+            "device": "LIDAR",
+            "state": "OK",
+            "quality": "LIVE",
+            "observed_at": "2026-11-26T09:00:05+08:00",
+            "fault_code": null
+          },
+          {
+            "device": "FIRE_SHIELD",
+            "state": "UNKNOWN",
+            "quality": "UNKNOWN",
+            "observed_at": null,
+            "fault_code": null
+          }
+        ],
+        "active_mission_id": null,
+        "scene": {
+          "loaded_scene_id": "a1000000-0000-4000-8000-000000000001",
+          "loaded_scene_version": 1,
+          "loaded_scene_digest": "b6672a8c1c6729c7f324661a3b27d10f912d5f7f1afa908f3eac8c138fd6ff71",
+          "load_state": "LOADED_CONFIRMED"
+        }
+      },
+      "now": "2026-11-26T09:00:07+08:00",
+      "expect": "MOTION_PREDATES_CLAIM"
+    },
+    {
+      "name": "R4_P0_03_window_too_long",
+      "request": {
+        "contract_version": "2.1.0-draft.3",
+        "kind": "MissionRequest",
+        "mission_id": "f1000000-0000-4000-8000-000000000001",
+        "command_id": "f6000000-0000-4000-8000-000000000001",
+        "execution_gen": 1,
+        "idempotency_key": "web-v21-sim-0001",
+        "vehicle_id": "firebot-sim-r002-01",
+        "environment": "SIM",
+        "target_boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+        "mission_kind": "PATROL",
+        "scene_id": "a1000000-0000-4000-8000-000000000001",
+        "scene_version": 1,
+        "scene_digest": "b6672a8c1c6729c7f324661a3b27d10f912d5f7f1afa908f3eac8c138fd6ff71",
+        "route_snapshot": {
+          "route_id": "d1000000-0000-4000-8000-000000000001",
+          "start_index": 0,
+          "waypoints": [
+            {
+              "index": 0,
+              "point_id": "b1000000-0000-4000-8000-000000000001",
+              "pose": {
+                "x": 0.0,
+                "y": 0.0,
+                "yaw": 0.0,
+                "frame_id": "map"
+              },
+              "arrival": "PASS_THROUGH"
+            },
+            {
+              "index": 1,
+              "point_id": "b1000000-0000-4000-8000-000000000002",
+              "pose": {
+                "x": 4.0,
+                "y": 0.0,
+                "yaw": 0.0,
+                "frame_id": "map"
+              },
+              "arrival": "PASS_THROUGH"
+            },
+            {
+              "index": 2,
+              "point_id": "b1000000-0000-4000-8000-000000000003",
+              "pose": {
+                "x": 8.0,
+                "y": 0.0,
+                "yaw": 0.0,
+                "frame_id": "map"
+              },
+              "arrival": "STOP"
+            }
+          ]
+        },
+        "nav_map_checksum": "sim-gazebo-r002-v1",
+        "nav_map_code": "SIM_GAZEBO_R002",
+        "resume_of": null,
+        "issued_at": "2026-11-26T09:00:00+08:00",
+        "expires_at": "2026-11-26T09:00:30+08:00",
+        "operator_id": "11111111-2222-4333-8444-555555555555"
+      },
+      "task": {
+        "vehicle_id": "firebot-sim-r002-01",
+        "environment": "SIM",
+        "mission_id": "f1000000-0000-4000-8000-000000000001",
+        "command_id": "f6000000-0000-4000-8000-000000000001",
+        "execution_gen": 1,
+        "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+        "state": "SUCCEEDED",
+        "last_seq": 20,
+        "waypoint_index": 2,
+        "waypoint_total": 3,
+        "goal_id": "move_base-1732582805-8",
+        "goals_used": [
+          "move_base-1732582800-7",
+          "move_base-1732582805-8"
+        ],
+        "succeeded_reported_at": "2026-11-26T09:00:00+08:00"
+      },
+      "snapshot": {
+        "contract_version": "2.1.0-draft.3",
+        "kind": "VehicleSnapshot",
+        "vehicle_id": "firebot-sim-r002-01",
+        "environment": "SIM",
+        "generated_at": "2026-11-26T09:00:05+08:00",
+        "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+        "link": {
+          "state": "ONLINE",
+          "last_seen_at": "2026-11-26T09:00:05+08:00",
+          "latency_ms": 42
+        },
+        "pose": {
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:06+08:00",
+          "value": {
+            "x": 8.05,
+            "y": 0.02,
+            "yaw": 0.05,
+            "frame_id": "map"
+          },
+          "localization": "OK",
+          "map_code": "SIM_GAZEBO_R002",
+          "map_version": "sim-1",
+          "map_checksum": "sim-gazebo-r002-v1"
+        },
+        "battery_pct": {
+          "value": 87.5,
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:05+08:00"
+        },
+        "smoke": {
+          "value": 12.0,
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:05+08:00",
+          "unit": "UNVERIFIED",
+          "unit_verified": false,
+          "raw_source_field": "sensor.smoke"
+        },
+        "temperature_c": {
+          "value": null,
+          "quality": "UNSUPPORTED",
+          "observed_at": null
+        },
+        "estop": {
+          "active": false,
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:05+08:00"
+        },
+        "motion": {
+          "stationary": true,
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:06+08:00",
+          "evidence": [
+            {
+              "seq": 99,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:01+08:00",
+              "received_at": "2026-11-26T09:00:01+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 101,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.8+08:00",
+              "received_at": "2026-11-26T09:00:05.8+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 102,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:06+08:00",
+              "received_at": "2026-11-26T09:00:06+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            }
+          ]
+        },
+        "devices": [
+          {
+            "device": "LIDAR",
+            "state": "OK",
+            "quality": "LIVE",
+            "observed_at": "2026-11-26T09:00:05+08:00",
+            "fault_code": null
+          },
+          {
+            "device": "FIRE_SHIELD",
+            "state": "UNKNOWN",
+            "quality": "UNKNOWN",
+            "observed_at": null,
+            "fault_code": null
+          }
+        ],
+        "active_mission_id": null,
+        "scene": {
+          "loaded_scene_id": "a1000000-0000-4000-8000-000000000001",
+          "loaded_scene_version": 1,
+          "loaded_scene_digest": "b6672a8c1c6729c7f324661a3b27d10f912d5f7f1afa908f3eac8c138fd6ff71",
+          "load_state": "LOADED_CONFIRMED"
+        }
+      },
+      "now": "2026-11-26T09:00:07+08:00",
+      "expect": "MOTION_STALE"
+    },
+    {
+      "name": "R4_P0_04_other_map_code_same_checksum",
+      "request": {
+        "contract_version": "2.1.0-draft.3",
+        "kind": "MissionRequest",
+        "mission_id": "f1000000-0000-4000-8000-000000000001",
+        "command_id": "f6000000-0000-4000-8000-000000000001",
+        "execution_gen": 1,
+        "idempotency_key": "web-v21-sim-0001",
+        "vehicle_id": "firebot-sim-r002-01",
+        "environment": "SIM",
+        "target_boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+        "mission_kind": "PATROL",
+        "scene_id": "a1000000-0000-4000-8000-000000000001",
+        "scene_version": 1,
+        "scene_digest": "b6672a8c1c6729c7f324661a3b27d10f912d5f7f1afa908f3eac8c138fd6ff71",
+        "route_snapshot": {
+          "route_id": "d1000000-0000-4000-8000-000000000001",
+          "start_index": 0,
+          "waypoints": [
+            {
+              "index": 0,
+              "point_id": "b1000000-0000-4000-8000-000000000001",
+              "pose": {
+                "x": 0.0,
+                "y": 0.0,
+                "yaw": 0.0,
+                "frame_id": "map"
+              },
+              "arrival": "PASS_THROUGH"
+            },
+            {
+              "index": 1,
+              "point_id": "b1000000-0000-4000-8000-000000000002",
+              "pose": {
+                "x": 4.0,
+                "y": 0.0,
+                "yaw": 0.0,
+                "frame_id": "map"
+              },
+              "arrival": "PASS_THROUGH"
+            },
+            {
+              "index": 2,
+              "point_id": "b1000000-0000-4000-8000-000000000003",
+              "pose": {
+                "x": 8.0,
+                "y": 0.0,
+                "yaw": 0.0,
+                "frame_id": "map"
+              },
+              "arrival": "STOP"
+            }
+          ]
+        },
+        "nav_map_checksum": "sim-gazebo-r002-v1",
+        "nav_map_code": "SIM_GAZEBO_R002",
+        "resume_of": null,
+        "issued_at": "2026-11-26T09:00:00+08:00",
+        "expires_at": "2026-11-26T09:00:30+08:00",
+        "operator_id": "11111111-2222-4333-8444-555555555555"
+      },
+      "task": {
+        "vehicle_id": "firebot-sim-r002-01",
+        "environment": "SIM",
+        "mission_id": "f1000000-0000-4000-8000-000000000001",
+        "command_id": "f6000000-0000-4000-8000-000000000001",
+        "execution_gen": 1,
+        "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+        "state": "SUCCEEDED",
+        "last_seq": 20,
+        "waypoint_index": 2,
+        "waypoint_total": 3,
+        "goal_id": "move_base-1732582805-8",
+        "goals_used": [
+          "move_base-1732582800-7",
+          "move_base-1732582805-8"
+        ],
+        "succeeded_reported_at": "2026-11-26T09:00:05+08:00"
+      },
+      "snapshot": {
+        "contract_version": "2.1.0-draft.3",
+        "kind": "VehicleSnapshot",
+        "vehicle_id": "firebot-sim-r002-01",
+        "environment": "SIM",
+        "generated_at": "2026-11-26T09:00:05+08:00",
+        "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+        "link": {
+          "state": "ONLINE",
+          "last_seen_at": "2026-11-26T09:00:05+08:00",
+          "latency_ms": 42
+        },
+        "pose": {
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:06+08:00",
+          "value": {
+            "x": 8.05,
+            "y": 0.02,
+            "yaw": 0.05,
+            "frame_id": "map"
+          },
+          "localization": "OK",
+          "map_code": "OTHER_MAP",
+          "map_version": "sim-1",
+          "map_checksum": "sim-gazebo-r002-v1"
+        },
+        "battery_pct": {
+          "value": 87.5,
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:05+08:00"
+        },
+        "smoke": {
+          "value": 12.0,
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:05+08:00",
+          "unit": "UNVERIFIED",
+          "unit_verified": false,
+          "raw_source_field": "sensor.smoke"
+        },
+        "temperature_c": {
+          "value": null,
+          "quality": "UNSUPPORTED",
+          "observed_at": null
+        },
+        "estop": {
+          "active": false,
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:05+08:00"
+        },
+        "motion": {
+          "stationary": true,
+          "quality": "LIVE",
+          "observed_at": "2026-11-26T09:00:06+08:00",
+          "evidence": [
+            {
+              "seq": 100,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.6+08:00",
+              "received_at": "2026-11-26T09:00:05.6+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 101,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.8+08:00",
+              "received_at": "2026-11-26T09:00:05.8+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 102,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:06+08:00",
+              "received_at": "2026-11-26T09:00:06+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            }
+          ]
+        },
+        "devices": [
+          {
+            "device": "LIDAR",
+            "state": "OK",
+            "quality": "LIVE",
+            "observed_at": "2026-11-26T09:00:05+08:00",
+            "fault_code": null
+          },
+          {
+            "device": "FIRE_SHIELD",
+            "state": "UNKNOWN",
+            "quality": "UNKNOWN",
+            "observed_at": null,
+            "fault_code": null
+          }
+        ],
+        "active_mission_id": null,
+        "scene": {
+          "loaded_scene_id": "a1000000-0000-4000-8000-000000000001",
+          "loaded_scene_version": 1,
+          "loaded_scene_digest": "b6672a8c1c6729c7f324661a3b27d10f912d5f7f1afa908f3eac8c138fd6ff71",
+          "load_state": "LOADED_CONFIRMED"
+        }
+      },
+      "now": "2026-11-26T09:00:07+08:00",
+      "expect": "NAV_MAP_MISMATCH"
+    },
+    {
+      "name": "R4_P0_04_request_without_map_code",
       "request": {
         "contract_version": "2.1.0-draft.3",
         "kind": "MissionRequest",
@@ -4525,8 +7450,8 @@
         "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
         "state": "SUCCEEDED",
         "last_seq": 20,
-        "waypoint_index": 3,
-        "waypoint_total": 4,
+        "waypoint_index": 2,
+        "waypoint_total": 3,
         "goal_id": "move_base-1732582805-8",
         "goals_used": [
           "move_base-1732582800-7",
@@ -4586,7 +7511,39 @@
         "motion": {
           "stationary": true,
           "quality": "LIVE",
-          "observed_at": "2026-11-26T09:00:06+08:00"
+          "observed_at": "2026-11-26T09:00:06+08:00",
+          "evidence": [
+            {
+              "seq": 100,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.6+08:00",
+              "received_at": "2026-11-26T09:00:05.6+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 101,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:05.8+08:00",
+              "received_at": "2026-11-26T09:00:05.8+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            },
+            {
+              "seq": 102,
+              "boot_id": "6f1d2c3b-0a9e-4b8c-8d7e-1f2a3b4c5d6e",
+              "observed_at": "2026-11-26T09:00:06+08:00",
+              "received_at": "2026-11-26T09:00:06+08:00",
+              "linear_mps": 0.0,
+              "angular_mps": 0.0,
+              "map_code": "SIM_GAZEBO_R002",
+              "map_checksum": "sim-gazebo-r002-v1"
+            }
+          ]
         },
         "devices": [
           {
@@ -4613,7 +7570,7 @@
         }
       },
       "now": "2026-11-26T09:00:07+08:00",
-      "expect": "TARGET_WAYPOINT_NOT_REACHED"
+      "expect": "NAV_MAP_IDENTITY_INCOMPLETE"
     }
   ]
 }

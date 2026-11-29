@@ -18,6 +18,7 @@ from app.core.events import append_event, get_redis
 from app.core.idempotency import lookup, store
 from app.core.scope import robot_visible, scoped_robot_ids
 from app.core.serialization import serialize_model
+from app.core.vehicle_mode import assert_legacy_task_allowed
 from app.db.models import (
     Command,
     MapVersion,
@@ -224,6 +225,7 @@ def navigate_to_preset(
     """Navigate through canonical 1.2 patrol semantics and verify final pose server-side."""
 
     robot = find_robot(db, robot_id, auth)
+    assert_legacy_task_allowed(robot)  # WEB-R4 P0-01
     endpoint = f"/robots/{robot.id}/navigate-preset"
     body = payload.model_dump()
     cached = lookup(db, actor_id=auth.user.id, endpoint=endpoint, key=idempotency_key, payload=body)
@@ -740,6 +742,7 @@ def create_patrol_plan(
     auth: AuthContext = Depends(require_permission("map.edit")),
 ) -> dict:
     robot = find_robot(db, payload.robot_id, auth)
+    assert_legacy_task_allowed(robot)  # WEB-R4 P0-01
     version = db.get(MapVersion, payload.map_version_id)
     if not version:
         raise PlatformError("RESOURCE_NOT_FOUND", "地图版本不存在", status_code=404)

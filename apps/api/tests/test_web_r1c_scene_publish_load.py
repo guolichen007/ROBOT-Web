@@ -45,7 +45,9 @@ YAML = (
     "image: sim_r002_gz.pgm\nresolution: 0.05\norigin: [-10.0, -5.0, 0.0]\n"
     "negate: 0\noccupied_thresh: 0.65\nfree_thresh: 0.196\n"
 )
-PGM = b"P5\n40 30\n255\n" + bytes([254]) * (40 * 30)
+# WEB-R4: 300x120 all-free grid (origin -10,-5; 0.05 m/px -> x -10..5, y -5..1) so the test
+# points (x 0..4, y 0) stand on FREE cells: mission targets must be on the free grid (P1-03)
+PGM = b"P5\n300 120\n255\n" + bytes([254]) * (300 * 120)
 CHECKSUM = "sim-gz-r002-v1"
 SIM_ID = "firebot-sim-r002-01"
 SITES: list[str] = []
@@ -82,6 +84,11 @@ def _baseline():
         db.execute(delete(SceneLoadReceiptRow))
         db.execute(delete(SceneLoadRequest))
         if SITES:
+            # WEB-R4: vehicles moved onto a test scene's site (scene/vehicle site check) go back
+            home = db.scalar(select(Robot.site_id).where(Robot.vehicle_id == "R002"))
+            for robot in db.scalars(select(Robot).where(Robot.site_id.in_(SITES))).all():
+                robot.site_id = home
+            db.flush()
             map_ids = db.scalars(select(Map.id).where(Map.site_id.in_(SITES))).all()
             if map_ids:
                 db.execute(delete(MapVersion).where(MapVersion.map_id.in_(map_ids)))
@@ -166,8 +173,10 @@ def _save(client, auth, scene, points, routes, slots=(), corridors=()):
     )
 
 
-def _full_scene(client, auth) -> tuple[dict, dict]:
-    """A complete draft: slot, corridor, HOME + 4 points, one route with an intermediate STOP."""
+def _full_scene(client, auth, corridor_on_route: bool = True) -> tuple[dict, dict]:
+    """A complete draft: slot, corridor, HOME + 4 points, one route with an intermediate STOP.
+    WEB-R4: ``corridor_on_route=False`` keeps the corridor in the scene but off the route (the SIM
+    executor cannot honour corridor constraints, so such a route is not executable there)."""
     s = _scene(client, auth)
     s = client.put(
         f"/api/v1/scenes/{s['scene_id']}/nav-map-checksum",
@@ -192,7 +201,7 @@ def _full_scene(client, auth) -> tuple[dict, dict]:
         "points": [
             {"point_id": x["point_id"], "arrival": a} for x, a in zip(p, arrivals, strict=True)
         ],
-        "corridor_ids": [corridor["corridor_id"]],
+        "corridor_ids": [corridor["corridor_id"]] if corridor_on_route else [],
     }
     r = _save(client, auth, s, [home, *p], [route], [slot], [corridor])
     assert r.status_code == 200, r.text
@@ -200,11 +209,23 @@ def _full_scene(client, auth) -> tuple[dict, dict]:
 
 
 def _publish(client, auth, scene):
-    return client.post(
+    r = client.post(
         f"/api/v1/scenes/{scene['scene_id']}/publish",
         json={"expected_revision": scene["revision"]},
         headers=auth,
     )
+    co_site(SIM_ID, scene["scene_id"])
+    return r
+
+
+def co_site(vehicle_id: str, scene_id: str) -> None:
+    """WEB-R4 P0-05: load / mission require scene and vehicle on the same site. Test scenes get
+    their own site, so the (synthetic) SIM vehicle is moved onto it (restored in teardown)."""
+    with SessionLocal.begin() as db:
+        robot = db.scalar(select(Robot).where(Robot.vehicle_id == vehicle_id))
+        version = db.get(MapVersion, scene_id)
+        if robot is not None and version is not None:
+            robot.site_id = db.get(Map, version.map_id).site_id
 
 
 # ------------------------------------------------------------------ list / reopen / CRUD

@@ -24,6 +24,7 @@ from app.core.audit import write_audit
 from app.core.config import get_settings, is_synthetic_namespace
 from app.core.dependencies import AuthContext, DbSession, request_meta, require_permission
 from app.core.errors import PlatformError
+from app.core.vehicle_mode import business_mode
 from app.db.models import (
     Asset,
     Map,
@@ -358,12 +359,15 @@ def console_view(
             }.get(version.status, "BOUND_ARCHIVED")
     scene = None
     legacy = None
+    mode_of_vehicle = business_mode(robot.vehicle_id)
     if version is not None:
         scene = scene_payload(db, version)
         scene["display_layers"] = display_layers(db, version.id)
         identity = map_identity(latest, scene)
     else:
-        legacy = _legacy_map(db, robot)
+        # WEB-R4 P0-01: a SCENE_V2 vehicle never gets the legacy site / demo map, whatever map
+        # id it reports (R3 decided this from current_map_id alone)
+        legacy = _legacy_map(db, robot) if mode_of_vehicle != "SCENE_V2" else None
         if legacy is not None and robot.current_map_id == legacy[0].id:
             # R001 on the legacy operating map: identity against that map's own checksum
             identity = pose_quality.map_identity(
@@ -383,10 +387,21 @@ def console_view(
         if scene and version is not None
         else None
     )
+    legacy_ok = bool(scene is None and legacy is not None and robot.current_map_id == legacy[0].id)
+    if scene is not None:
+        scene_status = "SCENE"
+    elif mode_of_vehicle == "SCENE_V2":
+        reported = latest.get("map_code")
+        scene_status = "SCENE_V2_MAP_MISMATCH" if reported else "SCENE_V2_NOT_CONFIGURED"
+    else:
+        scene_status = "LEGACY_MAP" if legacy_ok else "NO_MAP"
     return {
         "vehicle_id": robot.vehicle_id,
         "environment": "SIM" if is_synthetic_namespace(robot.vehicle_id) else "REAL",
         "server_now": now.isoformat(),
+        # WEB-R4 P0-01: SCENE_V2 | LEGACY_V1 | LEGACY_TEST (explicit test config only)
+        "business_mode": mode_of_vehicle,
+        "scene_status": scene_status,
         "mode": mode,
         "draft_preview": mode == "BOUND_DRAFT_PREVIEW",
         "binding": (
@@ -402,9 +417,7 @@ def console_view(
         "pose": pose_view(robot, latest, identity, now=now, stale_s=stale_seconds(db, robot)),
         # the legacy site map may be shown only for a vehicle that is itself on that map; a
         # vehicle with a V2 scene binding or another map NEVER falls back to the demo map
-        "legacy_map_allowed": bool(
-            scene is None and legacy is not None and robot.current_map_id == legacy[0].id
-        ),
+        "legacy_map_allowed": legacy_ok,
         # WEB-R3: server admission of scene missions (the console never decides this itself)
         "mission_admission": admission,
         "authority": {

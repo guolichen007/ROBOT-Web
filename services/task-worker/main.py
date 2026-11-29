@@ -481,6 +481,34 @@ def reconcile_navigation_verification(db, now: datetime) -> None:
         queue_event(db, "task.updated", serialize_model(task))
 
 
+def reconcile_sim_missions(db, now: datetime) -> None:
+    """WEB-R4 P1-02/P1-01: lifecycle closure of V2.1 scene missions + scene-load expiry.
+
+    Runs for every vehicle with an open SIM_V21_MISSION or a PENDING load. Never declares an
+    unknown motion state stopped: timeouts lead to NEEDS_REVIEW (see services/sim_v21.py)."""
+    from app.db.models import SceneLoadRequest
+
+    from services.sim_v21 import SIM_MISSION_TYPE, TERMINAL_STATUSES, sweep_missions
+
+    ids = set(
+        db.scalars(
+            select(Task.robot_id).where(
+                Task.type == SIM_MISSION_TYPE, Task.status.not_in(TERMINAL_STATUSES)
+            )
+        ).all()
+    ) | set(
+        db.scalars(
+            select(SceneLoadRequest.robot_id).where(SceneLoadRequest.state == "PENDING")
+        ).all()
+    )
+    for robot_id in sorted(ids):
+        robot = db.scalar(select(Robot).where(Robot.id == robot_id).with_for_update())
+        if robot is None:
+            continue
+        for change in sweep_missions(db, robot, now):
+            logger.info("sim mission lifecycle %s", change)
+
+
 def _dispatch_schedule_occurrence(db, occurrence: PatrolScheduleOccurrence) -> bool:
     schedule = db.get(PatrolSchedule, occurrence.schedule_id)
     plan = db.get(PatrolPlan, schedule.patrol_plan_id) if schedule else None
@@ -645,6 +673,7 @@ def main() -> None:
                 expire_sessions_and_commands(db, now)
                 reconcile_stop_operations(db, now)
                 reconcile_navigation_verification(db, now)
+                reconcile_sim_missions(db, now)
                 run_patrol_scheduler(db, now)
                 if now.minute == 0 and now.second < 2:
                     retention(db, now)

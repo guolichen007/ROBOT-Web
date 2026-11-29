@@ -32,6 +32,7 @@ from app.db.models import (
     Asset,
     Map,
     MapVersion,
+    Robot,
     SceneCorridor,
     SceneLoadRequest,
     SceneParkingSlot,
@@ -1009,6 +1010,10 @@ def teach_point(
     return scene_payload(db, _v2(db, scene_id))
 
 
+def nav_map_version(version: MapVersion) -> str:
+    return f"nav-{(version.nav_image_sha256 or version.nav_map_checksum or 'unknown')[:12]}"
+
+
 def build_manifest(db, version: MapVersion, *, published_at: str, published_by: str) -> dict:
     """SceneManifest (contract 2.1.0-draft.3) of a version, exactly as stored."""
     from services import contracts_v21 as c
@@ -1027,7 +1032,10 @@ def build_manifest(db, version: MapVersion, *, published_at: str, published_by: 
         "site_code": site.code if site else "UNKNOWN",
         "nav_map": {
             "map_code": body["map_code"],
-            "map_version": version.version,
+            # WEB-R4: the NAVIGATION map's version, derived from its own content. R3 wrote the
+            # scene version label here (it changed on every scene copy while the nav map did
+            # not). Informational only: nav-map identity is map_code + map_checksum.
+            "map_version": nav_map_version(version),
             "frame_id": "map",
             "resolution_m_per_px": version.resolution_m_per_pixel,
             "origin": {
@@ -1296,6 +1304,8 @@ def request_scene_load(
 
     settings = get_settings()
     version = _v2(db, scene_id)
+    # WEB-R4 P1-01: load and archive of the same version are serialised on the version row
+    db.refresh(version, with_for_update=True)
     if version.status != "PUBLISHED" or not version.scene_digest:
         raise PlatformError("SCENE_NOT_PUBLISHED", "只有已发布场景可加载", status_code=409)
     robot = find_robot(db, payload.vehicle_id, auth)
@@ -1309,8 +1319,24 @@ def request_scene_load(
             "场景加载本期只在隔离 SIM 环境演练；真实车辆不下发",
             status_code=409,
         )
+    map_row = db.get(Map, version.map_id)
+    if map_row is None or map_row.site_id != robot.site_id:  # WEB-R4 P0-05
+        raise PlatformError("SCENE_SITE_MISMATCH", "场景与车辆不属于同一站点", status_code=409)
     if not robot.boot_id or robot.online_state != "ONLINE":
         raise PlatformError("VEHICLE_NOT_READY", "车辆未在线或启动会话未知", status_code=409)
+    from services.sim_v21 import SIM_MISSION_TYPE, TERMINAL_STATUSES, clear_loaded_scene
+
+    db.execute(select(Robot.id).where(Robot.id == robot.id).with_for_update())
+    open_mission = db.scalar(
+        select(Task.id).where(
+            Task.robot_id == robot.id,
+            Task.type == SIM_MISSION_TYPE,
+            Task.status.not_in(TERMINAL_STATUSES),
+        )
+    )
+    if open_mission:
+        # never swap the scene under a running / unreviewed mission
+        raise PlatformError("TASK_CONFLICT", "车辆有未结束任务，不能加载新场景", status_code=409)
     manifest_doc = _manifest_or_none(db, version)  # never request a load of a tampered asset
     if manifest_doc is None or manifest_doc.get("digest_alg") != c.DIGEST_ALG_V2:
         # WEB-R3: scene-digest/1 did not bind waypoint arrivals; the published asset is never
@@ -1362,6 +1388,9 @@ def request_scene_load(
     db.add(load)
     db.flush()
     robot.latest_scene_load_id = load.load_id
+    # WEB-R4 P1-01 (conservative): while a NEW load is not confirmed, the previously confirmed
+    # scene is no longer an executable basis — no task can be admitted on the old load
+    clear_loaded_scene(robot)
     write_audit(
         db,
         action="SCENE_LOAD_REQUEST",
@@ -1384,34 +1413,8 @@ def _manifest_or_none(db, version: MapVersion) -> dict | None:
     return doc
 
 
-@router.get("/sim-missions/{mission_id}")
-def read_sim_mission(
-    mission_id: str, db: DbSession, _: AuthContext = Depends(require_permission("robot.read"))
-) -> dict:
-    from services.sim_v21 import SIM_MISSION_TYPE
-
-    task = db.scalar(
-        select(Task).where(
-            Task.type == SIM_MISSION_TYPE,
-            Task.parameters_json["mission_id"].as_string() == mission_id,
-        )
-    )
-    if task is None:
-        raise PlatformError("MISSION_NOT_FOUND", "任务不存在", status_code=404)
-    p = task.parameters_json
-    return {
-        "task_id": task.id,
-        "status": task.status,
-        "phase": task.phase,
-        "progress": task.progress,
-        "mission_request": p["request"],
-        "state": p["v21"],
-        "confirm_code": p.get("confirm_code"),
-        "rejected": p.get("rejected", {}),
-        "mission_kind": p["request"].get("mission_kind"),
-        "executor": p.get("executor", "SIM_EXECUTOR"),
-        "cancel_requested_at": p.get("cancel_requested_at"),
-    }
+# WEB-R4 P0-05: GET /sim-missions/{id} moved to scenes/missions.py (site-scoped, same response
+# fields + lifecycle/review fields). The R3 version here resolved a mission by UUID alone.
 
 
 @router.get("/sim-vehicles/{vehicle_id}/loaded-scene")

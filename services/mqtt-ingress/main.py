@@ -170,9 +170,12 @@ def accept_boot_session(db, robot: Robot, msg: dict, received: datetime) -> bool
             current.ended_at = received
         invalidate_old_boot_leases(db, robot, boot_id)
         # WEB-R1C: a reboot voids the confirmed scene load (must be re-loaded + re-confirmed)
-        from services.sim_v21 import clear_loaded_scene
+        from services.sim_v21 import clear_loaded_scene, interrupt_on_reboot
 
         clear_loaded_scene(robot)
+        # WEB-R4 P0-02: open scene missions of the old session -> NEEDS_REVIEW (never success,
+        # never a silent cancel that would free the vehicle for a new motion task)
+        interrupt_on_reboot(db, robot, boot_id, received)
     if not session:
         db.add(
             RobotBootSession(
@@ -264,7 +267,15 @@ def handle_location(
     if not map_contract_verified:
         for key in ("position", "x", "y", "theta", *POSE_PROVENANCE_KEYS):
             latest.pop(key, None)
+        latest.pop("motion_samples", None)
     else:
+        # WEB-R4 P0-03: independent stillness evidence = consecutive samples of one boot on one
+        # map (reset on reboot / map change / seq regression; the same frame never counts twice)
+        from services.sim_v21 import advance_motion_window, motion_sample
+
+        latest["motion_samples"] = advance_motion_window(
+            latest.get("motion_samples"), motion_sample(msg, source_ts, received)
+        )
         # WEB-R2: pose-specific provenance. server_received_at / source_timestamp are shared by
         # sensor / odom / status samples and say nothing about how old the POSE is; teach and
         # the console map read only these keys (observation time, receive time, boot session).

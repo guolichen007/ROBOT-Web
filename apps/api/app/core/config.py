@@ -23,6 +23,14 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", case_sensitive=False)
 
     app_env: str = "dev"
+    # WEB-R4 P0-01: vehicles whose business operation is the V2.1 scene system ONLY. They never
+    # fall back to the legacy site/demo map and never use the legacy task entries (patrol, patrol
+    # plan, return-dock, extinguish, navigate-preset); without a V2 scene they show "未配置".
+    # Synthetic SIM vehicles (firebot-sim-*) are always SCENE_V2.
+    scene_v2_vehicles: str = "R002,firebot-vehicle-02"
+    # Explicit TEST-ONLY exception (honoured only when APP_ENV=test): lets a dedicated legacy-map
+    # test use one of the vehicles above on the legacy map. Empty by default; never in production.
+    legacy_map_test_vehicles: str = ""
     app_name: str = "Firebot Cloud Control Platform"
     database_url: str = "postgresql+psycopg://firebot:firebot_dev@postgres:5432/firebot"
     database_url_file: str | None = None

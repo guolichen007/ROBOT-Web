@@ -27,6 +27,7 @@ from app.core.dependencies import AuthContext, DbSession, request_meta, require_
 from app.core.errors import PlatformError
 from app.core.idempotency import lookup, store
 from app.core.scope import robot_visible, scoped_robot_ids
+from app.core.vehicle_mode import assert_legacy_task_allowed
 from app.db.models import (
     Map,
     MapVersion,
@@ -140,6 +141,7 @@ def _resolve_config(
         raise PlatformError(
             "PLAN_ROBOT_REQUIRED", "请选择已登记且在本站点范围内的执行车辆", status_code=422
         ) from exc
+    assert_legacy_task_allowed(robot)  # WEB-R4 P0-01: legacy plans never target SCENE_V2 cars
     trajectory = db.get(Trajectory, payload.trajectory_id)
     if not trajectory or not trajectory.enabled:
         raise PlatformError(

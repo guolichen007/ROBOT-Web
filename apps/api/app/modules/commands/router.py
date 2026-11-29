@@ -19,6 +19,7 @@ from app.core.errors import PlatformError
 from app.core.events import append_event, get_redis, queue_redis_delete
 from app.core.idempotency import lookup, store
 from app.core.serialization import serialize_model
+from app.core.vehicle_mode import assert_legacy_task_allowed
 from app.db.models import Command, Robot, RobotMotionProfile
 from app.modules.commands.service import (
     assert_robot_can_execute,
@@ -256,6 +257,7 @@ def return_dock(
     idempotency_key: str = Header(alias="Idempotency-Key"),
 ) -> dict:
     robot = find_robot(db, robot_id, auth)
+    assert_legacy_task_allowed(robot)  # WEB-R4 P0-01
     endpoint = f"/robots/{robot.id}/commands/return-dock"
     body = payload.model_dump()
     cached = lookup(

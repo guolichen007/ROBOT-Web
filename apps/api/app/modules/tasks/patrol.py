@@ -7,6 +7,7 @@ from sqlalchemy import select
 
 from app.core.errors import PlatformError
 from app.core.events import get_redis
+from app.core.vehicle_mode import assert_legacy_task_allowed
 from app.db.models import (
     MapVersion,
     NavigationPreset,
@@ -47,6 +48,7 @@ def build_patrol_task(
     occurrence_id: str | None = None,
 ) -> tuple[Task, str]:
     """Single patrol domain builder shared by HMI and scheduler entry points."""
+    assert_legacy_task_allowed(robot)  # WEB-R4 P0-01 (also covers the scheduler)
 
     assert_plan_executable(plan)
     version = db.get(MapVersion, plan.map_version_id)
@@ -150,6 +152,7 @@ def build_resumed_patrol_task(
     The new trajectory starts at the robot's current pose and continues the
     remaining canonical waypoints; it never re-runs REMOTE_WAITING or A-27.
     """
+    assert_legacy_task_allowed(robot)  # WEB-R4 P0-01 (also covers the scheduler)
     assert_plan_executable(plan)
     version = db.get(MapVersion, plan.map_version_id)
     trajectory = db.get(Trajectory, plan.trajectory_id) if plan.trajectory_id else None

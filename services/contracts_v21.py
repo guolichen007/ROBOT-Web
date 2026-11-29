@@ -40,8 +40,11 @@ SCHEMA_PATH = (
 TERMINAL_MISSION_STATES = frozenset({"SUCCEEDED", "FAILED", "CANCELLED", "REJECTED"})
 # Legal MissionFeedback transitions. Platform-side initial state is DISPATCHED.
 # Repeating the same state (progress update) is legal; going back (e.g. EXECUTING->ACCEPTED) is not.
+# WEB-R4 P1-02: a queued (DISPATCHED) mission that the executor never started may be confirmed
+# CANCELLED directly (the executor states it did not start); before R4 this was ILLEGAL_TRANSITION
+# and a cancelled-before-start mission could never end.
 MISSION_TRANSITIONS: dict[str, frozenset[str]] = {
-    "DISPATCHED": frozenset({"ACCEPTED", "REJECTED"}),
+    "DISPATCHED": frozenset({"ACCEPTED", "REJECTED", "CANCELLED"}),
     "ACCEPTED": frozenset(
         {"ACCEPTED", "EXECUTING", "WAITING_OBSTACLE", "PAUSED", "FAILED", "CANCELLED"}
     ),
@@ -60,6 +63,14 @@ CLOCK_SKEW_S = 2.0
 SUCCESS_POSE_MAX_AGE_S = 2.0
 DEFAULT_XY_TOL_M = 0.2
 DEFAULT_YAW_TOL_RAD = 0.15
+# WEB-R4 P0-03 (R002_OPERATION_CONTRACT: 连续 3 帧核验真实终态): platform-side stillness evidence
+# = at least 3 independent (strictly increasing seq AND observation time), fresh, valid samples of
+# the CURRENT boot on the mission's navigation map, all below the speed thresholds and all observed
+# after the vehicle's claim. One sample read twice is one sample.
+STATIONARY_MIN_FRAMES = 3
+STATIONARY_LINEAR_MPS = 0.01
+STATIONARY_ANGULAR_RADPS = 0.01
+STATIONARY_WINDOW_MAX_S = 5.0
 # Under a freeze only these may still be allowed, per scope. REAL freeze = ALL (incl. software
 # e-stop: unauthorised remote e-stop is a remote command too; field e-stop is physical).
 FREEZE_EXEMPT: dict[str, frozenset[str]] = {
@@ -370,15 +381,23 @@ def apply_feedback(
     feedback: dict[str, Any],
     *,
     now: datetime,
+    current_boot_id: str | None,
     max_age_s: float = FEEDBACK_MAX_AGE_S,
 ) -> tuple[bool, str, dict[str, Any]]:
     """Pure reducer: (accepted, code, next_task). A rejected feedback returns the task unchanged.
 
     task keys: vehicle_id, environment, mission_id, command_id, execution_gen, boot_id,
                state (DISPATCHED|...), last_seq|None, waypoint_index|None, waypoint_total,
-               goal_id|None (goal bound to the current waypoint)
+               goal_id|None (goal bound to the current waypoint), expires_at (optional)
+
+    WEB-R4 P0-02: ``current_boot_id`` is the vehicle's CURRENT boot session as the platform knows
+    it (required, no default). Feedback whose boot equals the task's boot but is no longer the
+    vehicle's current session (the vehicle rebooted) is refused: the old session cannot advance
+    or finish anything. Unknown current boot -> refused.
     """
     f = feedback
+    if current_boot_id is None:
+        return False, "BOOT_UNKNOWN", task
     if f["vehicle_id"] != task["vehicle_id"]:
         return False, "VEHICLE_MISMATCH", task
     if f["environment"] != task["environment"]:
@@ -389,12 +408,23 @@ def apply_feedback(
         return False, "COMMAND_MISMATCH", task
     if f["boot_id"] != task["boot_id"]:
         return False, "STALE_BOOT_ID", task
+    if f["boot_id"] != current_boot_id:
+        return False, "BOOT_NOT_CURRENT", task
     if f["execution_gen"] < task["execution_gen"]:
         return False, "STALE_EXECUTION_GEN", task
     if f["execution_gen"] > task["execution_gen"]:
         return False, "UNKNOWN_EXECUTION_GEN", task
     if task["state"] in TERMINAL_MISSION_STATES:
         return False, "TASK_ALREADY_TERMINAL", task
+    # WEB-R4 P1-02: a mission nobody accepted before its request expired may not be started later
+    # (CANCELLED / REJECTED of a never-started mission stay legal: they end it)
+    if (
+        task["state"] == "DISPATCHED"
+        and task.get("expires_at")
+        and f["state"] == "ACCEPTED"
+        and now > _ts(task["expires_at"])
+    ):
+        return False, "MISSION_EXPIRED", task
     observed = _ts(f["observed_at"])
     if (now - observed).total_seconds() > max_age_s:
         return False, "FEEDBACK_TOO_OLD", task
@@ -444,6 +474,65 @@ def _angle_diff(a: float, b: float) -> float:
     return abs((a - b + math.pi) % (2 * math.pi) - math.pi)
 
 
+def stationary_evidence(
+    samples: list[dict[str, Any]] | None,
+    *,
+    boot_id: str | None,
+    map_code: str | None,
+    map_checksum: str | None,
+    since: datetime | None,
+    now: datetime,
+) -> tuple[bool, str]:
+    """WEB-R4 P0-03: continuous stillness proven by >= STATIONARY_MIN_FRAMES independent samples.
+
+    sample keys: seq, boot_id, observed_at, received_at, linear_mps, angular_mps, map_code,
+    map_checksum. The LAST ``STATIONARY_MIN_FRAMES`` samples are judged (the producer resets the
+    window on reboot, map change or sequence regression, so the list is consecutive)."""
+    if not samples or len(samples) < STATIONARY_MIN_FRAMES:
+        return False, "STATIONARY_EVIDENCE_INSUFFICIENT"
+    window = samples[-STATIONARY_MIN_FRAMES:]
+    prev_seq: int | None = None
+    prev_at: datetime | None = None
+    for sample in window:
+        if boot_id is None or sample.get("boot_id") != boot_id:
+            return False, "STATIONARY_EVIDENCE_BOOT_MISMATCH"
+        if (
+            map_code is None
+            or map_checksum is None
+            or sample.get("map_code") != map_code
+            or sample.get("map_checksum") != map_checksum
+        ):
+            return False, "STATIONARY_EVIDENCE_MAP_MISMATCH"
+        seq, at_raw = sample.get("seq"), sample.get("observed_at")
+        if not isinstance(seq, int) or not at_raw or not sample.get("received_at"):
+            return False, "STATIONARY_EVIDENCE_INVALID"
+        at = _ts(at_raw)
+        if (prev_seq is not None and seq <= prev_seq) or (prev_at is not None and at <= prev_at):
+            # the same frame read twice (or an out-of-order frame) is not new evidence
+            return False, "STATIONARY_EVIDENCE_NOT_INDEPENDENT"
+        prev_seq, prev_at = seq, at
+        linear, angular = sample.get("linear_mps"), sample.get("angular_mps")
+        if (
+            not isinstance(linear, int | float)
+            or not isinstance(angular, int | float)
+            or not math.isfinite(linear)
+            or not math.isfinite(angular)
+        ):
+            return False, "STATIONARY_EVIDENCE_INVALID"
+        if abs(linear) >= STATIONARY_LINEAR_MPS or abs(angular) >= STATIONARY_ANGULAR_RADPS:
+            return False, "NOT_STATIONARY"
+        if (at - now).total_seconds() > CLOCK_SKEW_S:
+            return False, "MOTION_FROM_FUTURE"
+        if since is not None and at < since:
+            return False, "MOTION_PREDATES_CLAIM"
+    newest, oldest = _ts(window[-1]["observed_at"]), _ts(window[0]["observed_at"])
+    if (now - newest).total_seconds() > SUCCESS_POSE_MAX_AGE_S:
+        return False, "MOTION_STALE"
+    if (now - oldest).total_seconds() > STATIONARY_WINDOW_MAX_S:
+        return False, "MOTION_STALE"
+    return True, "OK"
+
+
 def confirm_mission_success(
     request: dict[str, Any], task: dict[str, Any], snapshot: dict[str, Any], *, now: datetime
 ) -> tuple[bool, str]:
@@ -479,7 +568,14 @@ def confirm_mission_success(
     pose, motion = snapshot["pose"], snapshot["motion"]
     if pose["quality"] != "LIVE" or pose["localization"] != "OK" or pose["value"] is None:
         return False, "POSE_NOT_LIVE"
-    if pose["map_checksum"] != request["nav_map_checksum"]:
+    # WEB-R4 P0-04: navigation-map identity = map_code + map_checksum, frozen in the request.
+    # A request without a frozen map_code cannot prove the vehicle stood on the same map.
+    if not request.get("nav_map_code"):
+        return False, "NAV_MAP_IDENTITY_INCOMPLETE"
+    if (
+        pose["map_checksum"] != request["nav_map_checksum"]
+        or pose["map_code"] != request["nav_map_code"]
+    ):
         return False, "NAV_MAP_MISMATCH"
     claim = _ts(task["succeeded_reported_at"])
     observed = _ts(pose["observed_at"])
@@ -503,6 +599,16 @@ def confirm_mission_success(
         return False, "MOTION_STALE"
     if moved < claim:
         return False, "MOTION_PREDATES_CLAIM"
+    ok, code = stationary_evidence(
+        motion.get("evidence"),
+        boot_id=task["boot_id"],
+        map_code=request["nav_map_code"],
+        map_checksum=request["nav_map_checksum"],
+        since=claim,
+        now=now,
+    )
+    if not ok:
+        return False, code
     value = pose["value"]
     if math.hypot(value["x"] - target["x"], value["y"] - target["y"]) > wp.get(
         "xy_tolerance_m", DEFAULT_XY_TOL_M
@@ -514,9 +620,9 @@ def confirm_mission_success(
 
 
 def feedback_applies(
-    task: dict[str, Any], feedback: dict[str, Any], *, now: datetime
+    task: dict[str, Any], feedback: dict[str, Any], *, now: datetime, current_boot_id: str | None
 ) -> tuple[bool, str]:
-    ok, code, _ = apply_feedback(task, feedback, now=now)
+    ok, code, _ = apply_feedback(task, feedback, now=now, current_boot_id=current_boot_id)
     return ok, code
 
 
@@ -579,16 +685,26 @@ def scene_load_confirms(
 
 
 def apply_scene_receipt(
-    vehicle_scene: dict[str, Any], manifest: dict[str, Any], receipt: dict[str, Any]
+    vehicle_scene: dict[str, Any],
+    manifest: dict[str, Any],
+    receipt: dict[str, Any],
+    *,
+    received_at: datetime,
 ) -> tuple[bool, str, dict[str, Any]]:
     """vehicle_scene: {current_boot_id, latest_request, state (PENDING|LOADED_CONFIRMED|
-    LOAD_REJECTED), loaded_scene_id/version/digest}. A stale or duplicate receipt
-    never overwrites a newer load or an already-final result."""
+    LOAD_REJECTED|EXPIRED), loaded_scene_id/version/digest}. A stale or duplicate receipt
+    never overwrites a newer load or an already-final result.
+
+    WEB-R4 P1-01: ``received_at`` is the SERVER receive time (required). The receipt's own
+    stamps may lie inside the load window, but a receipt that ARRIVES after the request expired
+    answers a request that no longer exists and never confirms (or rejects) anything."""
     latest = vehicle_scene["latest_request"]
     if receipt["load_id"] != latest["load_id"]:
         return False, "RECEIPT_STALE_LOAD", vehicle_scene
     if vehicle_scene["state"] != "PENDING":
         return False, "RECEIPT_ALREADY_FINAL", vehicle_scene
+    if (received_at - _ts(latest["expires_at"])).total_seconds() > 0:
+        return False, "RECEIPT_RECEIVED_AFTER_EXPIRY", vehicle_scene
     ok, code = scene_load_confirms(
         manifest, latest, receipt, current_boot_id=vehicle_scene["current_boot_id"]
     )
@@ -656,8 +772,11 @@ def mission_admissible(
         return False, "POSE_FROM_FUTURE"
     if (now - pose_at).total_seconds() > snapshot_max_age_s:
         return False, "POSE_STALE"
-    if pose["map_checksum"] != manifest["nav_map"]["map_checksum"]:
-        return False, "NAV_MAP_MISMATCH"
+    if (
+        pose["map_checksum"] != manifest["nav_map"]["map_checksum"]
+        or pose["map_code"] != manifest["nav_map"]["map_code"]
+    ):
+        return False, "NAV_MAP_MISMATCH"  # WEB-R4 P0-04: identity = map_code + checksum
     if readiness["control_frozen"]:
         return False, "CONTROL_FROZEN"
     scene = snapshot["scene"]
