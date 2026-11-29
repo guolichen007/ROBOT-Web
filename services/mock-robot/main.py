@@ -49,7 +49,13 @@ class MockRobot:
         self.map_checksum = os.getenv("MOCK_MAP_CHECKSUM", "demo-map-v1")
         self.boot_id = str(uuid4())
         self.seq = 0
-        self.home = (1.2, 1.2, math.pi / 2)  # REMOTE_WAITING_AREA
+        # REMOTE_WAITING_AREA by default; MOCK_HOME_X/Y/THETA place the mock elsewhere (test stacks
+        # only, e.g. on a real-map scene point) — the mock still never moves by itself
+        self.home = (
+            float(os.getenv("MOCK_HOME_X", "1.2")),
+            float(os.getenv("MOCK_HOME_Y", "1.2")),
+            float(os.getenv("MOCK_HOME_THETA", str(math.pi / 2))),
+        )
         self.x, self.y, self.theta = self.home
         self.linear = 0.0
         self.angular = 0.0

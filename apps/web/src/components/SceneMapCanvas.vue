@@ -66,6 +66,31 @@ const pointUv = computed(() =>
     heading: grid.value.headingDeg(p, p.yaw),
   })),
 )
+/**
+ * WEB-R3 label avoidance: points closer than ~34 screen px (e.g. WP08 / HOME, WP02 / WP06 / WP07
+ * on corp) get their labels fanned out to distinct sides instead of stacking on each other. The
+ * map geometry is untouched; only the label anchor (screen-constant offset) changes.
+ */
+const LABEL_SLOTS = [
+  { x: 0, y: -13, anchor: 'middle' },
+  { x: 0, y: 23, anchor: 'middle' },
+  { x: 13, y: 4, anchor: 'start' },
+  { x: -13, y: 4, anchor: 'end' },
+] as const
+const labelSlot = computed(() => {
+  const near = 34 * k.value
+  const out = new Map<string, (typeof LABEL_SLOTS)[number]>()
+  pointUv.value.forEach((item, i) => {
+    const used = new Set<number>()
+    pointUv.value.slice(0, i).forEach((other) => {
+      if (Math.hypot(other.uv.u - item.uv.u, other.uv.v - item.uv.v) < near)
+        used.add(LABEL_SLOTS.indexOf(out.get(other.point.point_id)!))
+    })
+    const free = LABEL_SLOTS.findIndex((_, idx) => !used.has(idx))
+    out.set(item.point.point_id, LABEL_SLOTS[free < 0 ? 0 : free])
+  })
+  return out
+})
 const byId = computed(() => new Map(points.value.map((p) => [p.point_id, p])))
 const routeLines = computed(() =>
   scene.value.routes.map((r) => ({
@@ -343,7 +368,14 @@ defineExpose({ vb, follow, layerKind })
             class="point-dot"
           />
           <circle v-else r="7" class="point-dot" />
-          <text x="0" y="-13" text-anchor="middle" class="point-label">{{ item.point.code }}</text>
+          <text
+            :x="labelSlot.get(item.point.point_id)?.x ?? 0"
+            :y="labelSlot.get(item.point.point_id)?.y ?? -13"
+            :text-anchor="labelSlot.get(item.point.point_id)?.anchor ?? 'middle'"
+            class="point-label"
+          >
+            {{ item.point.code }}
+          </text>
         </g>
       </g>
 
@@ -517,11 +549,16 @@ defineExpose({ vb, follow, layerKind })
   fill: #146cff;
 }
 .point-label {
+  pointer-events: none;
   font: 600 11px var(--yd-mono);
   fill: #1f3254;
   paint-order: stroke;
   stroke: rgba(255, 255, 255, 0.92);
   stroke-width: 3px;
+}
+/* the vehicle marker never captures clicks: a point under the vehicle stays selectable */
+.robot-marker {
+  pointer-events: none;
 }
 .robot-marker.live image {
   filter: drop-shadow(0 2px 3px rgba(20, 60, 120, 0.35));

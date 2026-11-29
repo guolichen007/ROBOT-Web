@@ -109,12 +109,29 @@ const dims = computed<Dim[]>(() => {
           : { key: 'ready', label: '控制就绪', value: '未就绪', level: 'warn' }
   const t = activeTask.value
   const mode = (r?.current_mode ?? r?.mode) as string | undefined
+  const sceneKind: Record<string, string> = {
+    PATROL: '场景巡检',
+    NAVIGATE_TO_POINT: '目标导航',
+    RETURN_HOME: '返航',
+  }
+  // WEB-R3: a scene mission shows the platform's own state; a vehicle SUCCEEDED claim is never
+  // shown as a finished 100 % before the platform confirmed it
+  const sceneTaskValue = (task: NonNullable<typeof t>) => {
+    const kind = sceneKind[String(task.parameters_json?.mission_kind)] ?? '场景任务'
+    if (task.phase === 'SUCCEEDED_UNCONFIRMED') return `${kind} · 待终态确认`
+    if (task.phase === 'WAITING_OBSTACLE') return `${kind} · 等待障碍`
+    if (task.phase === 'PAUSED') return `${kind} · 车端暂停`
+    return `${kind} · ${task.status === 'QUEUED' ? '已提交' : '执行中'}`
+  }
   const task: Dim = t
     ? {
         key: 'task',
         label: '任务',
-        value: `${taskLabel[t.type] ?? t.type} · ${Math.round(Number(t.progress) || 0)}%`,
-        level: 'ok',
+        value:
+          t.type === 'SIM_V21_MISSION'
+            ? sceneTaskValue(t)
+            : `${taskLabel[t.type] ?? t.type} · ${Math.round(Number(t.progress) || 0)}%`,
+        level: t.phase === 'SUCCEEDED_UNCONFIRMED' ? 'warn' : 'ok',
       }
     : q === 'LIVE' && mode === 'IDLE'
       ? { key: 'task', label: '任务', value: '空闲（车端上报）', level: 'ok' }
