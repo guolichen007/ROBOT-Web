@@ -108,6 +108,7 @@ function view(over: Partial<ConsoleView> = {}, vid = 'R002'): ConsoleView {
       localization_status: null,
     },
     legacy_map_allowed: false,
+    mission_admission: null,
     authority: { is_load: false, admits_tasks: false, authorises_motion: false },
     ...over,
   }

@@ -12,10 +12,21 @@ import { computed } from 'vue'
 import { useMonitorStore } from '@/stores/monitor'
 import { useSystemClock } from '@/composables/useSystemClock'
 import type { OperationReadiness } from '@/types'
+import type { ConsoleView, PoseState } from '@/lib/scene-api'
 
 const props = withDefaults(
-  defineProps<{ readiness?: OperationReadiness | null; readinessAuthority?: string }>(),
-  { readiness: null, readinessAuthority: 'UNKNOWN' },
+  defineProps<{
+    readiness?: OperationReadiness | null
+    readinessAuthority?: string
+    /**
+     * WEB-R3: the server pose-quality view (same rule as the map and teach). When given, the
+     * status bar shows coordinates only for LIVE / UNVERIFIED / STALE / OFFLINE and labels them;
+     * a mismatched-map, wrong-frame or unknown pose is never shown as coordinates.
+     */
+    serverPose?: ConsoleView['pose'] | null
+    serverPoseState?: PoseState
+  }>(),
+  { readiness: null, readinessAuthority: 'UNKNOWN', serverPose: null, serverPoseState: undefined },
 )
 const monitor = useMonitorStore()
 const { now } = useSystemClock()
@@ -118,6 +129,39 @@ const dims = computed<Dim[]>(() => {
   return [platform, link, ready, task, safety]
 })
 
+const POSE_LABEL: Record<string, string> = {
+  LIVE: '实时',
+  UNVERIFIED: '地图未核实',
+  STALE: '陈旧',
+  OFFLINE: '离线 · 最后位姿',
+}
+const HIDDEN_LABEL = (p: ConsoleView['pose']): string =>
+  p.reasons.includes('MAP_MISMATCH')
+    ? '地图错配 · 不显示'
+    : p.reasons.includes('POSE_FRAME_NOT_MAP')
+      ? '坐标系非 map · 不显示'
+      : p.reasons.includes('POSE_YAW_MISSING')
+        ? '朝向缺失'
+        : '未知'
+const serverPoseView = computed(() => {
+  const p = props.serverPose
+  const state = props.serverPoseState
+  if (state === undefined) return undefined
+  if (!p || !(state in POSE_LABEL) || p.x == null || p.y == null || p.theta == null)
+    return { hidden: true as const, label: p ? HIDDEN_LABEL(p) : '未知', state }
+  const at = p.observed_at ?? p.received_at
+  return {
+    hidden: false as const,
+    state,
+    x: p.x.toFixed(2),
+    y: p.y.toFixed(2),
+    yaw: ((p.theta * 180) / Math.PI).toFixed(1),
+    localization: p.localization_status || '未知',
+    quality: POSE_LABEL[state],
+    at: at ? new Date(at).toLocaleTimeString('zh-CN', { hour12: false }) : '',
+    stale: state !== 'LIVE',
+  }
+})
 const pose = computed(() => {
   const r = robot.value
   const known =
@@ -184,7 +228,33 @@ function select(event: Event): void {
         ><b>{{ dim.value }}</b>
       </li>
     </ul>
-    <p class="console-pose" data-testid="console-pose" :data-stale="pose?.stale ? 'true' : 'false'">
+    <p
+      v-if="serverPoseView"
+      class="console-pose"
+      data-testid="console-pose"
+      :data-pose-state="serverPoseView.state"
+      :data-stale="serverPoseView.hidden || serverPoseView.stale ? 'true' : 'false'"
+    >
+      <template v-if="!serverPoseView.hidden">
+        <span
+          >X <b>{{ serverPoseView.x }}</b></span
+        ><span
+          >Y <b>{{ serverPoseView.y }}</b></span
+        ><span
+          >yaw <b>{{ serverPoseView.yaw }}°</b></span
+        ><span
+          >定位 <b>{{ serverPoseView.localization }}</b></span
+        ><span
+          >位姿 <b>{{ serverPoseView.quality }}</b></span
+        ><time>{{ serverPoseView.at }}</time>
+      </template>
+      <template v-else
+        ><span
+          >位姿 <b>{{ serverPoseView.label }}</b></span
+        ></template
+      >
+    </p>
+    <p v-else class="console-pose" data-testid="console-pose" :data-stale="pose?.stale ? 'true' : 'false'">
       <template v-if="pose">
         <span
           >X <b>{{ pose.x }}</b></span

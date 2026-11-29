@@ -4,6 +4,9 @@ import { ChevronDownIcon, LayersIcon } from 'tdesign-icons-vue-next'
 import MapCanvas from '@/components/MapCanvas.vue'
 import SceneMapCanvas from '@/components/SceneMapCanvas.vue'
 import ScenePointBar from '@/components/monitor/ScenePointBar.vue'
+import SceneMissionStrip from '@/components/monitor/SceneMissionStrip.vue'
+import ScenePatrolDialog from '@/components/monitor/ScenePatrolDialog.vue'
+import { cancelSceneMission, createSceneMission, type MissionKind, type SceneAction } from '@/lib/scene-api'
 import { useConsoleScene } from '@/composables/useConsoleScene'
 import SituationBanner from '@/components/monitor/SituationBanner.vue'
 import MapSelectionBar from '@/components/monitor/MapSelectionBar.vue'
@@ -91,12 +94,71 @@ const selectedScenePointId = ref<string | null>(null)
 const selectedScenePoint = computed(() =>
   sceneView.value?.scene?.points.find((p) => p.point_id === selectedScenePointId.value),
 )
-const scenePointReason = computed(() => {
+// WEB-R3: in scene mode EVERY task button is decided by the server scene admission (the same
+// rule mission creation enforces); legacy plans / return-dock / parking presets are R001-only.
+const admission = computed(() => sceneView.value?.mission_admission ?? null)
+function sceneAllowed(action: SceneAction): boolean {
+  return Boolean(admission.value?.actions[action]?.allowed)
+}
+function sceneReason(action: SceneAction): string {
+  const entry = admission.value?.actions[action]
+  if (!entry) return '场景任务资格未知'
+  return [...new Set(entry.reasons.map((c) => reasonCodeLabel(c.split(':').pop()) || c))].join('、')
+}
+const scenePointReason = computed(() =>
+  selectedScenePoint.value?.kind === 'RETURN_HOME'
+    ? sceneReason('return_home')
+    : sceneReason('navigate_to_point'),
+)
+const scenePointAllowed = computed(() =>
+  selectedScenePoint.value?.kind === 'RETURN_HOME'
+    ? sceneAllowed('return_home')
+    : sceneAllowed('navigate_to_point'),
+)
+const sceneTask = computed(() =>
+  activeTask.value?.type === 'SIM_V21_MISSION' ? activeTask.value : undefined,
+)
+const patrolDialogOpen = ref(false)
+async function startSceneMission(kind: MissionKind, ids: { route_id?: string; point_id?: string }) {
   const view = sceneView.value
-  if (!view) return ''
-  if (view.mode !== 'LOADED') return '场景未被车端加载确认：发布/预览不是运动授权，不能前往场景点位'
-  return '场景点位导航尚未开放（REAL_CONTROL=NO-GO，SIM 任务走场景编辑器 SIM 链路）'
-})
+  if (!view?.scene || !robot.value) return
+  busyCommand.value = kind
+  try {
+    const created = await createSceneMission(view.scene.scene_id, {
+      vehicle_id: robot.value.vehicle_id,
+      mission_kind: kind,
+      client_request_id: newUuid(),
+      ...ids,
+    })
+    await monitor.loadSnapshot()
+    await consoleScene.refresh()
+    toast(
+      `任务已提交（${created.mission_request.mission_kind}，场景 rev ${created.mission_request.scene_version}），等待执行器反馈`,
+    )
+  } catch (reason) {
+    toast(friendlyError(reason))
+  } finally {
+    busyCommand.value = ''
+  }
+}
+async function cancelSceneTask() {
+  const mid = sceneTask.value?.parameters_json?.mission_id as string | undefined
+  if (!mid) return
+  busyCommand.value = 'cancel'
+  try {
+    await cancelSceneMission(mid)
+    await monitor.loadSnapshot()
+    toast('已请求取消，等待执行器回执；未收到回执前任务不视为已取消')
+  } catch (reason) {
+    toast(friendlyError(reason))
+  } finally {
+    busyCommand.value = ''
+  }
+}
+function onPatrolConfirm(routeId: string) {
+  patrolDialogOpen.value = false
+  void startSceneMission('PATROL', { route_id: routeId })
+}
 function selectScenePoint(id: string) {
   selectedSlotId.value = null
   selectedScenePointId.value = id
@@ -142,8 +204,16 @@ const readOnly = computed(
 const ops = useOperationReadiness(robot)
 const opsReadiness = ops.readiness
 const opsAuthority = ops.authority
-const patrolReady = computed(() => ops.allowed('patrol_start'))
-const returnReady = computed(() => ops.allowed('return_home'))
+const patrolReady = computed(() =>
+  mapKind.value === 'scene'
+    ? sceneAllowed('patrol_start')
+    : mapKind.value === 'legacy' && ops.allowed('patrol_start'),
+)
+const returnReady = computed(() =>
+  mapKind.value === 'scene'
+    ? sceneAllowed('return_home')
+    : mapKind.value === 'legacy' && ops.allowed('return_home'),
+)
 const stopReady = computed(() => ops.allowed('stop_motion'))
 const estopReady = computed(() => ops.allowed('emergency_stop'))
 const resetEstopReady = computed(() => ops.allowed('reset_estop'))
@@ -170,7 +240,9 @@ const pauseState = computed(() => ops.state('patrol_pause'))
 const pauseReady = computed(() => pauseState.value.allowed)
 const resumeReady = computed(() => ops.allowed('patrol_resume') && Boolean(resumeTaskId.value))
 const navigateReady = computed(() => !navigationReason.value)
-const navigateTarget = computed(() => selectedSlot.value?.code || '')
+const navigateTarget = computed(() =>
+  mapKind.value === 'scene' ? selectedScenePoint.value?.code || '' : selectedSlot.value?.code || '',
+)
 // visible (not tooltip-only) reasons for the task buttons that are unavailable right now
 const taskHint = computed(() => {
   if (agentBound.value) return ''
@@ -202,6 +274,10 @@ const dockReason = computed(() => {
   if (r?.control_frozen) {
     return `控制已冻结：${r.freeze_reasons.map((code) => reasonCodeLabel(code) || code).join('、')}`
   }
+  if (mapKind.value === 'scene' && !patrolReady.value)
+    return `场景任务：${sceneReason('patrol_start')}（停止/急停资格独立判定）`
+  if (mapKind.value === 'none' || mapKind.value === 'loading')
+    return '车辆没有可用地图：巡检/导航/返航不可用（停止/急停资格独立判定）'
   if (!patrolReady.value && !stopReady.value) return reasonText('stop_motion')
   return ''
 })
@@ -228,6 +304,11 @@ const situation = computed(() =>
 const showSituationBanner = computed(() => Boolean(primaryAlarm.value) || situation.value !== 'NORMAL')
 // WEB-R1C: goal navigation = server navigate_to_point + local target-selection facts only
 const navigationReason = computed(() => {
+  if (mapKind.value === 'scene') {
+    if (!selectedScenePoint.value) return '请先在地图选择业务点位'
+    return scenePointAllowed.value ? '' : scenePointReason.value
+  }
+  if (mapKind.value !== 'legacy') return '车辆没有可用地图，任务不可用'
   if (!selectedSlot.value) return '请先在地图选择目标车位'
   if (!selectedSlot.value.enabled) return '该车位已禁用'
   if (!ops.allowed('navigate_to_point')) return reasonText('navigate_to_point') || '控制资格未就绪'
@@ -424,6 +505,17 @@ async function createManualAlarm() {
   }
 }
 async function navigate() {
+  if (mapKind.value === 'scene') {
+    const point = selectedScenePoint.value
+    if (!point || !scenePointAllowed.value) {
+      toast(scenePointReason.value || '请先选择业务点位')
+      return
+    }
+    if (point.kind === 'RETURN_HOME') await startSceneMission('RETURN_HOME', { point_id: point.point_id })
+    else await startSceneMission('NAVIGATE_TO_POINT', { point_id: point.point_id })
+    return
+  }
+  if (mapKind.value !== 'legacy') return
   if (robot.value?.agent_protocol === 'VEHICLE_AGENT_V1') {
     await agent.send('navigate')
     return
@@ -452,6 +544,15 @@ function pause() {
 async function patrol() {
   if (!robot.value) {
     toast('当前无机器人，无法开始巡检')
+    return
+  }
+  if (mapKind.value === 'scene') {
+    // the operator chooses the route of the current scene version; never a legacy plan name
+    patrolDialogOpen.value = true
+    return
+  }
+  if (mapKind.value !== 'legacy') {
+    toast('车辆没有可用地图，不能开始巡检')
     return
   }
   if (!requireControl(patrolReady.value, '巡检')) return
@@ -537,6 +638,19 @@ async function stop() {
 async function home() {
   if (!robot.value) {
     toast('当前无机器人，无法返回待命区')
+    return
+  }
+  if (mapKind.value === 'scene') {
+    // the HOME of the current scene version (server picks the single RETURN_HOME point)
+    if (!sceneAllowed('return_home')) {
+      toast(sceneReason('return_home'))
+      return
+    }
+    await startSceneMission('RETURN_HOME', {})
+    return
+  }
+  if (mapKind.value !== 'legacy') {
+    toast('车辆没有可用地图，不能返航')
     return
   }
   if (!requireControl(returnReady.value, '返航')) return
@@ -635,7 +749,12 @@ onUnmounted(() => {
 <template>
   <main class="yd-monitor-view console-v21" :class="{ 'is-alarm': Boolean(primaryAlarm) }">
     <header class="console-head">
-      <ConsoleStatusBar :readiness="opsReadiness" :readiness-authority="opsAuthority" />
+      <ConsoleStatusBar
+        :readiness="opsReadiness"
+        :readiness-authority="opsAuthority"
+        :server-pose="consoleScene.view.value?.pose ?? null"
+        :server-pose-state="consoleScene.view.value ? consoleScene.poseState.value : undefined"
+      />
       <VehicleAgentKpis />
     </header>
     <div v-if="notice" class="toast">{{ notice }}</div>
@@ -657,8 +776,8 @@ onUnmounted(() => {
           <div v-if="mapKind === 'scene' && sceneView?.scene">
             <h2>运营地图</h2>
             <span data-testid="scene-map-title"
-              >{{ monitor.snapshot.site?.name || '未配置场站' }} · 场景 {{ sceneView.scene.map_code }}
-              {{ sceneView.scene.version }} · rev {{ sceneView.scene.revision }}
+              >场地地图 {{ sceneView.scene.map_code }} · 场景 {{ sceneView.scene.version }} · rev
+              {{ sceneView.scene.revision }}
               <b v-if="sceneView.draft_preview" class="draft-flag">草稿预览</b></span
             >
           </div>
@@ -744,8 +863,27 @@ onUnmounted(() => {
         <ScenePointBar
           v-if="mapKind === 'scene' && selectedScenePoint"
           :point="selectedScenePoint"
+          :can-navigate="scenePointAllowed"
           :disabled-reason="scenePointReason"
+          :busy="Boolean(busyCommand)"
           @cancel="selectedScenePointId = null"
+          @navigate="navigate"
+        />
+        <SceneMissionStrip
+          v-if="mapKind === 'scene' && sceneTask"
+          :task="sceneTask"
+          :busy="Boolean(busyCommand)"
+          :can-cancel="true"
+          @cancel="cancelSceneTask"
+        />
+        <ScenePatrolDialog
+          v-if="patrolDialogOpen && sceneView?.scene && robot"
+          :scene="sceneView.scene"
+          :vehicle-id="robot.vehicle_id"
+          :admission="admission"
+          :busy="Boolean(busyCommand)"
+          @close="patrolDialogOpen = false"
+          @confirm="onPatrolConfirm"
         />
         <MapSelectionBar
           v-if="mapKind === 'legacy' && selectedSlot"
@@ -898,7 +1036,8 @@ onUnmounted(() => {
         :vehicle-state="vehicleState"
         :reason="dockReason"
         :estop-active="Boolean(robot?.estop_active)"
-        :at-waiting-area="atWaitingArea"
+        :at-waiting-area="mapKind === 'scene' ? false : atWaitingArea"
+        :home-target="mapKind === 'scene' ? 'HOME' : ''"
         :resume-options="resumeOptions"
         :patrol-ready="patrolReady"
         :return-ready="returnReady"

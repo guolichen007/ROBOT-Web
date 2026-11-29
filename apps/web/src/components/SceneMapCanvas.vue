@@ -104,6 +104,8 @@ const isLive = computed(() => props.poseState === 'LIVE' && Boolean(poseUv.value
 const isGhost = computed(
   () => Boolean(poseUv.value) && (props.poseState === 'STALE' || props.poseState === 'OFFLINE'),
 )
+/** WEB-R3: identity not verified -> marked preview (amber, dashed), never the green live sprite */
+const isPreview = computed(() => props.poseState === 'UNVERIFIED' && Boolean(poseUv.value))
 const timeOf = (iso: string | null) =>
   iso ? new Date(iso).toLocaleTimeString('zh-CN', { hour12: false }) : '--'
 
@@ -131,13 +133,17 @@ const poseLabel = computed(() => {
   switch (props.poseState) {
     case 'LIVE':
       return `位姿实时 · ${p.source ?? '来源未知'} · 接收 ${timeOf(p.received_at)}`
+    case 'UNVERIFIED':
+      return `位姿未核实预览 · 地图身份未核实 · 接收 ${timeOf(p.received_at)}`
     case 'STALE':
-      return `位姿陈旧 · 最后位姿 ${timeOf(p.received_at)}`
+      return `位姿陈旧 · 最后观测 ${timeOf(p.observed_at ?? p.received_at)}`
     case 'OFFLINE':
       return `车辆离线 · 最后位姿 ${timeOf(p.received_at)}`
     case 'HIDDEN':
+      if (p.reasons.includes('POSE_FRAME_NOT_MAP')) return `位姿坐标系 ${p.frame_id ?? '?'} 不是 map，不显示`
       return identity.value.state === 'MISMATCH' ? '地图错配，不显示车辆位姿' : '车辆地图未知，不显示位姿'
     default:
+      if (p.reasons.includes('POSE_YAW_MISSING')) return '车辆朝向缺失，不显示车辆姿态'
       return '车辆位置未知（不推断、不放置到 HOME）'
   }
 })
@@ -350,6 +356,18 @@ defineExpose({ vb, follow, layerKind })
         <image :href="robotTopUrl" x="-14" y="-21" width="28" height="42" />
       </g>
       <g
+        v-else-if="isPreview && poseUv"
+        :transform="`translate(${poseUv.u} ${poseUv.v}) scale(${k})`"
+        class="robot-marker preview"
+        data-testid="scene-robot-preview"
+      >
+        <circle r="14" class="preview-ring" />
+        <g v-if="poseHeading != null" :transform="`rotate(${poseHeading})`">
+          <path d="M10,-6 L21,0 L10,6 Z" class="preview-head" />
+        </g>
+        <text x="0" y="29" text-anchor="middle" class="ghost-label">未核实预览</text>
+      </g>
+      <g
         v-else-if="isGhost && poseUv"
         :transform="`translate(${poseUv.u} ${poseUv.v}) scale(${k})`"
         class="robot-marker ghost"
@@ -514,6 +532,15 @@ defineExpose({ vb, follow, layerKind })
   stroke-width: 1.5;
   stroke-dasharray: 3 3;
 }
+.preview-ring {
+  fill: rgba(238, 154, 44, 0.16);
+  stroke: #ee9a2c;
+  stroke-width: 2;
+  stroke-dasharray: 4 3;
+}
+.preview-head {
+  fill: #ee9a2c;
+}
 .ghost-head {
   fill: #8a98ac;
 }
@@ -547,6 +574,7 @@ defineExpose({ vb, follow, layerKind })
 }
 .mode-bound_draft_preview,
 .identity-unverified,
+.pose-unverified,
 .pose-stale {
   color: #9a5a00;
   background: var(--yd-warning-soft);

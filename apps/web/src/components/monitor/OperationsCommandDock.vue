@@ -38,8 +38,11 @@ const props = withDefaults(
     pauseReason?: string
     /** readable reasons of the disabled task buttons, shown in the status line (not only a tooltip) */
     hint?: string
+    /** WEB-R3: scene vehicles return to the scene HOME (never the legacy waiting area) */
+    homeTarget?: string
   }>(),
   {
+    homeTarget: '',
     pauseReady: false,
     resumeReady: false,
     navigateReady: false,
@@ -134,7 +137,8 @@ const stopDisabled = computed(
 )
 
 const homeLabel = computed(() => {
-  if (props.busy === 'home') return '● 返回中'
+  if (props.busy === 'home' || props.busy === 'RETURN_HOME') return '● 返回中'
+  if (props.homeTarget) return `返航 ${props.homeTarget}`
   if (props.atWaitingArea && props.vehicleState === 'IDLE') return '已在等待区'
   if (props.vehicleState === 'PAUSED_SAFE' && props.resumeOptions.interruptedKind === 'return')
     return '继续返回'

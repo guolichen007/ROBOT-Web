@@ -11,6 +11,7 @@ import RobotsView from './RobotsView.vue'
 import { useMonitorStore } from '@/stores/monitor'
 import type { RobotState } from '@/types'
 import { serverReadiness } from '../../tests/fixtures/readiness'
+import { legacyConsoleView } from '../../tests/fixtures/readiness'
 
 // WEB-R1C: readiness comes ONLY from the endpoint — answer it from the robot fixture's own
 // server answer (the snapshot copy is never trusted on its own).
@@ -21,6 +22,8 @@ vi.mock('@/lib/api', async (importOriginal) => ({
 }))
 beforeEach(() => {
   getMock.mockImplementation(async (url: string) => {
+    const consoleView = legacyConsoleView(url)
+    if (consoleView) return consoleView
     const m = /\/robots\/([^/]+)\/operation-readiness$/.exec(url)
     if (!m) return { data: null }
     const { useMonitorStore: store } = await import('@/stores/monitor')

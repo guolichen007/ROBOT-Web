@@ -6,6 +6,7 @@ import MonitorView from '@/views/MonitorView.vue'
 import OperationsCommandDock from '@/components/monitor/OperationsCommandDock.vue'
 import { useMonitorStore } from '@/stores/monitor'
 import type { OperationReadiness, RobotState } from '@/types'
+import { legacyConsoleView } from './fixtures/readiness'
 
 // WEB-R1C console layout invariants (unit level; geometry is asserted in e2e/helpers/console-layout.ts)
 const { getMock, postMock } = vi.hoisted(() => ({ getMock: vi.fn(), postMock: vi.fn() }))
@@ -104,7 +105,9 @@ async function mountConsole(r: RobotState) {
   store.activeRobotId = r.id!
   store.connected = true
   getMock.mockImplementation((url: string) =>
-    Promise.resolve({ data: url.endsWith('/operation-readiness') ? r.operation_readiness : null }),
+    Promise.resolve(
+      legacyConsoleView(url) ?? { data: url.endsWith('/operation-readiness') ? r.operation_readiness : null },
+    ),
   )
   const wrapper = mount(Shell, { attachTo: document.body, global: { stubs } })
   await nextTick()

@@ -260,7 +260,7 @@ export interface DisplayLayer {
 }
 export type ConsoleMode = 'LOADED' | 'BOUND_PUBLISHED' | 'BOUND_DRAFT_PREVIEW' | 'BOUND_ARCHIVED' | 'NONE'
 export type IdentityState = 'MATCH' | 'UNVERIFIED' | 'MISMATCH' | 'UNKNOWN'
-export type PoseState = 'LIVE' | 'STALE' | 'OFFLINE' | 'UNKNOWN' | 'HIDDEN'
+export type PoseState = 'LIVE' | 'UNVERIFIED' | 'STALE' | 'OFFLINE' | 'UNKNOWN' | 'HIDDEN'
 export interface ConsoleView {
   vehicle_id: string
   environment: 'SIM' | 'REAL'
@@ -278,6 +278,8 @@ export interface ConsoleView {
   pose: {
     state: PoseState
     reasons: string[]
+    frame_id?: string | null
+    observed_age_s?: number | null
     x: number | null
     y: number | null
     theta: number | null
@@ -289,7 +291,43 @@ export interface ConsoleView {
     localization_status: string | null
   }
   legacy_map_allowed: boolean
-  authority: { is_load: boolean; admits_tasks: false; authorises_motion: false }
+  /** WEB-R3: server admission of scene missions (null when no V2 scene) */
+  mission_admission: MissionAdmission | null
+  authority: { is_load: boolean; admits_tasks: boolean; authorises_motion: false }
+}
+export type SceneAction = 'patrol_start' | 'navigate_to_point' | 'return_home'
+export interface MissionAdmission {
+  scene_id: string
+  scene_version: number
+  scene_status: 'DRAFT' | 'PUBLISHED' | 'ARCHIVED'
+  evaluated_at: string
+  valid_until: string
+  common_reasons: string[]
+  actions: Record<SceneAction, { allowed: boolean; reasons: string[] }>
+  home_point_id: string | null
+  active_task_id: string | null
+  executor: 'SIM_EXECUTOR' | null
+}
+export type MissionKind = 'PATROL' | 'NAVIGATE_TO_POINT' | 'RETURN_HOME'
+export interface SceneMissionCreated {
+  task_id: string
+  idempotent_replay: boolean
+  mission_request: { mission_id: string; mission_kind: MissionKind; scene_version: number }
+}
+export async function createSceneMission(
+  sceneId: string,
+  body: {
+    vehicle_id: string
+    mission_kind: MissionKind
+    route_id?: string
+    point_id?: string
+    client_request_id: string
+  },
+): Promise<SceneMissionCreated> {
+  return (await api.post(`/scenes/${sceneId}/sim-missions`, body)).data
+}
+export async function cancelSceneMission(missionId: string): Promise<{ status: string }> {
+  return (await api.post(`/scenes/sim-missions/${missionId}/cancel`)).data
 }
 
 export async function loadConsoleView(vehicleId: string): Promise<ConsoleView> {

@@ -42,3 +42,30 @@ export function readinessGet(table: Record<string, OperationReadiness | (() => O
     return Promise.resolve({ data: typeof entry === 'function' ? entry() : entry })
   }
 }
+
+/**
+ * WEB-R3: server console view of a vehicle that is on the legacy site map (R001-style, no V2
+ * scene). The console fails closed until this answer exists, so component tests that exercise
+ * legacy task buttons must answer GET /scenes/console/{vehicle} like the server does.
+ */
+export function legacyConsoleView(url: string): { data: unknown } | null {
+  const m = /\/scenes\/console\/([^/]+)$/.exec(url)
+  if (!m) return null
+  const vid = decodeURIComponent(m[1])
+  return {
+    data: {
+      vehicle_id: vid,
+      environment: vid.startsWith('firebot-sim-') ? 'SIM' : 'REAL',
+      server_now: new Date().toISOString(),
+      mode: 'NONE',
+      draft_preview: false,
+      binding: null,
+      scene: null,
+      map_identity: { state: 'UNKNOWN', reason: 'NO_SCENE', vehicle: {}, scene: null },
+      pose: { state: 'UNKNOWN', reasons: ['POSE_UNKNOWN'], x: null, y: null, theta: null },
+      legacy_map_allowed: true,
+      mission_admission: null,
+      authority: { is_load: false, admits_tasks: false, authorises_motion: false },
+    },
+  }
+}
