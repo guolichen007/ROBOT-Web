@@ -113,11 +113,33 @@ test('R001 live media does not leak into the R002 video panel', async ({ page, r
 test('active R002 selection persists across reload', async ({ page, request }) => {
   // G1-P2-RC1 P0-1：切换后直接进入监控页；刷新后仍在监控页且选中 R002 不丢失
   await switchToR002(page, request)
-  await expect(page.getByRole('heading', { name: '停车场二维地图' })).toBeVisible()
+  // WEB-R4 P0-01: R002 is a SCENE_V2 vehicle — it never shows the legacy 停车场二维地图; without a
+  // bound/loaded V2 scene it shows the explicit "未配置业务场景" state (or its corp scene when bound)
+  const r002Map = async () => {
+    await expect(page.getByRole('heading', { name: '运营地图' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '停车场二维地图' })).toHaveCount(0)
+    await expect(
+      page
+        .getByTestId('scene-v2-not-configured')
+        .or(page.getByTestId('scene-v2-map-mismatch'))
+        .or(page.getByTestId('scene-map')),
+    ).toBeVisible()
+  }
+  await r002Map()
   await page.reload()
-  await expect(page.getByRole('heading', { name: '停车场二维地图' })).toBeVisible()
+  await expect(page).toHaveURL(/\/monitor/)
+  await r002Map()
   await page.getByRole('button', { name: '监测', exact: true }).click()
   await expect(page.locator('.device-snapshot')).toBeVisible()
   await expect(deviceRow(page, '机器人编号')).toHaveText('R002')
   await expect.poll(() => page.evaluate(() => localStorage.getItem('firebot.activeVehicleId'))).toBe('R002')
+})
+
+// 6) R001 compatibility: the legacy operating map stays available for the LEGACY_V1 vehicle.
+test('R001 keeps the legacy parking map', async ({ page, request }) => {
+  await loginPage(page, request)
+  await page.goto('/monitor')
+  await page.getByTestId('console-vehicle').selectOption('R001')
+  await expect(page.getByRole('heading', { name: '停车场二维地图' })).toBeVisible()
+  await expect(page.getByTestId('scene-v2-map-mismatch')).toHaveCount(0)
 })
