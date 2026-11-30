@@ -172,6 +172,8 @@ def accept_boot_session(db, robot: Robot, msg: dict, received: datetime) -> bool
         # WEB-R1C: a reboot voids the confirmed scene load (must be re-loaded + re-confirmed)
         from services.sim_v21 import clear_loaded_scene, interrupt_on_reboot
 
+        # WEB-R4-HF1-3 lock order Robot -> Task (explicit, not via autoflush)
+        db.execute(select(Robot.id).where(Robot.id == robot.id).with_for_update())
         clear_loaded_scene(robot)
         # WEB-R4 P0-02: open scene missions of the old session -> NEEDS_REVIEW (never success,
         # never a silent cancel that would free the vehicle for a new motion task)
@@ -322,10 +324,14 @@ def handle_location(
     robot.current_map_version = msg["map_version"]
     if settings.firebot_deployment_env == "SIM":
         # WEB-R1C: retry platform-side success confirmation with this fresh sample
-        from services.sim_v21 import confirm_pending
+        from services.sim_v21 import confirm_pending, settle_pending_terminal
 
         redis.set(f"robot:{robot.vehicle_id}:latest", json.dumps(latest, ensure_ascii=False))
+        # WEB-R4-HF1-3 lock order Robot -> Task (explicit, not via autoflush)
+        db.execute(select(Robot.id).where(Robot.id == robot.id).with_for_update())
         confirm_pending(db, robot, received)
+        # WEB-R4-HF1-2: a terminal claim ends the mission once the platform sees stillness
+        settle_pending_terminal(db, robot, received)
     reported_map = db.scalar(
         select(Map).where(Map.site_id == robot.site_id, Map.code == msg["map_code"])
     )

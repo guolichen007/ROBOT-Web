@@ -37,7 +37,13 @@ UNCONFIRMED = "SUCCEEDED_UNCONFIRMED"
 # terminal: it keeps blocking new motion tasks) until an authorised operator closes it through the
 # controlled disposition entry, which itself requires fresh platform stillness evidence.
 NEEDS_REVIEW = "NEEDS_REVIEW"
-REVIEW_PHASES = ("INTERRUPTED_REBOOT", "CONFIRM_TIMEOUT", "CANCEL_UNCONFIRMED")
+REVIEW_PHASES = (
+    "INTERRUPTED_REBOOT",
+    "CONFIRM_TIMEOUT",
+    "CANCEL_UNCONFIRMED",
+    "TERMINAL_STOP_UNVERIFIED",
+    "EXPIRED_UNCLAIMED_UNVERIFIED",
+)
 TERMINAL_STATUSES = frozenset({"SUCCEEDED", "FAILED", "CANCELLED"})
 CONFIRM_TIMEOUT_S = 30.0
 CANCEL_CONFIRM_TIMEOUT_S = 30.0
@@ -371,6 +377,25 @@ def handle_mission_feedback(db, robot: Robot | None, fb: dict[str, Any], now: da
     params["v21"] = nxt
     in_review = task.status == NEEDS_REVIEW
     terminal = nxt["state"] in ("FAILED", "REJECTED", "CANCELLED")
+    if terminal:
+        # WEB-R4-HF1-2: the executor's terminal report is a CLAIM. It ends the mission (and so
+        # frees the vehicle for new motion) only with the platform's own stillness evidence
+        # observed after the claim; otherwise NEEDS_REVIEW (TERMINAL_STOP_UNVERIFIED) until it.
+        params["pending_terminal"] = {
+            "status": STATUS[nxt["state"]],
+            "phase": nxt["state"],
+            "failure_code": fb.get("failure_code"),
+            "since": fb["observed_at"],
+            "claimed_at": now.isoformat(),
+        }
+        if nxt["state"] == "CANCELLED":
+            params["cancel_reported_at"] = now.isoformat()
+        task.progress = float(nxt.get("progress") or 0)
+        task.parameters_json = params
+        _event(db, task, {"feedback_seq": fb["seq"], "state": nxt["state"], "code": code})
+        if not _settle(db, robot, task, now):
+            _to_review(db, task, "TERMINAL_STOP_UNVERIFIED", now, reported=nxt["state"])
+        return code
     if in_review and not terminal:
         # still under review: record the vehicle's report, keep the review flag (no silent reset)
         params.setdefault("review", {})["last_vehicle_state"] = nxt["state"]
@@ -380,11 +405,6 @@ def handle_mission_feedback(db, robot: Robot | None, fb: dict[str, Any], now: da
     task.progress = float(nxt.get("progress") or 0)
     if nxt["state"] == "EXECUTING" and task.started_at is None:
         task.started_at = now
-    if terminal:
-        task.completed_at = now
-        task.failure_code = fb.get("failure_code")
-        if nxt["state"] == "CANCELLED":
-            params["cancel_confirmed_at"] = now.isoformat()
     task.parameters_json = params
     _event(db, task, {"feedback_seq": fb["seq"], "state": nxt["state"], "code": code})
     if nxt["state"] == "SUCCEEDED" and not in_review:
@@ -427,6 +447,65 @@ def confirm_pending(db, robot: Robot, now: datetime, task: Task | None = None) -
         _event(db, task, {"confirmed": True, "code": code})
     task.parameters_json = params
     return code
+
+
+# ---------------------------------------------------------------- terminal stop evidence (HF1-2)
+def platform_stillness(
+    robot: Robot, now: datetime, since: datetime | None
+) -> tuple[bool, str, list[dict[str, Any]]]:
+    """The platform's OWN proof that the vehicle stands still now: >= 3 independent fresh frames
+    of the CURRENT boot on one map (contract stationary_evidence), observed after ``since``."""
+    if robot.online_state != "ONLINE" or not robot.boot_id:
+        return False, "VEHICLE_NOT_ONLINE", []
+    raw = get_redis().get(f"robot:{robot.vehicle_id}:latest")
+    latest = json.loads(raw) if raw else {}
+    window = latest.get("motion_samples") or []
+    ref = window[-1] if window else {}
+    ok, code = c.stationary_evidence(
+        window,
+        boot_id=robot.boot_id,
+        map_code=ref.get("map_code"),
+        map_checksum=ref.get("map_checksum"),
+        since=since,
+        now=now,
+    )
+    return ok, code, window[-c.STATIONARY_MIN_FRAMES :]
+
+
+def _settle(db, robot: Robot, task: Task, now: datetime) -> bool:
+    """Close a pending terminal claim when the platform sees the vehicle still after it."""
+    params = dict(task.parameters_json)
+    pending = params.get("pending_terminal")
+    if not pending:
+        return False
+    since = datetime.fromisoformat(pending["since"]) if pending.get("since") else None
+    ok, code, window = platform_stillness(robot, now, since)
+    params["pending_terminal"] = {**pending, "last_evidence_code": code}
+    if not ok:
+        task.parameters_json = params
+        return False
+    params["terminal_stop_evidence"] = {
+        "stationary_samples": window,
+        "confirmed_at": now.isoformat(),
+    }
+    if pending["status"] == "CANCELLED":
+        params["cancel_confirmed_at"] = now.isoformat()
+    task.status, task.phase = pending["status"], pending["phase"]
+    task.failure_code = pending.get("failure_code") or task.failure_code
+    task.completed_at = now
+    task.parameters_json = params
+    _event(db, task, {"terminal_settled": pending["phase"], "evidence": "STATIONARY_3_FRAMES"})
+    return True
+
+
+def settle_pending_terminal(db, robot: Robot, now: datetime) -> list[str]:
+    """Retried on each fresh location sample (ingress) and every worker cycle."""
+    done = []
+    for task in _open_missions(db, robot):
+        if task.status == NEEDS_REVIEW and (task.parameters_json or {}).get("pending_terminal"):
+            if _settle(db, robot, task, now):
+                done.append(task.id)
+    return done
 
 
 # ---------------------------------------------------------------- lifecycle (WEB-R4 P1-02)
@@ -486,6 +565,7 @@ def sweep_missions(db, robot: Robot, now: datetime) -> list[str]:
     Nothing here ever declares an unknown motion state "safely stopped"."""
     changed: list[str] = []
     expire_scene_loads(db, robot, now)
+    changed += [f"{x}:TERMINAL_SETTLED" for x in settle_pending_terminal(db, robot, now)]
     for task in _open_missions(db, robot):
         params = dict(task.parameters_json)
         v21, request = params.get("v21") or {}, params.get("request") or {}
@@ -493,12 +573,23 @@ def sweep_missions(db, robot: Robot, now: datetime) -> list[str]:
             continue
         expires = request.get("expires_at")
         if v21.get("state") == "DISPATCHED" and expires and now > datetime.fromisoformat(expires):
-            task.status, task.phase = "FAILED", "EXPIRED_UNCLAIMED"
-            task.failure_code = "MISSION_DISPATCH_EXPIRED"
-            task.failure_message = "执行器未在任务有效期内领取，任务未执行"
-            task.completed_at = now
-            _event(db, task, {"expired_unclaimed": True})
-            changed.append(f"{task.id}:EXPIRED_UNCLAIMED")
+            # WEB-R4-HF1-2: no ACCEPTED is NOT proof that nothing moved. The late ACCEPTED is
+            # refused (MISSION_EXPIRED); the mission ends only with platform stillness evidence
+            # observed after the expiry, else NEEDS_REVIEW until it (or a disposition).
+            params["pending_terminal"] = {
+                "status": "FAILED",
+                "phase": "EXPIRED_UNCLAIMED",
+                "failure_code": "MISSION_DISPATCH_EXPIRED",
+                "since": expires,
+                "claimed_at": now.isoformat(),
+            }
+            task.failure_message = "执行器未在任务有效期内领取"
+            task.parameters_json = params
+            if _settle(db, robot, task, now):
+                changed.append(f"{task.id}:EXPIRED_UNCLAIMED")
+            else:
+                _to_review(db, task, "EXPIRED_UNCLAIMED_UNVERIFIED", now)
+                changed.append(f"{task.id}:EXPIRED_UNCLAIMED_UNVERIFIED")
             continue
         claim = v21.get("succeeded_reported_at")
         if (
@@ -540,18 +631,7 @@ def dispose_mission(
         raise DispositionRefused("MISSION_NOT_IN_REVIEW", task.status)
     if robot.online_state != "ONLINE" or not robot.boot_id:
         raise DispositionRefused("VEHICLE_NOT_ONLINE", robot.online_state or "UNKNOWN")
-    raw = get_redis().get(f"robot:{robot.vehicle_id}:latest")
-    latest = json.loads(raw) if raw else {}
-    window = latest.get("motion_samples") or []
-    ref = window[-1] if window else {}
-    ok, code = c.stationary_evidence(
-        window,
-        boot_id=robot.boot_id,
-        map_code=ref.get("map_code"),
-        map_checksum=ref.get("map_checksum"),
-        since=None,
-        now=now,
-    )
+    ok, code, window = platform_stillness(robot, now, None)
     if not ok:
         raise DispositionRefused("STATIONARY_EVIDENCE_REQUIRED", code)
     params = dict(task.parameters_json)
@@ -561,7 +641,7 @@ def dispose_mission(
         closed_by=operator_id,
         closed_at=now.isoformat(),
         note=note,
-        stationary_samples=window[-c.STATIONARY_MIN_FRAMES :],
+        stationary_samples=window,
     )
     params["review"] = review
     task.status, task.phase = "FAILED", "CLOSED_AFTER_REVIEW"

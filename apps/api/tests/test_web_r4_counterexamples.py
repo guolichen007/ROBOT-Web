@@ -212,7 +212,25 @@ def test_p1_02_queued_mission_can_be_cancelled_by_the_executor(client, auth, sim
     req = out["mission_request"]
     assert client.post(f"/api/v1/scenes/sim-missions/{req['mission_id']}/cancel", headers=auth)
     code = _feed(_fb(req, "CANCELLED", 1, sim))
-    assert code == "OK", code
+    assert code == "OK", code  # R3: ILLEGAL_TRANSITION
+    # HF1-2: the claim ends the mission once the platform sees stillness after it
+    claim = datetime.now(UTC)
+    window: list = []
+    for i in range(3):
+        at = claim + timedelta(seconds=0.1 * (i + 1))
+        msg = {
+            "seq": 900 + i,
+            "boot_id": sim,
+            "linear_speed": 0.0,
+            "angular_speed": 0.0,
+            "map_code": "SIM_GZ_R002",
+            "map_checksum": CHECKSUM,
+        }
+        window = sim_v21.advance_motion_window(window, sim_v21.motion_sample(msg, at, at))
+    _pose(SIM_ID, sim, motion_samples=window)
+    with SessionLocal.begin() as db:
+        robot = db.scalar(select(Robot).where(Robot.vehicle_id == SIM_ID))
+        sim_v21.settle_pending_terminal(db, robot, claim + timedelta(seconds=0.4))
     assert _task(out["task_id"]).status == "CANCELLED"
 
 

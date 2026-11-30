@@ -507,7 +507,12 @@ def _create(
 
 
 def scoped_mission(db, mission_id: str, auth, *, lock: bool = False) -> tuple[Task, Robot]:
-    """P0-05: a mission is visible only through its vehicle's site scope (404 otherwise)."""
+    """P0-05: a mission is visible only through its vehicle's site scope (404 otherwise).
+
+    WEB-R4-HF1-3 lock order (platform-wide): MapVersion -> Robot -> Task -> SceneLoadRequest.
+    ``lock=True`` first resolves the mission WITHOUT locks, then locks the Robot, then the Task
+    (re-read under lock) — the same order as mqtt-ingress (sim_v21.process) and task-worker, so
+    a disposition / cancel can never deadlock against feedback or the lifecycle sweep."""
     from app.core.scope import robot_visible
     from services.sim_v21 import SIM_MISSION_TYPE
 
@@ -515,10 +520,15 @@ def scoped_mission(db, mission_id: str, auth, *, lock: bool = False) -> tuple[Ta
         Task.type == SIM_MISSION_TYPE,
         Task.parameters_json["mission_id"].as_string() == mission_id,
     )
-    task = db.scalar(query.with_for_update() if lock else query)
+    task = db.scalar(query)
     robot = db.get(Robot, task.robot_id) if task is not None else None
     if task is None or robot is None or not robot_visible(db, auth.permissions, robot):
         raise PlatformError("MISSION_NOT_FOUND", "任务不存在", status_code=404)
+    if lock:
+        db.execute(select(Robot.id).where(Robot.id == robot.id).with_for_update())
+        db.refresh(robot)
+        db.execute(select(Task.id).where(Task.id == task.id).with_for_update())
+        db.refresh(task)
     return task, robot
 
 
@@ -613,8 +623,7 @@ def dispose_sim_mission(
     frames of the current boot). The mission ends FAILED (never SUCCEEDED)."""
     from services.sim_v21 import DispositionRefused, dispose_mission
 
-    task, robot = scoped_mission(db, mission_id, auth, lock=True)
-    db.execute(select(Robot.id).where(Robot.id == robot.id).with_for_update())
+    task, robot = scoped_mission(db, mission_id, auth, lock=True)  # Robot -> Task
     try:
         out = dispose_mission(
             db, robot, task, operator_id=auth.user.id, note=payload.note, now=datetime.now(UTC)

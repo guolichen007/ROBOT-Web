@@ -214,6 +214,8 @@ def test_unclaimed_mission_expires_and_late_accept_is_refused(client, auth, sim,
     out = _mission(client, auth, pub["scene_id"], "RETURN_HOME").json()
     req = out["mission_request"]
     late = datetime.fromisoformat(req["expires_at"]) + timedelta(seconds=1)
+    # HF1-2: expiry ends it only with platform stillness observed after the expiry
+    _still(sim, _target(req), after=late - timedelta(seconds=0.5))
     with SessionLocal.begin() as db:
         robot = db.scalar(select(Robot).where(Robot.vehicle_id == SIM_ID))
         sim_v21.sweep_missions(db, robot, late)
@@ -237,8 +239,13 @@ def test_cancel_not_confirmed_goes_to_review(client, auth, sim, ready):
         later = datetime.now(UTC) + timedelta(seconds=sim_v21.CANCEL_CONFIRM_TIMEOUT_S + 5)
         sim_v21.sweep_missions(db, robot, later)
     assert _task(out["task_id"]).phase == "CANCEL_UNCONFIRMED"
-    # a late CANCELLED confirmation still ends it properly
+    # a late CANCELLED confirmation still ends it — once the platform sees stillness after it
     assert _feed(_fb(req, "CANCELLED", 2, sim)) == "OK"
+    assert _task(out["task_id"]).phase == "TERMINAL_STOP_UNVERIFIED"
+    _still(sim, _target(req), after=datetime.now(UTC))
+    with SessionLocal.begin() as db:
+        robot = db.scalar(select(Robot).where(Robot.vehicle_id == SIM_ID))
+        sim_v21.settle_pending_terminal(db, robot, datetime.now(UTC) + timedelta(seconds=0.4))
     assert _task(out["task_id"]).status == "CANCELLED"
 
 
