@@ -39,6 +39,8 @@ interface Dim {
   label: string
   value: string
   level: Level
+  /** full explanation (tooltip / accessible name) when the short value is abbreviated */
+  title?: string
 }
 
 const SIM_NAMESPACE = /^firebot-sim-[a-z0-9]+(?:-[a-z0-9]+)*$/
@@ -118,12 +120,17 @@ const dims = computed<Dim[]>(() => {
               label: '停止通道',
               // WEB-R4-HF1: motion admitted while the e-stop state is NOT verified is never shown
               // as a plain green "ready": it says so and is marked as a warning
+              // short value keeps the R1C/R4 one-line status bar (map height unchanged)
               value: motionAllowed
                 ? estopVerified
                   ? '可用 · 运动可准入'
-                  : '可用 · 运动可准入（急停未核实，须现场确认）'
+                  : '可用 · 准入·急停未核实'
                 : '可用 · 运动未准入',
               level: motionAllowed && !estopVerified ? 'warn' : 'ok',
+              title:
+                motionAllowed && !estopVerified
+                  ? '服务端允许运动任务，但急停通道状态未核实：须现场确认急停可用'
+                  : undefined,
             }
           : { key: 'ready', label: '停止通道', value: '不可用', level: 'warn' }
   const t = activeTask.value
@@ -260,7 +267,7 @@ function select(event: Event): void {
       >{{ vehicleSource ? `车辆 ${vehicleSource}` : '车辆来源未知' }}{{ fixture ? ' · 演示数据' : '' }}</span
     >
     <ul class="console-dims">
-      <li v-for="dim in dims" :key="dim.key" :data-dim="dim.key" :data-level="dim.level">
+      <li v-for="dim in dims" :key="dim.key" :data-dim="dim.key" :data-level="dim.level" :title="dim.title">
         <span>{{ dim.label }}</span
         ><b>{{ dim.value }}</b>
       </li>

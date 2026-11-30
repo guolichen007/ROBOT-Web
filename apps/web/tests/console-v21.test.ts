@@ -183,6 +183,7 @@ describe('ConsoleStatusBar — WEB-R1B semantics', () => {
     const unknown = mountWith(robot(live), { readinessAuthority: 'SERVER', readiness })
     const dim = unknown.get('[data-dim="ready"]')
     expect(dim.text()).toContain('急停未核实')
+    expect(dim.attributes('title')).toContain('须现场确认')
     expect(unknown.get('[data-dim="safety"]').text()).toContain('急停状态未知')
     const verified = mountWith(
       robot({
