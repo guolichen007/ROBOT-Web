@@ -37,3 +37,33 @@
 6. 车辆业务模式由配置决定（`SCENE_V2_VEHICLES` 默认 `R002,firebot-vehicle-02`，`firebot-sim-*` 恒为 SCENE_V2）；`LEGACY_MAP_TEST_VEHICLES` 仅 `APP_ENV=test` 生效。
 
 向量：`packages/protocol-schemas/firebot-v2.1/vectors`（231 → 251，R4_* 用例即指挥部函数级反例）。
+
+## HF1 语义修订（审查结论：接受闭合单圈、唯一 HOME、空闲中心格、人工核实处置；不升版本）
+
+### H1 静止证据采样规则（stationary_evidence）
+
+依据冻结桥接合同 `location ≤ 10 Hz`（名义周期 ≥ 100 ms）：
+- 相邻证据帧观测间隔 ≥ 50 ms（半个名义周期，容许抖动）→ 否则 `STATIONARY_EVIDENCE_TOO_DENSE`；
+- 3 帧观测跨度 ≥ 180 ms（两个名义周期减 10% 抖动）→ 否则 `STATIONARY_EVIDENCE_SPAN_TOO_SHORT`；
+- `received_at`（服务器接收时间）：不得晚于服务器当前时间 2 s 以上、不得早于观测时间 2 s 以上、接收延迟 ≤ 2 s、逐帧不逆序 → 否则 `STATIONARY_EVIDENCE_RECEIVED_INVALID`。
+这些规则只评价**证据质量**，不代表已验证车辆真实制动或停车性能。
+
+### H2 任务结束与运动准入
+
+执行器的 `FAILED / REJECTED / CANCELLED` 与平台的“过期未领取”都是**结束声明**。只有平台自己在声明之后取得 H1 合格的静止证据（当前 boot），任务才进入终态并释放新运动任务资格；否则任务为 `NEEDS_REVIEW`：
+- `TERMINAL_STOP_UNVERIFIED`：执行器已报告结束，平台尚未见到停车证据；
+- `EXPIRED_UNCLAIMED_UNVERIFIED`：过期未被领取。未收到 ACCEPTED **不等于**已证明未执行。
+证据随后到达时（每条 location、每个 worker 周期）自动按原声明结束；或经受控处置关闭（结果 FAILED）。不新增真实车端控制合同，不改导航算法。
+
+### H3 执行器能力（明确）
+
+| 能力 | SIM_EXECUTOR | 真实车 |
+|---|---|---|
+| 闭合路线 | 单圈（追加闭合 STOP 航点） | 未声明 → 不可执行 |
+| 右车道走廊约束 | 不支持 → 准入拒绝 | 未声明 → 不可执行 |
+| 点位到达容差 | 支持 | 未声明 |
+| 平台暂停/继续 | 不支持 | 未定义 |
+
+### H4 平台锁顺序
+
+全平台统一：`MapVersion → Robot → Task → SceneLoadRequest`。场景加载（Version→Robot→SLR）、归档（Version）、任务创建（Robot→Task）、mqtt-ingress（Robot→Task / Robot→SLR）、task-worker（Robot→Task→SLR）、取消与处置（先无锁定位，再 Robot→Task 并重读）。

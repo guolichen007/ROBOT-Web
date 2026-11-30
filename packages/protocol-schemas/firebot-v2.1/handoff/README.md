@@ -33,6 +33,11 @@
 16. 未启动的任务可直接回 `CANCELLED`；请求过期后不得再 `ACCEPTED`（`MISSION_EXPIRED`）。加载回执在请求过期后到达不确认（`RECEIPT_RECEIVED_AFTER_EXPIRY`）。
 17. 闭合路线快照已含回到起点的末航点（`closing: true`，STOP），只跑一圈；`corridor_refs` 若执行器不能遵守须在能力声明中写明，平台据此拒绝。用例：各向量文件中 `R4_*`。详见 `docs/技术合同/web-v2.1/R4_CONTRACT_AMENDMENT.md`。
 
+## WEB-R4-HF1 平台侧收紧（仍 draft.3）
+
+18. 静止证据帧须符合 ≤10 Hz 合同：相邻帧观测间隔 ≥50 ms，3 帧跨度 ≥180 ms，服务器接收时间合法（不超前、不早于观测、延迟 ≤2 s、不逆序）。用例 `HF1_*`。
+19. 车端报告 FAILED / REJECTED / CANCELLED 后，平台须看到车辆静止（第 13、18 条）才结束任务并放行新任务；否则任务处于“待人工核实”。未领取过期同理。
+
 ## 需 VM CC 确认（回填即冻结候选）
 
 | # | 问题 | 当前假设 |
