@@ -71,6 +71,17 @@ STATIONARY_MIN_FRAMES = 3
 STATIONARY_LINEAR_MPS = 0.01
 STATIONARY_ANGULAR_RADPS = 0.01
 STATIONARY_WINDOW_MAX_S = 5.0
+# WEB-R4-HF1: sampling rules derived from the frozen bridge contract (location <= 10 Hz, i.e. a
+# nominal period of >= 100 ms). Independent frames are at least half a nominal period apart (jitter
+# tolerance); 3 frames must cover at least two nominal periods minus 10 % jitter (>= 180 ms of
+# continuous stillness). These are EVIDENCE-QUALITY rules only — they do not claim anything about
+# the vehicle's real braking behaviour, which stays a vehicle-side verification.
+LOCATION_MAX_HZ = 10.0
+STATIONARY_MIN_INTERVAL_S = 0.5 / LOCATION_MAX_HZ
+STATIONARY_MIN_SPAN_S = 2 * 0.9 / LOCATION_MAX_HZ
+# server receive time: never before the vehicle observation (beyond clock skew), never in the
+# server's future, never delayed beyond the success freshness budget, never out of order
+STATIONARY_MAX_LATENCY_S = SUCCESS_POSE_MAX_AGE_S
 # Under a freeze only these may still be allowed, per scope. REAL freeze = ALL (incl. software
 # e-stop: unauthorised remote e-stop is a remote command too; field e-stop is physical).
 FREEZE_EXEMPT: dict[str, frozenset[str]] = {
@@ -493,6 +504,7 @@ def stationary_evidence(
     window = samples[-STATIONARY_MIN_FRAMES:]
     prev_seq: int | None = None
     prev_at: datetime | None = None
+    prev_rx: datetime | None = None
     for sample in window:
         if boot_id is None or sample.get("boot_id") != boot_id:
             return False, "STATIONARY_EVIDENCE_BOOT_MISMATCH"
@@ -507,10 +519,20 @@ def stationary_evidence(
         if not isinstance(seq, int) or not at_raw or not sample.get("received_at"):
             return False, "STATIONARY_EVIDENCE_INVALID"
         at = _ts(at_raw)
+        rx = _ts(sample["received_at"])
         if (prev_seq is not None and seq <= prev_seq) or (prev_at is not None and at <= prev_at):
             # the same frame read twice (or an out-of-order frame) is not new evidence
             return False, "STATIONARY_EVIDENCE_NOT_INDEPENDENT"
-        prev_seq, prev_at = seq, at
+        if prev_at is not None and (at - prev_at).total_seconds() < STATIONARY_MIN_INTERVAL_S:
+            return False, "STATIONARY_EVIDENCE_TOO_DENSE"  # faster than the contract rate
+        if (
+            (rx - now).total_seconds() > CLOCK_SKEW_S
+            or (at - rx).total_seconds() > CLOCK_SKEW_S
+            or (rx - at).total_seconds() > STATIONARY_MAX_LATENCY_S
+            or (prev_rx is not None and rx < prev_rx)
+        ):
+            return False, "STATIONARY_EVIDENCE_RECEIVED_INVALID"
+        prev_seq, prev_at, prev_rx = seq, at, rx
         linear, angular = sample.get("linear_mps"), sample.get("angular_mps")
         if (
             not isinstance(linear, int | float)
@@ -526,6 +548,8 @@ def stationary_evidence(
         if since is not None and at < since:
             return False, "MOTION_PREDATES_CLAIM"
     newest, oldest = _ts(window[-1]["observed_at"]), _ts(window[0]["observed_at"])
+    if (newest - oldest).total_seconds() < STATIONARY_MIN_SPAN_S:
+        return False, "STATIONARY_EVIDENCE_SPAN_TOO_SHORT"
     if (now - newest).total_seconds() > SUCCESS_POSE_MAX_AGE_S:
         return False, "MOTION_STALE"
     if (now - oldest).total_seconds() > STATIONARY_WINDOW_MAX_S:

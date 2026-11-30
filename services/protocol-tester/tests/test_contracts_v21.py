@@ -225,6 +225,17 @@ def test_reviewed_r4_false_accepts_all_rejected() -> None:
             assert cases[name]["expect"] == code, name
 
 
+def test_reviewed_hf1_stillness_false_accepts_all_rejected() -> None:
+    """WEB-R4-HF1 independent review: 1 ms frames, received 24 h in future / before observation."""
+    cases = {x["name"]: x for x in _load("MissionFeedback")["success_cases"]}
+    for name, code in {
+        "HF1_1_three_frames_1ms_apart": "STATIONARY_EVIDENCE_TOO_DENSE",
+        "HF1_2_received_24h_in_the_future": "STATIONARY_EVIDENCE_RECEIVED_INVALID",
+        "HF1_3_received_24h_before_observation": "STATIONARY_EVIDENCE_RECEIVED_INVALID",
+    }.items():
+        assert cases[name]["expect"] == code, name
+
+
 def test_real_freeze_includes_software_estop() -> None:
     real = copy.deepcopy(_load("OperationReadiness")["valid"][0]["payload"])
     assert real["freeze_scope"] == "ALL"

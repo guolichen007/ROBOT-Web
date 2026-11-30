@@ -1693,6 +1693,60 @@ feedback_vectors["success_cases"] += [
         request=mutate(mreq, ["nav_map_code"], None, delete=True),
     ),
 ]
+# ---------------------------------------------------------------- WEB-R4-HF1 independent review
+# Three stillness false accepts of R4 (3a2f124), each True/OK before HF1.
+_MS = [
+    "2026-11-26T09:00:05.998+08:00",
+    "2026-11-26T09:00:05.999+08:00",
+    "2026-11-26T09:00:06+08:00",
+]
+feedback_vectors["success_cases"] += [
+    success(
+        "HF1_1_three_frames_1ms_apart",
+        "STATIONARY_EVIDENCE_TOO_DENSE",
+        snapshot=ev(*[still(200 + i, at) for i, at in enumerate(_MS)]),
+    ),
+    success(
+        "HF1_2_received_24h_in_the_future",
+        "STATIONARY_EVIDENCE_RECEIVED_INVALID",
+        snapshot=ev(
+            EVIDENCE[0], EVIDENCE[1], {**EVIDENCE[2], "received_at": "2026-11-27T09:00:06+08:00"}
+        ),
+    ),
+    success(
+        "HF1_3_received_24h_before_observation",
+        "STATIONARY_EVIDENCE_RECEIVED_INVALID",
+        snapshot=ev(
+            EVIDENCE[0], EVIDENCE[1], {**EVIDENCE[2], "received_at": "2026-11-25T09:00:06+08:00"}
+        ),
+    ),
+    success(
+        "HF1_4_span_shorter_than_two_periods",
+        "STATIONARY_EVIDENCE_SPAN_TOO_SHORT",
+        snapshot=ev(
+            *[
+                still(300 + i, at)
+                for i, at in enumerate(
+                    [
+                        "2026-11-26T09:00:05.88+08:00",
+                        "2026-11-26T09:00:05.94+08:00",
+                        "2026-11-26T09:00:06+08:00",
+                    ]
+                )
+            ]
+        ),
+    ),
+    success(
+        "HF1_5_received_order_regresses",
+        "STATIONARY_EVIDENCE_RECEIVED_INVALID",
+        snapshot=ev(
+            EVIDENCE[0],
+            {**EVIDENCE[1], "received_at": "2026-11-26T09:00:05.5+08:00"},
+            EVIDENCE[2],
+        ),
+    ),
+]
+
 readiness_vectors["admission_cases"] += [
     admit(
         "R4_P0_04_admission_other_map_code_same_checksum",
