@@ -173,6 +173,29 @@ describe('ConsoleStatusBar — WEB-R1B semantics', () => {
   }
   const live = { server_received_at: new Date().toISOString() }
 
+  it('WEB-R4-HF1: motion admitted with an unverified e-stop is a warning, never plain ready', () => {
+    const allowed = (a: boolean) => ({ allowed: a, reasons: [] })
+    const readiness = {
+      control_frozen: false,
+      freeze_reasons: [],
+      actions: { stop_motion: allowed(true), patrol_start: allowed(true) },
+    }
+    const unknown = mountWith(robot(live), { readinessAuthority: 'SERVER', readiness })
+    const dim = unknown.get('[data-dim="ready"]')
+    expect(dim.text()).toContain('急停未核实')
+    expect(unknown.get('[data-dim="safety"]').text()).toContain('急停状态未知')
+    const verified = mountWith(
+      robot({
+        ...live,
+        estop_active: false,
+        data_channels: { estop: { support_state: 'CONNECTED' } },
+      } as never),
+      { readinessAuthority: 'SERVER', readiness },
+    )
+    expect(verified.get('[data-dim="ready"]').text()).toContain('运动可准入')
+    expect(verified.get('[data-dim="ready"]').text()).not.toContain('急停未核实')
+  })
+
   it('online is not ready: without a fresh server authority, readiness is 未知', () => {
     const w = mountWith(robot(live))
     expect(w.get('[data-dim="ready"]').text()).toContain('未知')

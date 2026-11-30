@@ -102,6 +102,8 @@ const dims = computed<Dim[]>(() => {
   const ops = props.readiness
   // WEB-R4 UI: "停止通道" (independent stop/e-stop admission) is NOT "运动准入" (any motion task
   // admitted). R3 showed 控制就绪·就绪 whenever stop was allowed, which read as "may move".
+  const estopVerified =
+    r?.data_channels?.estop?.support_state === 'CONNECTED' && typeof r?.estop_active === 'boolean'
   const motionAllowed = ['patrol_start', 'navigate_to_point', 'return_home'].some(
     (a) => ops?.actions[a]?.allowed,
   )
@@ -114,8 +116,14 @@ const dims = computed<Dim[]>(() => {
           ? {
               key: 'ready',
               label: '停止通道',
-              value: motionAllowed ? '可用 · 运动可准入' : '可用 · 运动未准入',
-              level: 'ok',
+              // WEB-R4-HF1: motion admitted while the e-stop state is NOT verified is never shown
+              // as a plain green "ready": it says so and is marked as a warning
+              value: motionAllowed
+                ? estopVerified
+                  ? '可用 · 运动可准入'
+                  : '可用 · 运动可准入（急停未核实，须现场确认）'
+                : '可用 · 运动未准入',
+              level: motionAllowed && !estopVerified ? 'warn' : 'ok',
             }
           : { key: 'ready', label: '停止通道', value: '不可用', level: 'warn' }
   const t = activeTask.value

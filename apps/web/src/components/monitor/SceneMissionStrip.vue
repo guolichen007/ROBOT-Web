@@ -36,6 +36,8 @@ const REVIEW: Record<string, string> = {
   INTERRUPTED_REBOOT: '车辆已重启，原任务中断；车辆是否停止未知',
   CONFIRM_TIMEOUT: '车端报告完成，但平台未能在时限内确认终态',
   CANCEL_UNCONFIRMED: '已请求取消，执行器未在时限内确认',
+  TERMINAL_STOP_UNVERIFIED: '执行器报告结束，但平台尚未取得车辆静止证据',
+  EXPIRED_UNCLAIMED_UNVERIFIED: '任务过期未被领取，平台尚未取得车辆静止证据',
 }
 const params = computed(() => (props.task.parameters_json || {}) as Record<string, unknown>)
 const v21 = computed(() => (params.value.v21 || {}) as Record<string, unknown>)
