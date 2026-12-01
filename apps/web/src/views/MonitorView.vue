@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { ChevronDownIcon, LayersIcon } from 'tdesign-icons-vue-next'
 import MapCanvas from '@/components/MapCanvas.vue'
 import SceneMapCanvas from '@/components/SceneMapCanvas.vue'
 import ScenePointBar from '@/components/monitor/ScenePointBar.vue'
+import SceneSlotBar from '@/components/monitor/SceneSlotBar.vue'
 import SceneMissionStrip from '@/components/monitor/SceneMissionStrip.vue'
 import ScenePatrolDialog from '@/components/monitor/ScenePatrolDialog.vue'
 import {
@@ -113,6 +115,18 @@ const selectedScenePointId = ref<string | null>(null)
 const selectedScenePoint = computed(() =>
   sceneView.value?.scene?.points.find((p) => p.point_id === selectedScenePointId.value),
 )
+// W1 §5.3: V2 slot selection is preview-only (no motion); its associated targets are offered
+// through the slot bar, and the single confirmation path stays the point bar.
+const selectedSceneSlotId = ref<string | null>(null)
+const selectedSceneSlot = computed(() =>
+  sceneView.value?.scene?.parking_slots?.find((s) => s.slot_id === selectedSceneSlotId.value),
+)
+const selectedSceneSlotPoints = computed(
+  () =>
+    (sceneView.value?.scene?.points ?? []).filter(
+      (p) => p.slot_id && p.slot_id === selectedSceneSlotId.value,
+    ) ?? [],
+)
 // WEB-R3: in scene mode EVERY task button is decided by the server scene admission (the same
 // rule mission creation enforces); legacy plans / return-dock / parking presets are R001-only.
 // WEB-R4 P1-05: an admission is used only while valid (window, vehicle, boot, generation) —
@@ -215,7 +229,19 @@ function onPatrolConfirm(routeId: string) {
 }
 function selectScenePoint(id: string) {
   selectedSlotId.value = null
+  selectedSceneSlotId.value = null
   selectedScenePointId.value = id
+}
+function selectSceneSlot(id: string) {
+  // W1: preview only — selecting a slot NEVER sends motion or a mission request
+  selectedScenePointId.value = null
+  selectedSceneSlotId.value = id
+}
+const router = useRouter()
+function openSceneEditorForSlot(): void {
+  if (auth.can('map.edit'))
+    void router.push({ path: '/maps/editor', query: { scene: sceneView.value?.scene?.scene_id } })
+  else toast('无地图编辑权限（map.edit），请联系管理员')
 }
 watch(selectedSlotId, (id) => {
   if (id) selectedScenePointId.value = null
@@ -482,6 +508,7 @@ watch(
   () => {
     selectedSlotId.value = null
     selectedScenePointId.value = null
+    selectedSceneSlotId.value = null
     stopOperation.value = null
     coverage.value = null
     void refreshCoverage()
@@ -881,9 +908,11 @@ onUnmounted(() => {
           :pose-state="consoleScene.poseState.value"
           :alarms="activeAlarms"
           :selected-point-id="selectedScenePointId"
+          :selected-slot-id="selectedSceneSlotId"
           :show-route="layers.route"
           :show-points="layers.points"
           @point-click="selectScenePoint($event.point_id)"
+          @slot-click="selectSceneSlot($event.slot_id)"
         />
         <div
           v-else-if="mapKind === 'none' || mapKind === 'loading'"
@@ -930,6 +959,16 @@ onUnmounted(() => {
           :show-route="mapMode === 'live' && layers.route"
           :show-coverage="mapMode === 'live' && layers.coverage"
           @slot-click="selectedSlotId = $event.id"
+        />
+        <SceneSlotBar
+          v-if="mapKind === 'scene' && selectedSceneSlot && !selectedScenePoint"
+          :parking-slot="selectedSceneSlot"
+          :points="selectedSceneSlotPoints"
+          :busy="Boolean(busyCommand)"
+          :can-edit="auth.can('map.edit')"
+          @cancel="selectedSceneSlotId = null"
+          @pick="selectScenePoint($event)"
+          @edit="openSceneEditorForSlot"
         />
         <ScenePointBar
           v-if="mapKind === 'scene' && selectedScenePoint"

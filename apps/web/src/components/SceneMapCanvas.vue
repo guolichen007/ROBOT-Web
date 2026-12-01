@@ -11,7 +11,13 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { FullscreenIcon, ZoomInIcon, ZoomOutIcon } from 'tdesign-icons-vue-next'
 import robotTopUrl from '@/assets/yd/map/robot_topdown_v4.png'
-import { fetchLayerUrl, type ConsoleView, type PoseState, type ServerPoint } from '@/lib/scene-api'
+import {
+  fetchLayerUrl,
+  type ConsoleView,
+  type PoseState,
+  type ServerPoint,
+  type ServerSlot,
+} from '@/lib/scene-api'
 import { SceneGrid, centerOn, matchAspect, scaleBar, zoomAt, type UV, type ViewBox } from '@/lib/scene-view'
 import type { Alarm } from '@/types'
 
@@ -23,10 +29,23 @@ const props = withDefaults(
     selectedPointId?: string | null
     showRoute?: boolean
     showPoints?: boolean
+    /** W1 §5.3: highlighted parking slot; clicking a slot emits slotClick (never motion) */
+    selectedSlotId?: string | null
+    showSlots?: boolean
   }>(),
-  { alarms: () => [], selectedPointId: null, showRoute: true, showPoints: true },
+  {
+    alarms: () => [],
+    selectedPointId: null,
+    showRoute: true,
+    showPoints: true,
+    selectedSlotId: null,
+    showSlots: true,
+  },
 )
-const emit = defineEmits<{ pointClick: [point: ServerPoint] }>()
+const emit = defineEmits<{
+  pointClick: [point: ServerPoint]
+  slotClick: [slot: ServerSlot]
+}>()
 
 const scene = computed(() => props.view.scene!)
 const grid = computed(
@@ -59,6 +78,22 @@ let observer: ResizeObserver | undefined
 
 const toUv = (p: { x: number; y: number }) => grid.value.worldToUv(p)
 const points = computed(() => scene.value.points)
+// W1 §5.3: V2 parking slots (same world transform as every other layer; click previews only)
+const slots = computed(() => scene.value.parking_slots ?? [])
+const slotUv = computed(() =>
+  slots.value.map((s) => ({
+    slot: s,
+    polygon: s.polygon
+      .map((v) => toUv(v))
+      .map((uv) => `${uv.u},${uv.v}`)
+      .join(' '),
+    center: toUv({ x: s.center_x, y: s.center_y }),
+  })),
+)
+function onSlotClick(slot: ServerSlot): void {
+  // no motion: the click only selects / previews the slot and its associated targets
+  emit('slotClick', slot)
+}
 const pointUv = computed(() =>
   points.value.map((p) => ({
     point: p,
@@ -356,6 +391,27 @@ defineExpose({ vb, follow, layerKind })
       />
       <rect :width="grid.w" :height="grid.h" class="scene-extent" />
 
+      <g v-if="showSlots" class="scene-slots" data-testid="scene-slots">
+        <g
+          v-for="item in slotUv"
+          :key="item.slot.slot_id"
+          class="scene-slot"
+          :class="{ selected: selectedSlotId === item.slot.slot_id, disabled: !item.slot.enabled }"
+          role="button"
+          tabindex="0"
+          :aria-label="`车位 ${item.slot.code}`"
+          :data-code="item.slot.code"
+          :data-testid="`scene-slot-${item.slot.code}`"
+          @click.stop="onSlotClick(item.slot)"
+          @keydown.enter.prevent="emit('slotClick', item.slot)"
+        >
+          <polygon :points="item.polygon" class="slot-area" />
+          <text :x="item.center.u" :y="item.center.v - 7" text-anchor="middle" class="slot-label">
+            {{ item.slot.code }}
+          </text>
+        </g>
+      </g>
+
       <g v-if="showRoute" class="scene-route">
         <polyline
           v-for="line in routeLines"
@@ -527,6 +583,7 @@ defineExpose({ vb, follow, layerKind })
       <span class="glyphs" title="点位图形：巡检●  消防▲  返航■H  等待◆  过渡·"
         >巡检● 消防▲ 返航■ 等待◆ 过渡·</span
       >
+      <span title="点击车位仅选择/预览关联目标，不发送任何运动"><i class="swatch slot-swatch"></i>车位</span>
       <span><i class="swatch" :style="{ background: palette.free }"></i>空闲</span>
       <span><i class="swatch" :style="{ background: palette.occupied }"></i>占用</span>
       <span><i class="swatch" :style="{ background: palette.unknown }"></i>未知</span>
@@ -576,6 +633,36 @@ defineExpose({ vb, follow, layerKind })
   stroke-dasharray: 7 6;
   vector-effect: non-scaling-stroke;
   opacity: 0.85;
+}
+.scene-slot {
+  cursor: pointer;
+}
+.scene-slot .slot-area {
+  fill: rgba(20, 108, 255, 0.08);
+  stroke: #146cff;
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+.scene-slot:hover .slot-area {
+  fill: rgba(20, 108, 255, 0.18);
+}
+.scene-slot.selected .slot-area {
+  fill: rgba(255, 207, 74, 0.25);
+  stroke: #b77900;
+  stroke-width: 2.5;
+}
+.scene-slot.disabled .slot-area {
+  fill: rgba(125, 138, 160, 0.08);
+  stroke: #7d8aa0;
+  stroke-dasharray: 5 4;
+}
+.slot-label {
+  pointer-events: none;
+  font: 600 11px var(--yd-mono);
+  fill: #1f3254;
+  paint-order: stroke;
+  stroke: rgba(255, 255, 255, 0.92);
+  stroke-width: 3px;
 }
 .scene-point {
   cursor: pointer;
@@ -763,6 +850,10 @@ defineExpose({ vb, follow, layerKind })
   height: 14px;
   border: 1px solid #9fb2c8;
   border-radius: 3px;
+}
+.scene-legend .slot-swatch {
+  background: rgba(20, 108, 255, 0.2);
+  border-color: #146cff;
 }
 .scene-legend .muted {
   color: var(--yd-text-3);
