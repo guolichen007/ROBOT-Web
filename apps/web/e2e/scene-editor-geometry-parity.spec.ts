@@ -83,8 +83,23 @@ async function imgAttrs(page: Page) {
   })
 }
 async function worldOf(page: Page, code: string): Promise<Pt> {
-  // 点击 circle 而非 g：g 的包围盒中心可能落在未绘制空白区（<image> 会拦截指针事件）
-  await page.locator(`g.se-point[data-testid="se-point-${code}"] circle`).first().click()
+  // 点击 circle 上避开朝向线的位置：朝向线沿点位 heading 从圆心伸出 16px，圆心点击可能命中
+  // 线的端点描边区（CI 上 INSP-03 因此 45s 超时）。取与朝向线垂直、距圆心 5px 的点（r=8 圆内）。
+  // 必须用 locator.click({position})：保留 Playwright 自动滚动（高度变化后点位可能在视口外）
+  // 与可点性检查（命中目标必须是被点击元素本身，否则重试失败——不会被遮挡物静默吞掉）。
+  const g = page.locator(`g.se-point[data-testid="se-point-${code}"]`)
+  const circle = g.locator('circle').first()
+  const deg = Number(
+    await g
+      .locator('g')
+      .first()
+      .getAttribute('transform')
+      .then((t) => /rotate\((-?[\d.]+)\)/.exec(t ?? '')?.[1] ?? 0),
+  )
+  const rad = (deg * Math.PI) / 180
+  await circle.click({ position: { x: 8 - Math.sin(rad) * 5, y: 8 + Math.cos(rad) * 5 } })
+  // 断言确实选中目标点位（点击被任何遮挡物吞掉时立即失败，而不是读到错误坐标）
+  await expect(page.locator('[data-testid="se-code"]')).toHaveValue(code)
   return {
     x: Number(await page.locator('[data-testid="se-x"]').inputValue()),
     y: Number(await page.locator('[data-testid="se-y"]').inputValue()),

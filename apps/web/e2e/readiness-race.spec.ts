@@ -17,6 +17,14 @@ test('A→B→A with a late permissive answer never enables controls; failure di
   await loginPage(page, request)
   const sel = page.getByTestId('console-vehicle')
   await expect(sel).toBeVisible()
+  // select 可见 ≠ 选项已加载（异步快照渲染）：等待真实车辆选项（R001/R002）真正挂载后再读，
+  // 不放大全局超时、不改变任何后续安全断言
+  await expect
+    .poll(() => sel.locator('option').evaluateAll((els) => els.map((e) => (e as HTMLOptionElement).value)), {
+      timeout: 15_000,
+      message: '真实车辆选项未加载',
+    })
+    .toEqual(expect.arrayContaining(['R001', 'R002']))
   const options = await sel
     .locator('option')
     .evaluateAll((els) => els.map((e) => (e as HTMLOptionElement).value))
