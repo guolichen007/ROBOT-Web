@@ -246,6 +246,18 @@ export function apiErrorCode(error: unknown): string {
   return e?.response?.data?.error?.code ?? ''
 }
 
+/**
+ * W1/W2 UX: the server MESSAGE carries the specific refusal reason even when the outer code is
+ * generic (e.g. publish -> SCENE_INVALID with "RETURN_HOME_POINT_MISSING:points" inside the
+ * message). Never hide the outer code: diagnostics keep the machine code, the operator sees why.
+ */
+export function apiErrorText(error: unknown): string {
+  const e = error as { response?: { data?: { error?: { code?: string; message?: string } } } }
+  const err = e?.response?.data?.error
+  if (!err?.message) return apiErrorCode(error) || (error as Error)?.message || '请求失败'
+  return err.code ? `${err.code} × ${err.message}` : err.message
+}
+
 // ---------------------------------------------------------------- WEB-R2 console map
 export interface DisplayLayer {
   kind: 'OPERATIONAL' | 'RAW'

@@ -3,7 +3,9 @@
     <header class="se-bar">
       <div class="se-title">
         <h1>地图场景编辑器</h1>
-        <span class="se-status" :data-status="editor?.scene.status ?? 'NONE'">{{ statusText }}</span>
+        <span class="se-status" :data-status="editor?.scene.status ?? 'NONE'" data-testid="se-status">{{
+          statusText
+        }}</span>
         <span v-if="editor" class="se-note" data-testid="se-persist"
           >{{
             sceneId ? `服务器 ${editor.scene.status} rev ${serverRevision}` : '本地草稿 · 未保存到服务器'
@@ -804,6 +806,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { api } from '@/lib/api'
 import {
   apiErrorCode,
+  apiErrorText,
   bindConsoleScene,
   archiveScene,
   newDraftFrom,
@@ -897,7 +900,7 @@ async function copyToDraft(): Promise<void> {
     await router.replace({ query: { ...route.query, scene: created.scene_id } })
     error.value = `已复制为新草稿 ${created.version}；原发布版本保持不变`
   } catch (err) {
-    error.value = `复制新草稿被拒绝：${apiErrorCode(err) || (err as Error).message}`
+    error.value = `复制新草稿被拒绝：${apiErrorText(err)}`
   } finally {
     busy.value = false
   }
@@ -912,7 +915,7 @@ async function checkTeach(): Promise<void> {
     teachCheck.value = await teachEligibility(sceneId.value, teachVehicle.value.trim())
   } catch (err) {
     teachCheck.value = null
-    error.value = `示教资格检查失败：${apiErrorCode(err) || (err as Error).message}`
+    error.value = `示教资格检查失败：${apiErrorText(err)}`
   }
 }
 const consoleState = ref('')
@@ -1156,7 +1159,7 @@ async function bindConsole(): Promise<void> {
     consoleState.value = `${v.vehicle_id} 首页：${label[v.mode] ?? v.mode} · 地图身份 ${v.map_identity.state}`
     error.value = ''
   } catch (err) {
-    error.value = `设为首页场景被拒绝：${apiErrorCode(err) || (err as Error).message}`
+    error.value = `设为首页场景被拒绝：${apiErrorText(err)}`
   } finally {
     busy.value = false
   }
@@ -1635,7 +1638,7 @@ async function guarded(label: string, fn: () => Promise<ServerScene>): Promise<v
     applyServer(await fn())
     error.value = ''
   } catch (err) {
-    error.value = `${label}被拒绝：${apiErrorCode(err) || (err as Error).message}`
+    error.value = `${label}被拒绝：${apiErrorText(err)}`
   } finally {
     busy.value = false
     triggerRef(editor)
@@ -1665,10 +1668,13 @@ function addSlotAtSelected(): void {
   if (!p) return
   const { x, y, yaw } = p.pose
   act(() => {
-    // W1: auto-numbered code (never length+1) and a yaw-rotated rectangle (2.4 x 5.0 m template)
+    // W1: auto-numbered code (never length+1) and a yaw-rotated rectangle (2.4 x 5.0 m template);
+    // the anchor point is ASSOCIATED with the slot (parking_slot_code), so the console bar can
+    // offer it as a navigation target.
     const code = editor.value!.nextSlotCode()
     const corners = rectangleCorners(x, y, yaw, 5.0, 2.4)
     const id = editor.value!.addSlot(code, corners, makePose(x, y, yaw))
+    editor.value!.updatePoint(p.point_id, { parking_slot_code: code })
     selectedSlotId.value = id
     selectedId.value = null
   })
@@ -1691,7 +1697,7 @@ async function reopen(id: string): Promise<void> {
     await openServerScene(id)
     await router.replace({ query: { ...route.query, scene: id } })
   } catch (err) {
-    error.value = `加载场景失败：${apiErrorCode(err) || (err as Error).message}`
+    error.value = `加载场景失败：${apiErrorText(err)}`
   }
 }
 
@@ -1726,7 +1732,7 @@ onMounted(() => {
     .catch(() => (scenes.value = []))
   if (id) {
     openServerScene(id).catch((err) => {
-      error.value = `加载场景失败：${apiErrorCode(err) || (err as Error).message}`
+      error.value = `加载场景失败：${apiErrorText(err)}`
     })
   }
   observer = new ResizeObserver(([entry]) => {

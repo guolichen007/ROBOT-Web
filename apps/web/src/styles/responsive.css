@@ -792,7 +792,9 @@ body.has-alarm-popup .scene-editor .se-tree {
   width: 132px;
 }
 .sidebar--console nav {
-  flex: 0 1 auto;
+  /* W1/W4: 导航不可被面板内容压缩——面板内容变高时溢出进入 .console-panel-scroll 内部滚动，
+     绝不把导航挤窄或与插槽重叠（Q02 布局门禁：控制面板必须整体位于导航之下） */
+  flex: 0 0 auto;
   padding: 6px 10px;
   gap: 2px;
 }
