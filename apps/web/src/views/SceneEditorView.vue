@@ -804,8 +804,11 @@ function seg(s: { from: Point; to: Point }) {
 const imgBox = computed(() => {
   void vp.width
   if (!grid.value) return { x: 0, y: 0, w: 0, h: 0, t: '' }
-  const tl = adapter.worldToScreen(grid.value.pixelToWorld(0, 0))
-  const tr = adapter.worldToScreen(grid.value.pixelToWorld(grid.value.widthPx, 0))
+  // 底图控制点复用 scr()（而非直接 adapter.worldToScreen）：
+  // scr() 读取 editor.value，使 imgBox 与覆盖层拥有同等的响应式依赖——
+  // zoom/pan 后 triggerRef(editor) 会同时重算底图与点位，消除几何分离（DEF-UAT-01）。
+  const tl = scr(grid.value.pixelToWorld(0, 0))
+  const tr = scr(grid.value.pixelToWorld(grid.value.widthPx, 0))
   const w = Math.hypot(tr.x - tl.x, tr.y - tl.y)
   const angle = (Math.atan2(tr.y - tl.y, tr.x - tl.x) * 180) / Math.PI
   return {
