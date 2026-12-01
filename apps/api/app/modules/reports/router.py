@@ -68,7 +68,8 @@ def generate_report(
 
     task = db.get(Task, task_id)
     _assert_task_in_scope(db, auth, task)
-    if not task or task.type != "PATROL":
+    # W6/U20: legacy PATROL 与 V2 SIM 任务均可生成报表；SIM 报表闭环不等于真实巡检报告。
+    if not task or task.type not in ("PATROL", "SIM_V21_MISSION"):
         raise PlatformError("RESOURCE_NOT_FOUND", "巡检任务不存在", status_code=404)
     existing = db.scalar(select(PatrolReport).where(PatrolReport.task_id == task.id))
     if existing and existing.status == "READY":
@@ -87,6 +88,17 @@ def generate_report(
     events = db.scalars(
         select(TaskEvent).where(TaskEvent.task_id == task.id).order_by(TaskEvent.created_at)
     ).all()
+    params = task.parameters_json or {}
+    is_v2 = task.type == "SIM_V21_MISSION"
+    mission_meta = {}
+    if is_v2:
+        # 只记录真实快照事实；没有采样不填 0、不生成全正常结果。
+        mission_meta = {
+            "mission_kind": params.get("mission_kind"),
+            "mission_id": params.get("mission_id"),
+            "scene_id": params.get("scene_id"),
+            "data_source": params.get("v21", {}).get("environment", "SIM"),
+        }
     summary = {
         "report_code": row.report_code,
         "task_code": task.task_code,
@@ -98,6 +110,7 @@ def generate_report(
         "observation_total": len(observations),
         "abnormal_total": sum(item.result != "NORMAL" for item in observations),
         "generated_at": datetime.now(UTC).isoformat(),
+        **mission_meta,
     }
     prefix = row.report_code.lower()
     html_name, pdf_name, xlsx_name = f"{prefix}.html", f"{prefix}.pdf", f"{prefix}.xlsx"
@@ -109,6 +122,22 @@ def generate_report(
         )
         or '<tr><td colspan="4">本次任务暂无传感器观测记录</td></tr>'
     )
+    v2_meta_html = ""
+    v2_meta_rows: list[list[str]] = []
+    if is_v2:
+        v2_meta_html = (
+            f"<div>任务类型：{summary['mission_kind']}</div>"
+            f"<div>数据源：{summary['data_source']}（SIM 报表闭环，非真实巡检报告）</div>"
+        )
+        v2_meta_rows = [
+            ["任务类型", str(summary["mission_kind"])],
+            ["数据源", f"{summary['data_source']}（SIM 报表闭环，非真实巡检报告）"],
+        ]
+    terminal_note = ""
+    if task.status not in ("SUCCEEDED", "FAILED", "CANCELLED"):
+        terminal_note = (
+            f"<p>任务未终态（{task.status}）：本报告记录生成时刻的事实，不视为任务成功。</p>"
+        )
     document = f"""<!doctype html><html lang='zh-CN'><meta charset='utf-8'>
     <style>body{{font-family:'Noto Sans CJK SC',sans-serif;color:#1f2933;margin:32px}}
     h1{{font-size:24px}} .meta{{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}}
@@ -118,9 +147,10 @@ def generate_report(
     <h1>智能灭火机器人巡检报告</h1><div class='meta'>
     <div>报告编号：{row.report_code}</div><div>任务编号：{task.task_code}</div>
     <div>车辆：{summary["vehicle_id"]}</div><div>地图版本：{task.map_version_snapshot}</div>
-    <div>任务状态：{task.status}</div><div>异常数：{summary["abnormal_total"]}</div></div>
+    <div>任务状态：{task.status}</div><div>异常数：{summary["abnormal_total"]}</div>
+    {v2_meta_html}</div>
     <table><thead><tr><th>观测项</th><th>结果</th><th>数据状态</th><th>值</th></tr></thead>
-    <tbody>{lines}</tbody></table><p>生成时间（UTC）：{summary["generated_at"]}</p></html>"""
+    <tbody>{lines}</tbody></table>{terminal_note}<p>生成时间（UTC）：{summary["generated_at"]}</p></html>"""
     safe_file(html_name).write_text(document, encoding="utf-8")
     pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
     styles = getSampleStyleSheet()
@@ -133,6 +163,7 @@ def generate_report(
         ["地图版本", task.map_version_snapshot],
         ["任务状态", task.status],
         ["异常数", str(summary["abnormal_total"])],
+        *v2_meta_rows,
     ]
     details = [["观测项", "结果", "数据状态", "值"]] + [
         [item.observation_type, item.result, item.data_state, str(item.value_json)]
@@ -183,6 +214,9 @@ def generate_report(
     sheet.append(["车辆", summary["vehicle_id"]])
     sheet.append(["地图版本", task.map_version_snapshot])
     sheet.append(["任务状态", task.status])
+    if is_v2:
+        sheet.append(["任务类型", summary["mission_kind"]])
+        sheet.append(["数据源", f"{summary['data_source']}（SIM 报表闭环，非真实巡检报告）"])
     detail = workbook.create_sheet("观测明细")
     detail.append(["观测项", "结果", "数据状态", "源时间", "接收时间", "值"])
     for item in observations:
