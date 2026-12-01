@@ -195,6 +195,56 @@ async function previewSchedule(): Promise<void> {
   }
 }
 
+// ---------------------------------------------------------------- W5/U19 V2 route preview
+interface V2PreviewResult {
+  cron_expression: string
+  timezone: string
+  occurrences: string[]
+  snapshot: {
+    vehicle_id: string
+    scene_id: string
+    scene_version: number
+    scene_status: string
+    scene_digest: string | null
+    route_id: string
+    route_code: string | null
+    nav_map_code: string | null
+    nav_map_checksum: string | null
+  }
+  planning_reasons: string[]
+  runtime_gates: string[]
+  real_execution: boolean
+  persistable: boolean
+}
+const v2 = reactive({ vehicleId: 'R002', sceneId: '', routeId: '', time: '08:30', frequency: 'DAILY' })
+const v2Busy = ref(false)
+const v2Error = ref('')
+const v2Result = ref<V2PreviewResult | null>(null)
+const v2EnableReason = '未获 U19 迁移授权与定时执行授权；服务端无执行端点（PREVIEW_ONLY 硬约束）'
+async function previewV2(): Promise<void> {
+  v2Error.value = ''
+  v2Busy.value = true
+  try {
+    const { data } = await api.post('/plans/v2-preview', {
+      vehicle_id: v2.vehicleId.trim(),
+      scene_id: v2.sceneId.trim(),
+      route_id: v2.routeId.trim(),
+      schedule: {
+        frequency: v2.frequency,
+        time: /^([01]\d|2[0-3]):[0-5]\d$/.test(v2.time) ? v2.time : '08:30',
+        timezone: 'Asia/Shanghai',
+      },
+      count: 5,
+    })
+    v2Result.value = data
+  } catch (reason) {
+    v2Result.value = null
+    v2Error.value = errorMessage(reason)
+  } finally {
+    v2Busy.value = false
+  }
+}
+
 async function save(): Promise<void> {
   if (busy.value || formBlocker.value) return
   busy.value = true
@@ -496,4 +546,124 @@ onMounted(() => Promise.all([load(), loadOptions(), loadReports()]))
       <p v-else class="form-hint">正在加载…</p>
     </div>
   </div>
+  <!-- W5/U19: V2 路线计划预演（只读；未获迁移授权不持久化、不执行） -->
+  <section class="panel content-card" data-testid="v2-preview-panel">
+    <div class="panel-heading">
+      <h2>V2 路线计划预演（U19 · 仅预演）</h2>
+    </div>
+    <p class="form-hint">
+      只读计算未来触发时间与冻结身份快照：不创建计划、不写数据库、不生成任务/命令；持久化与真实自动执行需 U19
+      迁移与执行授权（未获批准前 persistable=false）。
+    </p>
+    <div class="v2-preview-form">
+      <label
+        >车辆<input v-model="v2.vehicleId" data-testid="v2-vehicle" placeholder="vehicle_id，如 R002"
+      /></label>
+      <label>场景 ID<input v-model="v2.sceneId" data-testid="v2-scene" placeholder="scene_id" /></label>
+      <label>路线 ID<input v-model="v2.routeId" data-testid="v2-route" placeholder="route_id" /></label>
+      <label>时间<input v-model="v2.time" data-testid="v2-time" placeholder="HH:MM" /> </label>
+      <label
+        >频率<select v-model="v2.frequency" data-testid="v2-frequency">
+          <option value="DAILY">每天</option>
+          <option value="WEEKLY">每周</option>
+        </select></label
+      >
+      <button
+        type="button"
+        class="primary"
+        data-testid="v2-preview-go"
+        :disabled="v2Busy || !v2.vehicleId.trim() || !v2.sceneId.trim() || !v2.routeId.trim()"
+        @click="previewV2"
+      >
+        {{ v2Busy ? '计算中…' : '预演未来 5 次' }}
+      </button>
+    </div>
+    <p v-if="v2Error" class="form-hint error" data-testid="v2-preview-error">{{ v2Error }}</p>
+    <template v-if="v2Result">
+      <div class="detail-grid">
+        <dt>触发时间（{{ v2Result.timezone }}）</dt>
+        <dd data-testid="v2-occurrences">
+          <span v-for="t in v2Result.occurrences" :key="t" class="occ">{{ t }}</span>
+        </dd>
+        <dt>冻结快照</dt>
+        <dd data-testid="v2-snapshot">
+          车辆 {{ v2Result.snapshot.vehicle_id }} · 场景 rev {{ v2Result.snapshot.scene_version }} （{{
+            v2Result.snapshot.scene_status
+          }}）· 路线 {{ v2Result.snapshot.route_code || '未匹配' }} · 摘要
+          {{ (v2Result.snapshot.scene_digest || '').slice(0, 8) }} · 校验和
+          {{ v2Result.snapshot.nav_map_checksum || '未登记' }}
+        </dd>
+        <dt>计划期原因</dt>
+        <dd data-testid="v2-reasons">
+          <span v-for="r in v2Result.planning_reasons" :key="r" class="reason">{{ r }}</span>
+          <span v-if="!v2Result.planning_reasons.length" class="ok">无（计划期可判定项通过）</span>
+        </dd>
+        <dt>运行期门禁（执行时判定）</dt>
+        <dd data-testid="v2-gates">{{ v2Result.runtime_gates.join('、') }}</dd>
+        <dt>持久化/执行</dt>
+        <dd>
+          persistable={{ v2Result.persistable }} · real_execution={{ v2Result.real_execution }} ·
+          启用自动执行：<b>未授权</b>
+        </dd>
+      </div>
+      <button type="button" class="primary" disabled data-testid="v2-enable" :title="v2EnableReason">
+        启用自动执行（未授权）
+      </button>
+    </template>
+  </section>
 </template>
+
+<style scoped>
+/* W5/U19 V2 preview panel */
+.v2-preview-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: flex-end;
+  margin: 10px 0;
+}
+.v2-preview-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--yd-text-2);
+}
+.v2-preview-form input,
+.v2-preview-form select {
+  min-height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--yd-border-strong);
+  border-radius: var(--yd-radius-sm);
+  font: inherit;
+}
+.v2-preview-form .primary {
+  min-height: 32px;
+  padding: 0 14px;
+}
+.v2-preview-form .primary:disabled {
+  opacity: 0.6;
+}
+.occ {
+  display: inline-block;
+  margin: 2px 6px 2px 0;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: var(--yd-surface-soft);
+  font-variant-numeric: tabular-nums;
+}
+.reason {
+  display: inline-block;
+  margin: 2px 6px 2px 0;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: var(--yd-danger-soft);
+  color: var(--yd-danger);
+}
+.ok {
+  color: #0f7a4b;
+}
+.form-hint.error {
+  color: var(--yd-danger);
+}
+</style>

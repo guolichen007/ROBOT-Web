@@ -367,6 +367,94 @@ def preview_times(
     }
 
 
+class V2PreviewIn(BaseModel):
+    """W5/U19: V2 路线计划预演（只读；不持久化、不创建计划/任务/命令）。"""
+
+    vehicle_id: str = Field(min_length=1, max_length=64)
+    scene_id: str
+    route_id: str
+    schedule: ScheduleSpec
+    count: int = Field(default=5, ge=1, le=10)
+
+
+# W5/U19: runtime gates cannot be judged at planning time; the preview names them instead of
+# guessing. The executing scheduler (future, authorised) re-checks every one of them.
+V2_RUNTIME_GATES = [
+    "SCENE_LOADED_ON_VEHICLE",
+    "NAV_MAP_IDENTITY_MATCH",
+    "POSE_LIVE",
+    "OPERATION_READINESS",
+    "TASK_CONFLICT",
+    "FIRE_ACTIVE",
+    "MANUAL_CONTROL",
+]
+
+
+@router.post("/v2-preview")
+def v2_preview(
+    payload: V2PreviewIn,
+    db: DbSession,
+    auth: AuthContext = Depends(require_permission("robot.read")),
+) -> dict:
+    """真实本地计算预演：未来触发时间 + 冻结身份快照 + 计划期可判定的拒绝原因。
+    不写任何记录（无计划行/无 occurrence/无 Task/Command/Outbox/MQTT）。持久化需 U19 迁移授权，
+    未获批准前 persistable=false —— 不用 localStorage 冒充服务端闭环。"""
+    from app.modules.scenes.missions import route_reasons
+    from app.modules.scenes.router import _manifest_or_none, _v2
+    from services import contracts_v21 as c
+
+    robot = find_robot(db, payload.vehicle_id, auth)
+    version = _v2(db, payload.scene_id)
+    map_row = db.get(Map, version.map_id)
+    reasons: list[str] = []
+    manifest: dict[str, Any] | None = None
+    if version.status != "PUBLISHED":
+        reasons.append(f"SCENE_{version.status}")
+    else:
+        manifest = _manifest_or_none(db, version)
+        if manifest is None:
+            reasons.append("SCENE_ASSET_MISSING")
+        elif manifest.get("digest_alg") != c.DIGEST_ALG_V2:
+            reasons.append("SCENE_DIGEST_V1_REPUBLISH_REQUIRED")
+    if map_row is None or map_row.site_id != robot.site_id:
+        reasons.append("SCENE_SITE_MISMATCH")
+    route = None
+    if manifest is not None:
+        route = next(
+            (r for r in manifest.get("routes", []) if r["route_id"] == payload.route_id), None
+        )
+    if route is None:
+        reasons.append("ROUTE_NOT_IN_SCENE")
+    else:
+        reasons += route_reasons(
+            route, "SIM_EXECUTOR"
+        )  # executor capability refusal, never ignored
+    if not version.nav_map_checksum:
+        reasons.append("NAV_MAP_CHECKSUM_UNREGISTERED")
+    return {
+        "cron_expression": payload.schedule.cron(),
+        "timezone": payload.schedule.timezone,
+        "occurrences": cron_preview(payload.schedule, payload.count),
+        "snapshot": {
+            "vehicle_id": robot.vehicle_id,
+            "scene_id": version.id,
+            "scene_version": version.revision,
+            "scene_status": version.status,
+            "scene_digest": version.scene_digest,
+            "route_id": payload.route_id,
+            "route_code": route["code"] if route else None,
+            "nav_map_code": manifest["nav_map"]["map_code"]
+            if manifest
+            else (map_row.code if map_row else None),
+            "nav_map_checksum": version.nav_map_checksum,
+        },
+        "planning_reasons": list(dict.fromkeys(reasons)),
+        "runtime_gates": V2_RUNTIME_GATES,
+        "real_execution": False,
+        "persistable": False,  # U19 迁移未获批准：本端点不落库
+    }
+
+
 @router.get("/{plan_id}")
 def plan_detail(
     plan_id: str, db: DbSession, auth: AuthContext = Depends(require_permission("robot.read"))
