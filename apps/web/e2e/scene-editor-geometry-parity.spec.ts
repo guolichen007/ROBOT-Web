@@ -35,7 +35,11 @@ function worldToPixel(wx: number, wy: number, yaw: number): Pt {
   return { x: u / RES, y: H0 - v / RES }
 }
 // image-local pixel -> svg 坐标，仅凭 <image> DOM 属性（x,y,w,h,transform=rotate(a cx cy)）
-function imgPixelToSvg(col: number, row: number, img: { x: number; y: number; w: number; h: number; t: string }): Pt {
+function imgPixelToSvg(
+  col: number,
+  row: number,
+  img: { x: number; y: number; w: number; h: number; t: string },
+): Pt {
   const m = /rotate\((-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\)/.exec(img.t)
   const deg = m ? parseFloat(m[1]) : 0
   const rad = (deg * Math.PI) / 180
@@ -208,7 +212,13 @@ async function expectOverlayOnImage(page: Page, codes: string[], yaw: number): P
 }
 
 // 线性缩放断言：锚点 A 不动，其余点 P' = A + k·(P−A)
-async function assertLinearScale(page: Page, codes: string[], before: Pt[], anchor: Pt, k: number): Promise<Pt[]> {
+async function assertLinearScale(
+  page: Page,
+  codes: string[],
+  before: Pt[],
+  anchor: Pt,
+  k: number,
+): Promise<Pt[]> {
   const after = await Promise.all(codes.map((c) => pointSvg(page, c)))
   before.forEach((p, i) => {
     const expected = { x: anchor.x + k * (p.x - anchor.x), y: anchor.y + k * (p.y - anchor.y) }
