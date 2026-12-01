@@ -63,6 +63,12 @@ export interface RobotState {
   integration?: IntegrationProfile | null
   data_channels?: Record<string, DataChannel>
   sensor_profiles?: SensorProfile[]
+  /** W3 §6.1: server-authoritative threshold hints (strict >; per-channel freshness) */
+  preview_alarms?: {
+    battery?: { code: string | null; basis: string; value?: number | null; unit?: string | null }
+    smoke?: { code: string | null; basis: string; value?: number | null; unit?: string | null }
+    temperature?: { code: string | null; basis: string; value?: number | null; unit?: string | null }
+  }
 }
 
 export type DataSupportState = 'CONNECTED' | 'STALE' | 'NOT_CONNECTED' | 'ERROR' | 'UNSUPPORTED'

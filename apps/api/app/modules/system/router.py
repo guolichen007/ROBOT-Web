@@ -43,6 +43,7 @@ from app.db.models import (
     RobotDataChannel,
     RobotIntegrationProfile,
     RobotSensorProfile,
+    SensorSample,
     Site,
     StreamRegistry,
     Task,
@@ -465,6 +466,28 @@ def monitor_snapshot(
             serialized["support_state"] = effective_channel_state(row, integration, now)
             data_channels[row.channel] = serialized
         state["data_channels"] = data_channels
+        # W3 §6.1: 阈值提示投影（服务端权威阈值；每通道独立时效，心跳不续期旧通道）。
+        # 温度无已验证来源：basis=NO_VERIFIED_SOURCE，不造值。
+        from app.modules.robots.preview_alarms import preview_alarms_for
+
+        smoke_sem = state["measurement_semantics"]["smoke"]
+        latest_smoke = None
+        if data_channels.get("sensor"):
+            sample = db.scalar(
+                select(SensorSample)
+                .where(SensorSample.robot_id == robot.id)
+                .order_by(SensorSample.server_received_at.desc())
+                .limit(1)
+            )
+            latest_smoke = sample.smoke if sample else None
+        state["preview_alarms"] = preview_alarms_for(
+            battery=robot.battery,
+            battery_channel=data_channels.get("battery"),
+            smoke=latest_smoke,
+            smoke_unit=smoke_sem["unit"],
+            smoke_unit_verified=smoke_sem["unit_verified"],
+            smoke_channel=data_channels.get("sensor"),
+        )
         state["sensor_profiles"] = [
             serialize_model(row)
             for row in db.scalars(
