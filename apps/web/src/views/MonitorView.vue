@@ -18,6 +18,7 @@ import {
 import { intentKey, keyFor, settle } from '@/lib/mission-intent'
 import { useConsoleScene } from '@/composables/useConsoleScene'
 import SituationBanner from '@/components/monitor/SituationBanner.vue'
+import VoiceStatusChip from '@/components/monitor/VoiceStatusChip.vue'
 import MapSelectionBar from '@/components/monitor/MapSelectionBar.vue'
 import VideoSurveillancePanel from '@/components/monitor/VideoSurveillancePanel.vue'
 import VehicleAgentControls from '@/components/monitor/VehicleAgentControls.vue'
@@ -34,6 +35,7 @@ import DeviceSnapshot from '@/components/monitor/DeviceSnapshot.vue'
 import ProgressRingGate4 from '@/components/monitor/ProgressRingGate4.vue'
 import { usePrimaryAlarm } from '@/composables/usePrimaryAlarm'
 import { useVehicleOperationState } from '@/composables/useVehicleOperationState'
+import { useVoiceAnnouncer } from '@/composables/useVoiceAnnouncer'
 import { useAuthStore } from '@/stores/auth'
 import { useMonitorStore } from '@/stores/monitor'
 import { api, errorMessage } from '@/lib/api'
@@ -255,6 +257,27 @@ const selectedPreset = computed(() =>
   ),
 )
 const activeTask = computed(() => monitor.activeTask)
+// W2-V: 语音投影输入只来自任务反馈（车端实播待合同；浏览器试听带非执行标记）。
+// 必须放在 activeTask 定义之后：announcer 的 immediate watch 会在 setup 中立即求值。
+const voiceInput = computed(() => {
+  const t = sceneTask.value
+  if (!t || !sceneView.value) return null
+  const p = (t.parameters_json ?? {}) as {
+    mission_id?: string
+    mission_kind?: MissionKind
+    v21?: { waypoint_index?: number | null; goal_id?: string | null }
+  }
+  return {
+    vehicleId: sceneView.value.vehicle_id,
+    bootId: robot.value?.boot_id ?? null,
+    missionId: p.mission_id ?? null,
+    missionKind: p.mission_kind ?? null,
+    phase: (t as { phase?: string }).phase ?? null,
+    goalEpoch: p.v21?.waypoint_index != null ? String(p.v21.waypoint_index) : (p.v21?.goal_id ?? null),
+    safetyEvent: null, // 现场安全/急停播报仅在真实车载合同存在后启用
+  }
+})
+const announcer = useVoiceAnnouncer(() => voiceInput.value)
 const {
   state: vehicleState,
   atWaitingArea,
@@ -988,6 +1011,12 @@ onUnmounted(() => {
           :link-lost="robot?.online_state !== 'ONLINE'"
           @cancel="cancelSceneTask"
           @dispose="disposeSceneTask"
+        />
+        <VoiceStatusChip
+          v-if="mapKind === 'scene'"
+          :code="announcer.decision.value?.code ?? null"
+          :phase="sceneTask?.phase ?? null"
+          @audition="announcer.audition"
         />
         <ScenePatrolDialog
           v-if="patrolDialogOpen && sceneView?.scene && robot"

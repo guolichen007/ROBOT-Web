@@ -41,6 +41,22 @@ const REVIEW: Record<string, string> = {
 }
 const params = computed(() => (props.task.parameters_json || {}) as Record<string, unknown>)
 const v21 = computed(() => (params.value.v21 || {}) as Record<string, unknown>)
+// W2 §4.1: 业务策略由服务端按 mission_kind 固定（mission_view.mission_policy 权威投影）；
+// 此处仅为展示映射，前端不发送 policy，也不能凭展示修改服务端语义。
+const POLICY_BY_KIND: Record<string, string> = {
+  PATROL: 'FOLLOW_ROUTE_STOP',
+  NAVIGATE_TO_POINT: 'GOAL_NAV_AVOID',
+  RETURN_HOME: 'RETURN_ROUTE_STOP',
+}
+const POLICY_LABEL: Record<string, string> = {
+  FOLLOW_ROUTE_STOP: '固定路线 · 遇障刹停等待（不绕行）',
+  GOAL_NAV_AVOID: '目标导航 · 合规避障重规划',
+  RETURN_ROUTE_STOP: '返航 · 验证线路停障',
+}
+const policyLabel = computed(() => {
+  const pol = POLICY_BY_KIND[String(params.value.mission_kind)]
+  return pol ? POLICY_LABEL[pol] : null
+})
 const review = computed(() => (params.value.review || null) as Record<string, unknown> | null)
 const inReview = computed(() => props.task.status === 'NEEDS_REVIEW')
 const phaseLabel = computed(() => {
@@ -71,6 +87,7 @@ function submitDispose() {
       STATUS[task.status] || task.status
     }}</span>
     <span v-if="phaseLabel" class="phase" data-testid="scene-mission-phase">{{ phaseLabel }}</span>
+    <span v-if="policyLabel" data-testid="scene-mission-policy">策略：{{ policyLabel }}</span>
     <span v-if="lastConfirm && (inReview || task.phase === 'SUCCEEDED_UNCONFIRMED')" class="phase"
       >未确认原因：{{ lastConfirm }}</span
     >

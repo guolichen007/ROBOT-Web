@@ -65,6 +65,14 @@ KIND_ACTION = {
 }
 MISSION_TTL_S = 120
 UUID = r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+# W2 §4.1: the business policy is FIXED server-side per mission kind and can never be overridden
+# by the client. This is a PLATFORM PROJECTION (display/admission semantics), not a frozen wire
+# field and not a control command: the frontend must never send a policy value as an input.
+MISSION_POLICY = {
+    "PATROL": "FOLLOW_ROUTE_STOP",  # 固定路线刹停等待，不绕行
+    "NAVIGATE_TO_POINT": "GOAL_NAV_AVOID",  # 合规规划器在允许区域重规划；不可达则等待/失败
+    "RETURN_HOME": "RETURN_ROUTE_STOP",  # 预先验证返航线路，停障不绕行
+}
 
 
 def _active_task(db, robot: Robot) -> Task | None:
@@ -544,6 +552,8 @@ def mission_view(db, task: Task, robot: Robot) -> dict[str, Any]:
         "phase": task.phase,
         "progress": task.progress,
         "mission_request": p["request"],
+        # W2 §4.1: server-fixed business policy (projection only; never a client-controlled input)
+        "mission_policy": MISSION_POLICY.get(p["request"].get("mission_kind")),
         "state": v21,
         "confirm_code": p.get("confirm_code"),
         "rejected": p.get("rejected", {}),

@@ -230,6 +230,8 @@ def test_patrol_navigate_home_freeze_targets_from_the_manifest(client, auth, sim
     assert c.status_code == 200 and c.json()["status"] == "QUEUED"
     m = client.get(f"/api/v1/scenes/sim-missions/{req['mission_id']}", headers=auth).json()
     assert m["cancel_requested_at"] and m["status"] == "QUEUED" and m["executor"] == "SIM_EXECUTOR"
+    # W2 §4.1: policy is a fixed server projection per kind (never a client-controlled input)
+    assert m["mission_policy"] == "FOLLOW_ROUTE_STOP"
     with SessionLocal.begin() as db:
         db.scalar(select(Task).where(Task.id == r.json()["task_id"])).status = "CANCELLED"
     assert (
@@ -241,6 +243,10 @@ def test_patrol_navigate_home_freeze_targets_from_the_manifest(client, auth, sim
     # RETURN_HOME targets exactly the scene's HOME (pose included)
     r = _mission(client, auth, sid, "RETURN_HOME")
     assert r.status_code == 201, r.text
+    mh = client.get(
+        f"/api/v1/scenes/sim-missions/{r.json()['mission_request']['mission_id']}", headers=auth
+    ).json()
+    assert mh["mission_policy"] == "RETURN_ROUTE_STOP"
     target = r.json()["mission_request"]["target"]
     manifest = client.get(f"/api/v1/scenes/{sid}/manifest", headers=auth).json()["manifest"]
     home = next(p for p in manifest["points"] if p["kind"] == "RETURN_HOME")
@@ -254,6 +260,10 @@ def test_patrol_navigate_home_freeze_targets_from_the_manifest(client, auth, sim
     r = _mission(client, auth, sid, "NAVIGATE_TO_POINT", point_id=p2["point_id"])
     assert r.status_code == 201, r.text
     assert r.json()["mission_request"]["target"]["point_id"] == p2["point_id"]
+    mn = client.get(
+        f"/api/v1/scenes/sim-missions/{r.json()['mission_request']['mission_id']}", headers=auth
+    ).json()
+    assert mn["mission_policy"] == "GOAL_NAV_AVOID"
     with SessionLocal.begin() as db:
         db.scalar(select(Task).where(Task.id == r.json()["task_id"])).status = "FAILED"
     stranger = _mission(client, auth, sid, "NAVIGATE_TO_POINT", point_id=str(uuid4()))
