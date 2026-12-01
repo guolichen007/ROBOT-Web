@@ -136,6 +136,134 @@ export function makePose(x: number, y: number, yaw: number): Pose {
   return { x, y, yaw: normalizeYaw(yaw), frame_id: 'map' }
 }
 
+// ---------------------------------------------------------------- polygon geometry (W1 §5.2)
+const EPS = 1e-9
+
+/** Signed shoelace area (positive = CCW in world frame; screen y-flip is a rendering concern). */
+export function polygonArea(poly: readonly XY[]): number {
+  let sum = 0
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i]
+    const b = poly[(i + 1) % poly.length]
+    sum += a.x * b.y - b.x * a.y
+  }
+  return sum / 2
+}
+
+function cross(ax: number, ay: number, bx: number, by: number): number {
+  return ax * by - ay * bx
+}
+
+/** Proper segment crossing OR collinear overlap (>0 length) — used for ring validation. */
+function segmentsCross(a: XY, b: XY, c: XY, d: XY): boolean {
+  const o1 = cross(b.x - a.x, b.y - a.y, c.x - a.x, c.y - a.y)
+  const o2 = cross(b.x - a.x, b.y - a.y, d.x - a.x, d.y - a.y)
+  const o3 = cross(d.x - c.x, d.y - c.y, a.x - c.x, a.y - c.y)
+  const o4 = cross(d.x - c.x, d.y - c.y, b.x - c.x, b.y - c.y)
+  if (o1 * o2 < -EPS && o3 * o4 < -EPS) return true
+  // collinear touching overlap
+  if (Math.abs(o1) <= EPS && Math.abs(o2) <= EPS) {
+    const abx = b.x - a.x
+    const aby = b.y - a.y
+    const len2 = abx * abx + aby * aby
+    const tc = len2 > 0 ? ((c.x - a.x) * abx + (c.y - a.y) * aby) / len2 : 0
+    const td = len2 > 0 ? ((d.x - a.x) * abx + (d.y - a.y) * aby) / len2 : 0
+    if (Math.max(0, Math.min(tc, td)) < Math.min(1, Math.max(tc, td)) - EPS) return true
+  }
+  return false
+}
+
+/**
+ * W1 §5.2: strict ring validation — non-finite / out-of-range coordinates, ≥3 vertices,
+ * no duplicate vertices, no self-intersection (proper crossing or collinear overlap between
+ * non-adjacent edges), non-zero area. Throws SceneEditError; never silently repairs data.
+ */
+export function validatePolygonRing(poly: readonly XY[], ref = 'polygon'): void {
+  if (poly.length < 3) throw new SceneEditError('POLYGON_TOO_FEW_VERTICES', `${ref}:${poly.length}`)
+  for (const v of poly) makePose(v.x, v.y, 0)
+  for (let i = 0; i < poly.length; i++) {
+    for (let j = i + 1; j < poly.length; j++) {
+      const a = poly[i]
+      const b = poly[j]
+      if (Math.abs(a.x - b.x) <= EPS && Math.abs(a.y - b.y) <= EPS) {
+        throw new SceneEditError('POLYGON_DUPLICATE_VERTEX', `${ref}:${i},${j}`)
+      }
+    }
+  }
+  const n = poly.length
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      if (j === i + 1 || (i === 0 && j === n - 1)) continue // adjacent edges share an endpoint
+      if (segmentsCross(poly[i], poly[(i + 1) % n], poly[j], poly[(j + 1) % n])) {
+        throw new SceneEditError('POLYGON_SELF_INTERSECTION', ref)
+      }
+    }
+  }
+  if (Math.abs(polygonArea(poly)) <= EPS) throw new SceneEditError('POLYGON_ZERO_AREA', ref)
+}
+
+/**
+ * W1 §5.2: rectangle corners from center + yaw + length + width.
+ * Local x runs along the slot heading (length), local y is lateral (width).
+ * Positive finite inputs required; degenerate input throws instead of drawing a line.
+ */
+export function rectangleCorners(cx: number, cy: number, yaw: number, length: number, width: number): XY[] {
+  for (const [name, v] of [
+    ['length', length],
+    ['width', width],
+  ] as const) {
+    if (!Number.isFinite(v) || v <= 0) throw new SceneEditError('RECTANGLE_SIZE_INVALID', name)
+  }
+  makePose(cx, cy, yaw)
+  const c = Math.cos(yaw)
+  const s = Math.sin(yaw)
+  return [
+    [-length / 2, -width / 2],
+    [length / 2, -width / 2],
+    [length / 2, width / 2],
+    [-length / 2, width / 2],
+  ].map(([u, v]) => ({ x: cx + c * u - s * v, y: cy + s * u + c * v }))
+}
+
+/** W1: smallest unused numbered code (`S-01`, `S-02`, …); never length+1 (deletion reuse-safe). */
+export function nextFreeCode(existing: readonly string[], prefix: string, pad = 2): string {
+  const used = new Set(existing)
+  for (let i = 1; ; i++) {
+    const candidate = `${prefix}-${String(i).padStart(pad, '0')}`
+    if (!used.has(candidate)) return candidate
+  }
+}
+
+/**
+ * W1 §5.2: recognises a 4-vertex rectangle (right angles, equal opposite sides, within eps)
+ * and returns its length (along the first edge) / width (perpendicular) / heading (first-edge
+ * direction, normalised). Returns null for arbitrary polygons — the editor then shows vertex
+ * editing only, and never coerces the shape into a rectangle.
+ */
+export function detectRectangle(
+  poly: readonly XY[],
+  eps = 1e-6,
+): { length: number; width: number; yaw: number } | null {
+  if (poly.length !== 4) return null
+  const d = (a: XY, b: XY) => Math.hypot(b.x - a.x, b.y - a.y)
+  const lens = [d(poly[0], poly[1]), d(poly[1], poly[2]), d(poly[2], poly[3]), d(poly[3], poly[0])]
+  if (
+    Math.abs(lens[0] - lens[2]) > eps * Math.max(1, lens[0]) ||
+    Math.abs(lens[1] - lens[3]) > eps * Math.max(1, lens[1])
+  ) {
+    return null
+  }
+  const dot = (a: XY, b: XY, c: XY) => (b.x - a.x) * (c.x - b.x) + (b.y - a.y) * (c.y - b.y)
+  if (Math.abs(dot(poly[0], poly[1], poly[2])) > eps * Math.max(1, lens[0] * lens[1])) return null
+  const len = Math.max(lens[0], lens[1])
+  const wid = Math.min(lens[0], lens[1])
+  const yaw =
+    lens[0] >= lens[1]
+      ? Math.atan2(poly[1].y - poly[0].y, poly[1].x - poly[0].x)
+      : Math.atan2(poly[2].y - poly[1].y, poly[2].x - poly[1].x)
+  return { length: len, width: wid, yaw: normalizeYaw(yaw) }
+}
+
 function checkCode(code: string): void {
   if (!CODE.test(code)) throw new SceneEditError('CODE_INVALID', code)
 }
@@ -294,11 +422,12 @@ export class SceneEditor {
   // ------------------------------------------------------------------ slots
   addSlot(code: string, polygon: XY[], center: Pose): string {
     checkCode(code)
-    if (polygon.length < 3) throw new SceneEditError('POLYGON_TOO_FEW_VERTICES', String(polygon.length))
     const poly = polygon.map((v) => {
       const p = makePose(v.x, v.y, 0)
       return { x: p.x, y: p.y }
     })
+    // W1: strict geometry, never silently repaired (self-intersection / dup vertex / zero area)
+    validatePolygonRing(poly, code)
     const id = newUuid()
     this.mutate((s) => {
       if (s.parking_slots.some((x) => x.code === code)) throw new SceneEditError('DUPLICATE_SLOT_CODE', code)
@@ -313,6 +442,74 @@ export class SceneEditor {
     return id
   }
 
+  /**
+   * W1 §5.2: one atomic mutate + validate + update of polygon / center / yaw / enabled / code.
+   * A rename synchronises every point's local `parking_slot_code` in the same undo step, so an
+   * associated point can never be silently orphaned (K02). The stable slot_id never changes.
+   */
+  updateSlot(
+    id: string,
+    patch: {
+      code?: string
+      polygon?: XY[]
+      x?: number
+      y?: number
+      yaw?: number
+      enabled?: boolean
+    },
+  ): void {
+    if (patch.code !== undefined) checkCode(patch.code)
+    if (patch.polygon !== undefined) validatePolygonRing(patch.polygon, patch.code ?? 'slot')
+    this.mutate((s) => {
+      const slot = s.parking_slots.find((x) => x.slot_id === id)
+      if (!slot) throw new SceneEditError('SLOT_NOT_FOUND', id)
+      if (patch.code !== undefined && patch.code !== slot.code) {
+        if (s.parking_slots.some((x) => x.code === patch.code)) {
+          throw new SceneEditError('DUPLICATE_SLOT_CODE', patch.code)
+        }
+        const oldCode = slot.code
+        slot.code = patch.code
+        // atomic rename: every local code reference moves with it (K02)
+        for (const p of s.points) {
+          if (p.parking_slot_code === oldCode) p.parking_slot_code = patch.code
+        }
+      }
+      if (patch.polygon !== undefined) {
+        slot.polygon = patch.polygon.map((v) => {
+          const p = makePose(v.x, v.y, 0)
+          return { x: p.x, y: p.y }
+        })
+      }
+      slot.center = makePose(patch.x ?? slot.center.x, patch.y ?? slot.center.y, patch.yaw ?? slot.center.yaw)
+      if (patch.enabled !== undefined) slot.enabled = patch.enabled
+    })
+  }
+
+  /** Whole-slot drag (translate polygon AND center) — one undo step, geometry re-validated. */
+  moveSlot(id: string, dx: number, dy: number): void {
+    const slot = this.state.parking_slots.find((x) => x.slot_id === id)
+    if (!slot) throw new SceneEditError('SLOT_NOT_FOUND', id)
+    this.updateSlot(id, {
+      polygon: slot.polygon.map((v) => ({ x: v.x + dx, y: v.y + dy })),
+      x: slot.center.x + dx,
+      y: slot.center.y + dy,
+    })
+  }
+
+  /** Whole-slot rotation about its centre (polygon AND center yaw together, §5.2). */
+  rotateSlot(id: string, yaw: number): void {
+    const slot = this.state.parking_slots.find((x) => x.slot_id === id)
+    if (!slot) throw new SceneEditError('SLOT_NOT_FOUND', id)
+    const a = normalizeYaw(yaw - slot.center.yaw)
+    const c = Math.cos(a)
+    const s = Math.sin(a)
+    const rot = (p: XY): XY => ({
+      x: slot.center.x + c * (p.x - slot.center.x) - s * (p.y - slot.center.y),
+      y: slot.center.y + s * (p.x - slot.center.x) + c * (p.y - slot.center.y),
+    })
+    this.updateSlot(id, { polygon: slot.polygon.map(rot), yaw: normalizeYaw(yaw) })
+  }
+
   deleteSlot(id: string): void {
     this.mutate((s) => {
       const slot = s.parking_slots.find((x) => x.slot_id === id)
@@ -321,6 +518,21 @@ export class SceneEditor {
       if (user) throw new SceneEditError('SLOT_IN_USE', user.code)
       s.parking_slots = s.parking_slots.filter((x) => x.slot_id !== id)
     })
+  }
+
+  /** W1: auto-numbering from the smallest free code — deletion never causes a code collision. */
+  nextSlotCode(prefix = 'S'): string {
+    return nextFreeCode(
+      this.state.parking_slots.map((x) => x.code),
+      prefix,
+    )
+  }
+
+  /** W1 §5.3: the same-version points associated with a slot (INSPECTION / FIRE_OPERATION …). */
+  pointsOfSlot(slotId: string): ScenePoint[] {
+    const slot = this.state.parking_slots.find((x) => x.slot_id === slotId)
+    if (!slot) return []
+    return this.state.points.filter((p) => p.parking_slot_code === slot.code)
   }
 
   // ------------------------------------------------------------------ routes
@@ -534,8 +746,20 @@ export class SceneEditor {
         if (!corridorIds.has(ref))
           issues.push({ code: 'ROUTE_CORRIDOR_REF_MISSING', ref: r.code, level: 'error' })
     }
-    if (!s.points.some((p) => p.kind === 'RETURN_HOME'))
+    const homePoints = s.points.filter((p) => p.kind === 'RETURN_HOME')
+    if (homePoints.length === 0)
       issues.push({ code: 'RETURN_HOME_POINT_MISSING', ref: 'points', level: 'error' })
+    // W1 §5.2: drafts may hold 0/many HOME for repair, but the hint must be explicit —
+    // the SERVER refuses a publish with 0 (MISSING) or >1 (AMBIGUOUS) HOME points.
+    if (homePoints.length > 1)
+      issues.push({ code: 'RETURN_HOME_POINT_AMBIGUOUS', ref: 'points', level: 'error' })
+    for (const slot of s.parking_slots) {
+      try {
+        validatePolygonRing(slot.polygon, slot.code)
+      } catch (err) {
+        if (err instanceof SceneEditError) issues.push({ code: err.code, ref: slot.code, level: 'error' })
+      }
+    }
     if (!s.nav_map.map_checksum)
       issues.push({ code: 'NAV_MAP_IDENTITY_INCOMPLETE', ref: 'nav_map', level: 'error' })
     issues.push({ code: 'TRAVERSABILITY_PENDING_VERIFICATION', ref: 'validation', level: 'warning' })

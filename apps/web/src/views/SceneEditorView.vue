@@ -280,10 +280,43 @@
               以选中点建车位
             </button>
           </div>
-          <div v-for="x in editor.scene.parking_slots" :key="x.slot_id" class="se-item static">
-            {{ x.code }}
-            <button type="button" class="link" @click="act(() => editor!.deleteSlot(x.slot_id))">删除</button>
+          <div class="se-tools-line">
+            <button
+              type="button"
+              :class="{ active: slotTool === 'rect' }"
+              data-testid="se-slot-tool-rect"
+              @click="setSlotTool('rect')"
+            >
+              绘制矩形车位
+            </button>
+            <button
+              type="button"
+              :class="{ active: slotTool === 'poly' }"
+              data-testid="se-slot-tool-poly"
+              @click="setSlotTool('poly')"
+            >
+              手绘多边形车位
+            </button>
           </div>
+          <p v-if="slotTool" class="se-meta" data-testid="se-slot-tool-hint">
+            {{
+              slotTool === 'rect'
+                ? '在画布上按住并拖动绘制矩形（默认轴对齐，画好后可用旋转手柄或属性面板调整朝向）'
+                : '单击画布依次添加顶点，双击或回车完成（≥3 顶点），Esc 取消'
+            }}
+          </p>
+          <button
+            v-for="x in editor.scene.parking_slots"
+            :key="x.slot_id"
+            type="button"
+            class="se-item"
+            :class="{ selected: x.slot_id === selectedSlotId }"
+            :data-testid="`se-slot-item-${x.code}`"
+            @click="selectedSlotId = x.slot_id"
+          >
+            <span>{{ x.code }}<i v-if="!x.enabled" class="se-meta">· 已停用</i></span>
+            <span class="num">{{ x.polygon.length }} 顶点</span>
+          </button>
         </div>
         <div class="se-group">
           <div class="se-group-head">
@@ -405,6 +438,59 @@
               <path d="M0,0 L10,5 L0,10 z" class="se-arrow" />
             </marker>
           </defs>
+          <g v-if="drawSlotPreview" class="se-slot-g preview" data-testid="se-slot-draw-preview">
+            <polygon :points="drawSlotPreview" class="se-slot" />
+          </g>
+          <g v-if="polySlotPreview.length" class="se-slot-g preview" data-testid="se-slot-poly-preview">
+            <polyline :points="polySlotPreview" class="se-slot-polyline" />
+            <circle
+              v-for="(v, i) in polySlotPoints"
+              :key="i"
+              :cx="scr(v).x"
+              :cy="scr(v).y"
+              r="4"
+              class="se-slot-vertex"
+            />
+          </g>
+          <g
+            v-for="x in editor.scene.parking_slots"
+            :key="x.slot_id"
+            class="se-slot-g"
+            :class="{ dragging: x.slot_id === slotDragId }"
+          >
+            <polygon
+              :points="slotScreenPoints(x)"
+              class="se-slot"
+              :class="{ selected: x.slot_id === selectedSlotId, disabled: !x.enabled }"
+              :data-testid="`se-slot-${x.code}`"
+              role="button"
+              :tabindex="editor.scene.status === 'DRAFT' ? 0 : undefined"
+              :aria-label="`车位 ${x.code}`"
+              @pointerdown.stop="startSlotDrag(x.slot_id)"
+              @click.stop="selectedSlotId = x.slot_id"
+              @keydown.enter.prevent="selectedSlotId = x.slot_id"
+            />
+            <text
+              :x="scr(x.center).x"
+              :y="scr(x.center).y - 6"
+              text-anchor="middle"
+              class="se-slot-label"
+              data-testid="se-slot-label"
+            >
+              {{ x.code }}
+            </text>
+            <g
+              v-if="x.slot_id === selectedSlotId && editor.scene.status === 'DRAFT'"
+              :transform="`translate(${scr(x.center).x},${scr(x.center).y})`"
+            >
+              <circle
+                r="6"
+                class="se-rotate"
+                :data-testid="`se-slot-rotate-${x.code}`"
+                @pointerdown.stop="startSlotRotate(x.slot_id)"
+              />
+            </g>
+          </g>
           <g
             v-for="p in editor.scene.points"
             :key="p.point_id"
@@ -450,7 +536,143 @@
       </div>
 
       <aside class="se-inspector" aria-label="属性检查器" data-testid="se-inspector">
-        <template v-if="selected">
+        <template v-if="selectedSlot">
+          <h2>车位 {{ selectedSlot.code }}</h2>
+          <label
+            >编号<input
+              :value="selectedSlot.code"
+              data-testid="se-slot-code"
+              @change="
+                act(() =>
+                  editor!.updateSlot(selectedSlot!.slot_id, {
+                    code: ($event.target as HTMLInputElement).value.trim(),
+                  }),
+                )
+              "
+          /></label>
+          <label class="se-meta"
+            ><span
+              ><input
+                type="checkbox"
+                :checked="selectedSlot.enabled"
+                data-testid="se-slot-enabled"
+                @change="
+                  act(() =>
+                    editor!.updateSlot(selectedSlot!.slot_id, {
+                      enabled: ($event.target as HTMLInputElement).checked,
+                    }),
+                  )
+                "
+              />启用（停用后历史引用保留，但不可作为任务目标）</span
+            ></label
+          >
+          <label
+            >中心 X（米）<input
+              type="number"
+              step="0.01"
+              :value="selectedSlot.center.x"
+              data-testid="se-slot-cx"
+              @change="
+                commitSlotNumber(
+                  $event,
+                  (v) => ({ x: v }),
+                  () => String(selectedSlot!.center.x),
+                )
+              "
+          /></label>
+          <label
+            >中心 Y（米）<input
+              type="number"
+              step="0.01"
+              :value="selectedSlot.center.y"
+              data-testid="se-slot-cy"
+              @change="
+                commitSlotNumber(
+                  $event,
+                  (v) => ({ y: v }),
+                  () => String(selectedSlot!.center.y),
+                )
+              "
+          /></label>
+          <label
+            >朝向 yaw（度）<input
+              type="number"
+              step="1"
+              :value="((selectedSlot.center.yaw * 180) / Math.PI).toFixed(1)"
+              data-testid="se-slot-yaw"
+              @change="
+                commitSlotNumber(
+                  $event,
+                  (v) => ({ yaw: (v * Math.PI) / 180 }),
+                  () => ((selectedSlot!.center.yaw * 180) / Math.PI).toFixed(1),
+                )
+              "
+          /></label>
+          <p v-if="slotRect" class="se-meta" data-testid="se-slot-rect-size">
+            识别为矩形 · 长 {{ slotRect.length.toFixed(2) }} m × 宽 {{ slotRect.width.toFixed(2) }} m
+          </p>
+          <p v-else class="se-meta">
+            任意多边形（{{ selectedSlot.polygon.length }} 顶点）；修改顶点坐标即可调整形状
+          </p>
+          <div class="se-slot-vertices" data-testid="se-slot-vertices">
+            <div v-for="(v, i) in selectedSlot.polygon" :key="i" class="se-slot-vertex-row">
+              <span class="num">V{{ i + 1 }}</span>
+              <input
+                type="number"
+                step="0.01"
+                :value="v.x"
+                :aria-label="`顶点${i + 1} X`"
+                @change="
+                  act(() => {
+                    const poly = selectedSlot!.polygon.map((q, k) =>
+                      k === i ? { x: Number(($event.target as HTMLInputElement).value), y: q.y } : { ...q },
+                    )
+                    editor!.updateSlot(selectedSlot!.slot_id, { polygon: poly })
+                  })
+                "
+              />
+              <input
+                type="number"
+                step="0.01"
+                :value="v.y"
+                :aria-label="`顶点${i + 1} Y`"
+                @change="
+                  act(() => {
+                    const poly = selectedSlot!.polygon.map((q, k) =>
+                      k === i ? { x: q.x, y: Number(($event.target as HTMLInputElement).value) } : { ...q },
+                    )
+                    editor!.updateSlot(selectedSlot!.slot_id, { polygon: poly })
+                  })
+                "
+              />
+            </div>
+          </div>
+          <p class="se-meta">
+            拖动多边形整体移动；中心手柄旋转（多边形与朝向一起转）；顶点精确输入走同一命令栈（一次撤销一步）。
+          </p>
+          <p class="se-meta" data-testid="se-slot-assoc">
+            关联点位：{{
+              editor
+                .pointsOfSlot(selectedSlot.slot_id)
+                .map((p) => `${p.code}(${kindLabel[p.kind]})`)
+                .join('、') || '未配置检测/作业点（在运行地图上该车位不可作为导航目标）'
+            }}
+          </p>
+          <button
+            type="button"
+            class="danger"
+            data-testid="se-slot-delete"
+            @click="
+              act(() => {
+                editor!.deleteSlot(selectedSlot!.slot_id)
+                selectedSlotId = null
+              })
+            "
+          >
+            删除车位
+          </button>
+        </template>
+        <template v-else-if="selected">
           <h2>{{ kindLabel[selected.kind] }}</h2>
           <label
             >编号<input
@@ -610,9 +832,12 @@ import {
 } from '@/lib/nav-map'
 import {
   SceneEditor,
+  detectRectangle,
   makePose,
   newSceneId,
+  rectangleCorners,
   type Issue,
+  type ParkingSlot,
   type PointKind,
   type ScenePoint,
 } from '@/lib/scene-editor'
@@ -736,11 +961,20 @@ const addKind = ref<PointKind | null>(null)
 const dragId = ref<string | null>(null)
 const dragPos = ref<Point | null>(null)
 const cursor = ref<Point | null>(null)
+// ---------------------------------------------------------------- W1 slot editing state
+const selectedSlotId = ref<string | null>(null)
+const slotTool = ref<'rect' | 'poly' | null>(null)
+const slotDragId = ref<string | null>(null)
+const slotDragPos = ref<Point | null>(null)
+const slotDragOrigin = ref<Point>({ x: 0, y: 0 })
+const slotRotateId = ref<string | null>(null)
+const slotRotatePreview = ref<number | null>(null)
+const drawSlot = ref<{ p0: Point; p1: Point } | null>(null)
+const polySlotPoints = ref<Point[]>([])
 const canvasHost = ref<HTMLElement | null>(null)
 const vp = reactive({ width: 800, height: 560 })
 const adapter = new MapAdapter({ width_m: 1, height_m: 1, origin_x: 0, origin_y: 0, rotation_rad: 0 }, vp)
 let observer: ResizeObserver | null = null
-let seq = 1
 
 function act(fn: () => void): boolean {
   let ok = true
@@ -772,6 +1006,32 @@ const groups = computed(() => {
 })
 const selected = computed<ScenePoint | undefined>(() =>
   editor.value?.scene.points.find((p) => p.point_id === selectedId.value),
+)
+// ---------------------------------------------------------------- W1 slot computed
+const selectedSlot = computed<ParkingSlot | undefined>(() =>
+  editor.value?.scene.parking_slots.find((x) => x.slot_id === selectedSlotId.value),
+)
+const slotRect = computed(() => (selectedSlot.value ? detectRectangle(selectedSlot.value.polygon) : null))
+/** slot polygon -> SVG points string through the SAME world->screen transform as everything else */
+function slotScreenPoints(x: ParkingSlot): string {
+  return x.polygon.map((v) => `${scr(v).x},${scr(v).y}`).join(' ')
+}
+function slotScreenPointsPreview(poly: Point[]): string {
+  return poly.map((v) => `${scr(v).x},${scr(v).y}`).join(' ')
+}
+const drawSlotPreview = computed<string | null>(() => {
+  const d = drawSlot.value
+  if (!d) return null
+  const dx = Math.abs(d.p1.x - d.p0.x)
+  const dy = Math.abs(d.p1.y - d.p0.y)
+  if (dx < 0.005 || dy < 0.005) return null
+  const corners = rectangleCorners((d.p0.x + d.p1.x) / 2, (d.p0.y + d.p1.y) / 2, 0, dx, dy)
+  return slotScreenPointsPreview(corners)
+})
+const polySlotPreview = computed<string>(() =>
+  polySlotPoints.value.length
+    ? slotScreenPointsPreview([...polySlotPoints.value, polySlotPoints.value[0]])
+    : '',
 )
 // 默认巡检路线只取巡检点；返航/等待/过渡点不得被自动并入巡检路线
 const routeCandidates = computed(
@@ -838,6 +1098,12 @@ let pan: { x: number; y: number; moved: boolean } | null = null
 let suppressClick = false
 function startPan(e: PointerEvent): void {
   if (addKind.value || dragId.value || e.button !== 0) return
+  // W1: the rectangle tool draws instead of panning; polygon tool pans normally and adds vertices on click
+  if (slotTool.value === 'rect' && editor.value?.scene.status === 'DRAFT') {
+    const at = eventWorld(e)
+    drawSlot.value = { p0: at, p1: at }
+    return
+  }
   const at = svgXY(e)
   pan = { x: at.x, y: at.y, moved: false }
 }
@@ -903,12 +1169,30 @@ function onMove(e: PointerEvent): void {
     }
   }
   cursor.value = eventWorld(e)
+  if (drawSlot.value) {
+    drawSlot.value = { p0: drawSlot.value.p0, p1: cursor.value }
+    return
+  }
   if (rotateId.value) {
     const p = editor.value?.scene.points.find((q) => q.point_id === rotateId.value)
     if (p) rotatePreview.value = Math.atan2(cursor.value.y - p.pose.y, cursor.value.x - p.pose.x)
     return
   }
   if (dragId.value) dragPos.value = { x: round(cursor.value.x), y: round(cursor.value.y) }
+  if (slotRotateId.value) {
+    const s = editor.value?.scene.parking_slots.find((q) => q.slot_id === slotRotateId.value)
+    if (s) slotRotatePreview.value = Math.atan2(cursor.value.y - s.center.y, cursor.value.x - s.center.x)
+    return
+  }
+  if (slotDragId.value) {
+    const s = editor.value?.scene.parking_slots.find((q) => q.slot_id === slotDragId.value)
+    if (s) {
+      slotDragPos.value = {
+        x: round(s.center.x + cursor.value.x - slotDragOrigin.value.x),
+        y: round(s.center.y + cursor.value.y - slotDragOrigin.value.y),
+      }
+    }
+  }
 }
 /** Drag shows a ghost and commits ONE undo step on release. */
 const rotatePreview = ref<number | null>(null)
@@ -921,6 +1205,53 @@ function endDrag(): void {
     suppressClick = true
     // one undo step per rotation, yaw rounded to 0.001 rad
     if (yaw != null) act(() => editor.value!.updatePoint(id, { yaw: Math.round(yaw * 1000) / 1000 }))
+    return
+  }
+  // W1: rectangle draw commit — one undo step, auto-numbered code, axis-aligned by drag
+  if (drawSlot.value) {
+    const d = drawSlot.value
+    drawSlot.value = null
+    suppressClick = true
+    const dx = Math.abs(d.p1.x - d.p0.x)
+    const dy = Math.abs(d.p1.y - d.p0.y)
+    if (dx < 0.005 || dy < 0.005) {
+      error.value = '操作被拒绝：RECTANGLE_SIZE_INVALID: 矩形长宽过小，未创建'
+      return
+    }
+    const corners = rectangleCorners((d.p0.x + d.p1.x) / 2, (d.p0.y + d.p1.y) / 2, 0, dx, dy)
+    act(() => {
+      const id = editor.value!.addSlot(editor.value!.nextSlotCode(), corners, makePose(0, 0, 0))
+      // center = geometric centre of the drawn rectangle, yaw=0 (rotate afterwards)
+      editor.value!.updateSlot(id, {
+        x: (d.p0.x + d.p1.x) / 2,
+        y: (d.p0.y + d.p1.y) / 2,
+        yaw: 0,
+      })
+      selectedSlotId.value = id
+    })
+    slotTool.value = null
+    return
+  }
+  // W1: slot rotation commit — polygon + centre yaw together, one undo step
+  if (slotRotateId.value) {
+    const id = slotRotateId.value
+    const yaw = slotRotatePreview.value
+    slotRotateId.value = null
+    slotRotatePreview.value = null
+    suppressClick = true
+    if (yaw != null) act(() => editor.value!.rotateSlot(id, Math.round(yaw * 1000) / 1000))
+    return
+  }
+  // W1: slot drag commit — translate by the delta, one undo step
+  if (slotDragId.value) {
+    const id = slotDragId.value
+    const pos = slotDragPos.value
+    slotDragId.value = null
+    slotDragPos.value = null
+    if (id && pos && editor.value) {
+      const s = editor.value.scene.parking_slots.find((q) => q.slot_id === id)
+      if (s) act(() => editor.value!.moveSlot(id, pos.x - s.center.x, pos.y - s.center.y))
+    }
     return
   }
   if (pan?.moved) suppressClick = true
@@ -938,6 +1269,61 @@ function startDrag(id: string): void {
   selectedId.value = id
   dragId.value = id
 }
+
+// ---------------------------------------------------------------- W1 slot tools
+function setSlotTool(tool: 'rect' | 'poly'): void {
+  if (editor.value?.scene.status !== 'DRAFT') {
+    error.value = '操作被拒绝：SCENE_NOT_DRAFT: 发布/归档场景不可编辑，请先复制为新草稿'
+    return
+  }
+  slotTool.value = slotTool.value === tool ? null : tool
+  drawSlot.value = null
+  polySlotPoints.value = []
+  addKind.value = null
+  selectedId.value = null
+}
+function startSlotDrag(id: string): void {
+  if (editor.value?.scene.status !== 'DRAFT') return
+  selectedSlotId.value = id
+  selectedId.value = null
+  slotDragId.value = id
+  slotDragOrigin.value = cursor.value ?? { x: 0, y: 0 }
+}
+function startSlotRotate(id: string): void {
+  if (editor.value?.scene.status !== 'DRAFT') return
+  selectedSlotId.value = id
+  slotRotateId.value = id
+  slotRotatePreview.value = null
+}
+function commitSlotNumber(
+  e: Event,
+  build: (value: number) => Parameters<SceneEditor['updateSlot']>[1],
+  current: () => string,
+): void {
+  const el = e.target as HTMLInputElement
+  const raw = el.value.trim()
+  const restore = () => {
+    el.value = current()
+  }
+  if (!selectedSlot.value) return
+  if (raw === '') {
+    error.value = '操作被拒绝：EMPTY_INPUT: 数值不能为空，未修改'
+    restore()
+    return
+  }
+  const v = Number(raw)
+  if (!Number.isFinite(v)) {
+    error.value = '操作被拒绝：NON_FINITE_NUMBER: 数值非法，未修改'
+    restore()
+    return
+  }
+  if (!act(() => editor.value!.updateSlot(selectedSlot.value!.slot_id, build(v)))) restore()
+}
+function cancelSlotTool(): void {
+  slotTool.value = null
+  drawSlot.value = null
+  polySlotPoints.value = []
+}
 function round(v: number): number {
   return Math.round(v * 1000) / 1000
 }
@@ -946,9 +1332,34 @@ function onCanvasClick(e: MouseEvent): void {
     suppressClick = false
     return
   }
-  if (!editor.value || !addKind.value) return
+  if (!editor.value) return
+  // W1: polygon slot tool collects vertices on click (finish: double-click / Enter / button)
+  if (slotTool.value === 'poly') {
+    const w = eventWorld(e)
+    const now = Date.now()
+    if (polySlotPoints.value.length && now - lastPolyClick < 400) {
+      finishPolySlot()
+      return
+    }
+    lastPolyClick = now
+    polySlotPoints.value = [...polySlotPoints.value, { x: round(w.x), y: round(w.y) }]
+    return
+  }
+  if (!addKind.value) return
   const w = eventWorld(e)
   const kind = addKind.value
+  act(() => {
+    selectedId.value = editor.value!.addPoint({
+      kind,
+      code: nextFreePointCode(kind),
+      pose: makePose(round(w.x), round(w.y), 0),
+      taught_from: 'MAP_CLICK',
+    })
+  })
+  addKind.value = null
+}
+/** W1: free-code auto numbering for points too (deletion reuse-safe, never length+1). */
+function nextFreePointCode(kind: PointKind): string {
   const prefix = {
     INSPECTION: 'INSP',
     FIRE_OPERATION: 'FIRE',
@@ -956,15 +1367,54 @@ function onCanvasClick(e: MouseEvent): void {
     WAITING: 'WAIT',
     TRANSIT: 'TR',
   }[kind]
-  act(() => {
-    selectedId.value = editor.value!.addPoint({
-      kind,
-      code: `${prefix}-${String(seq++).padStart(2, '0')}`,
-      pose: makePose(round(w.x), round(w.y), 0),
-      taught_from: 'MAP_CLICK',
+  const existing = editor.value?.scene.points.map((p) => p.code) ?? []
+  return nextFreeCodeFor(existing, prefix)
+}
+function nextFreeCodeFor(existing: string[], prefix: string): string {
+  const used = new Set(existing)
+  for (let i = 1; ; i++) {
+    const candidate = `${prefix}-${String(i).padStart(2, '0')}`
+    if (!used.has(candidate)) return candidate
+  }
+}
+/** double-click detection for polygon finishing: two canvas clicks within 400 ms */
+let lastPolyClick = 0
+function finishPolySlot(): void {
+  const pts = polySlotPoints.value
+  if (pts.length >= 3) {
+    act(() => {
+      const id = editor.value!.addSlot(
+        editor.value!.nextSlotCode(),
+        pts,
+        makePose(polyCentroid(pts).x, polyCentroid(pts).y, 0),
+      )
+      selectedSlotId.value = id
     })
-  })
-  addKind.value = null
+  } else {
+    error.value = `操作被拒绝：POLYGON_TOO_FEW_VERTICES: 至少 3 个顶点（当前 ${pts.length}），未创建`
+  }
+  cancelSlotTool()
+}
+function polyCentroid(pts: Point[]): Point {
+  let area = 0
+  let cx = 0
+  let cy = 0
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i]
+    const b = pts[(i + 1) % pts.length]
+    const w = a.x * b.y - b.x * a.y
+    area += w
+    cx += (a.x + b.x) * w
+    cy += (a.y + b.y) * w
+  }
+  if (Math.abs(area) < 1e-9) {
+    const n = pts.length
+    return {
+      x: pts.reduce((s, p) => s + p.x, 0) / n,
+      y: pts.reduce((s, p) => s + p.y, 0) / n,
+    }
+  }
+  return { x: cx / (3 * area), y: cy / (3 * area) }
 }
 /**
  * Precise numeric input. Empty / non-numeric text is REJECTED (never coerced to 0) and the
@@ -995,7 +1445,10 @@ function patch(p: Parameters<SceneEditor['updatePoint']>[1]): boolean {
 function addRoute(): void {
   act(() =>
     editor.value!.addRoute(
-      `R-${String(seq++).padStart(2, '0')}`,
+      nextFreeCodeFor(
+        editor.value!.scene.routes.map((r) => r.code),
+        'R',
+      ),
       routeCandidates.value.map((p) => p.point_id),
     ),
   )
@@ -1167,6 +1620,10 @@ function applyServer(s: ServerScene): void {
   serverRevision.value = s.revision
   digest.value = s.scene_digest ?? null
   checksumInput.value = s.nav_map.map_checksum ?? checksumInput.value
+  // W1: a fresh server snapshot never keeps stale local selections
+  selectedId.value = null
+  selectedSlotId.value = null
+  cancelSlotTool()
 }
 async function guarded(label: string, fn: () => Promise<ServerScene>): Promise<void> {
   busy.value = true
@@ -1203,25 +1660,26 @@ function addSlotAtSelected(): void {
   const p = selected.value
   if (!p) return
   const { x, y, yaw } = p.pose
-  const n = (editor.value?.scene.parking_slots.length ?? 0) + 1
   act(() => {
-    editor.value!.addSlot(
-      `S-${String(n).padStart(2, '0')}`,
-      [
-        { x: x - 1.2, y: y - 2.5 },
-        { x: x + 1.2, y: y - 2.5 },
-        { x: x + 1.2, y: y + 2.5 },
-        { x: x - 1.2, y: y + 2.5 },
-      ],
-      makePose(x, y, yaw),
-    )
+    // W1: auto-numbered code (never length+1) and a yaw-rotated rectangle (2.4 x 5.0 m template)
+    const code = editor.value!.nextSlotCode()
+    const corners = rectangleCorners(x, y, yaw, 5.0, 2.4)
+    const id = editor.value!.addSlot(code, corners, makePose(x, y, yaw))
+    selectedSlotId.value = id
+    selectedId.value = null
   })
 }
 function addCorridor(): void {
   const pts = routeCandidates.value.map((p) => ({ x: p.pose.x, y: p.pose.y }))
-  const n = (editor.value?.scene.corridors.length ?? 0) + 1
   act(() => {
-    editor.value!.addCorridor(`LANE-${n}`, pts, 1.2)
+    editor.value!.addCorridor(
+      nextFreeCodeFor(
+        editor.value!.scene.corridors.map((c) => c.code),
+        'LANE',
+      ),
+      pts,
+      1.2,
+    )
   })
 }
 async function reopen(id: string): Promise<void> {
@@ -1234,13 +1692,30 @@ async function reopen(id: string): Promise<void> {
 }
 
 function onKey(e: KeyboardEvent): void {
-  if (!editor.value || (e.target as HTMLElement)?.tagName === 'INPUT') return
+  if (!editor.value) return
+  // W1: Escape cancels the active slot tool / preview without touching the model
+  if (e.key === 'Escape') {
+    cancelSlotTool()
+    drawSlot.value = null
+    return
+  }
+  if ((e.target as HTMLElement)?.tagName === 'INPUT') return
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z')
     act(() => (e.shiftKey ? editor.value!.redo() : editor.value!.undo()))
+  if (e.key === 'Enter' && slotTool.value === 'poly') finishPolySlot()
+}
+
+// W1 §5.2: leaving with an unsaved draft asks the browser to confirm (never a silent discard)
+function beforeUnload(e: BeforeUnloadEvent): void {
+  if (editor.value?.dirty) {
+    e.preventDefault()
+    e.returnValue = ''
+  }
 }
 
 onMounted(() => {
   window.addEventListener('keydown', onKey)
+  window.addEventListener('beforeunload', beforeUnload)
   const id = typeof route.query.scene === 'string' ? route.query.scene : ''
   listScenes()
     .then((items) => (scenes.value = items))
@@ -1264,6 +1739,7 @@ watch(canvasHost, (el, prev) => {
 })
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKey)
+  window.removeEventListener('beforeunload', beforeUnload)
   observer?.disconnect()
 })
 </script>
@@ -1596,6 +2072,93 @@ input:focus-visible {
   stroke: var(--yd-primary);
   stroke-width: 2;
   cursor: grab;
+}
+/* ---------------------------------------------------------------- W1 slot editing */
+.se-tools-line {
+  display: flex;
+  gap: 6px;
+  margin: 4px 0 6px;
+}
+.se-tools-line button {
+  min-height: 30px;
+  padding: 0 8px;
+  font-size: 13px;
+  border: 1px solid var(--yd-border-strong);
+  border-radius: var(--yd-radius-sm);
+  background: var(--yd-surface);
+  cursor: pointer;
+}
+.se-tools-line button.active {
+  color: var(--yd-primary);
+  background: var(--yd-primary-soft);
+  border-color: var(--yd-primary);
+}
+.se-slot {
+  fill: rgba(20, 108, 255, 0.08);
+  stroke: #146cff;
+  stroke-width: 2;
+  cursor: grab;
+}
+.se-slot.selected {
+  fill: rgba(20, 108, 255, 0.22);
+  stroke-width: 3;
+  stroke: #b77900;
+}
+.se-slot.disabled {
+  fill: rgba(125, 138, 160, 0.08);
+  stroke: #7d8aa0;
+  stroke-dasharray: 5 4;
+}
+.se-slot-g.preview .se-slot {
+  fill: rgba(20, 108, 255, 0.12);
+  stroke-dasharray: 4 3;
+  pointer-events: none;
+}
+.se-slot-g.dragging .se-slot {
+  fill: rgba(255, 207, 74, 0.25);
+  pointer-events: none;
+}
+.se-slot-polyline {
+  fill: none;
+  stroke: #146cff;
+  stroke-width: 2;
+  stroke-dasharray: 4 3;
+  pointer-events: none;
+}
+.se-slot-vertex {
+  fill: #fff;
+  stroke: #146cff;
+  stroke-width: 2;
+  pointer-events: none;
+}
+.se-slot-label {
+  pointer-events: none;
+  font: 600 12px var(--yd-mono);
+  fill: #1f3254;
+  paint-order: stroke;
+  stroke: rgba(255, 255, 255, 0.92);
+  stroke-width: 3px;
+}
+.se-slot-vertices {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 10px;
+  max-height: 180px;
+  overflow: auto;
+}
+.se-slot-vertex-row {
+  display: grid;
+  grid-template-columns: 30px 1fr 1fr;
+  gap: 4px;
+  align-items: center;
+}
+.se-slot-vertex-row input {
+  min-height: 30px;
+  padding: 0 6px;
+  border: 1px solid var(--yd-border-strong);
+  border-radius: var(--yd-radius-sm);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
 }
 .se-route-code {
   width: 120px;

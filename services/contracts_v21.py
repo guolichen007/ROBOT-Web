@@ -213,6 +213,66 @@ def split_scene_asset(doc: dict[str, Any]) -> tuple[dict[str, Any], dict[str, li
     return doc, arrivals
 
 
+_POLY_EPS = 1e-9
+
+
+def polygon_ring_issues(poly: list[dict[str, float]], ref: str) -> list[dict[str, str]]:
+    """W1 §5.2 parking-slot ring validity, shared by save-time and publish-time validation:
+    ≥3 vertices, no duplicate vertices, no self-intersection (proper crossing or collinear
+    overlap between non-adjacent edges), non-zero area. Finiteness / coordinate range /
+    vertex-count bounds are enforced by the schema / Pydantic before this runs. Data is never
+    silently repaired — the first defect found is returned as one issue.
+    """
+    n = len(poly)
+    if n < 3:
+        return [{"code": "POLYGON_TOO_FEW_VERTICES", "ref": ref}]
+
+    def pt(i: int) -> tuple[float, float]:
+        return (float(poly[i]["x"]), float(poly[i]["y"]))
+
+    for i in range(n):
+        for j in range(i + 1, n):
+            ax, ay = pt(i)
+            bx, by = pt(j)
+            if abs(ax - bx) <= _POLY_EPS and abs(ay - by) <= _POLY_EPS:
+                return [{"code": "POLYGON_DUPLICATE_VERTEX", "ref": f"{ref}:{i},{j}"}]
+
+    def cross(ax: float, ay: float, bx: float, by: float) -> float:
+        return ax * by - ay * bx
+
+    for i in range(n):
+        for j in range(i + 1, n):
+            if j == i + 1 or (i == 0 and j == n - 1):
+                continue  # adjacent edges share an endpoint
+            a = pt(i)
+            b = pt((i + 1) % n)
+            c = pt(j)
+            d = pt((j + 1) % n)
+            o1 = cross(b[0] - a[0], b[1] - a[1], c[0] - a[0], c[1] - a[1])
+            o2 = cross(b[0] - a[0], b[1] - a[1], d[0] - a[0], d[1] - a[1])
+            o3 = cross(d[0] - c[0], d[1] - c[1], a[0] - c[0], a[1] - c[1])
+            o4 = cross(d[0] - c[0], d[1] - c[1], b[0] - c[0], b[1] - c[1])
+            if o1 * o2 < -_POLY_EPS and o3 * o4 < -_POLY_EPS:
+                return [{"code": "POLYGON_SELF_INTERSECTION", "ref": ref}]
+            if abs(o1) <= _POLY_EPS and abs(o2) <= _POLY_EPS:
+                abx, aby = b[0] - a[0], b[1] - a[1]
+                len2 = abx * abx + aby * aby
+                if len2 > 0:
+                    tc = ((c[0] - a[0]) * abx + (c[1] - a[1]) * aby) / len2
+                    td = ((d[0] - a[0]) * abx + (d[1] - a[1]) * aby) / len2
+                    if max(0.0, min(tc, td)) < min(1.0, max(tc, td)) - _POLY_EPS:
+                        return [{"code": "POLYGON_SELF_INTERSECTION", "ref": ref}]
+
+    area = 0.0
+    for i in range(n):
+        ax, ay = pt(i)
+        bx, by = pt((i + 1) % n)
+        area += ax * by - bx * ay
+    if abs(area) <= _POLY_EPS:
+        return [{"code": "POLYGON_ZERO_AREA", "ref": ref}]
+    return []
+
+
 def scene_reference_issues(manifest: dict[str, Any]) -> list[dict[str, str]]:
     """Referential integrity inside ONE scene version (no cross-version refs possible)."""
     issues: list[dict[str, str]] = []
@@ -251,11 +311,16 @@ def scene_reference_issues(manifest: dict[str, Any]) -> list[dict[str, str]]:
                 issues.append(
                     {"code": "ROUTE_CORRIDOR_REF_MISSING", "ref": f"{route['code']}:{ref}"}
                 )
-    if (
-        not any(p["kind"] == "RETURN_HOME" for p in manifest["points"])
-        and manifest["status"] != "DRAFT"
-    ):
-        issues.append({"code": "RETURN_HOME_POINT_MISSING", "ref": "points"})
+    # W1 §5.2: publish requires EXACTLY one RETURN_HOME point (0 -> MISSING, >1 -> AMBIGUOUS).
+    # Drafts may hold 0/many for repair; admission must never paper over a publish refusal.
+    home_points = [p for p in manifest["points"] if p["kind"] == "RETURN_HOME"]
+    if manifest["status"] != "DRAFT":
+        if len(home_points) == 0:
+            issues.append({"code": "RETURN_HOME_POINT_MISSING", "ref": "points"})
+        elif len(home_points) > 1:
+            issues.append({"code": "RETURN_HOME_POINT_AMBIGUOUS", "ref": "points"})
+    for slot in manifest["parking_slots"]:
+        issues.extend(polygon_ring_issues(slot["polygon"], slot["code"]))
     for corridor in manifest["corridors"]:
         line = corridor["centerline"]
         for a, b in zip(line, line[1:], strict=False):

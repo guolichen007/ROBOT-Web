@@ -492,6 +492,14 @@ def _validate(payload: SaveIn) -> None:
     scodes = [s.code for s in payload.parking_slots]
     if len(set(sids)) != len(sids) or len(set(scodes)) != len(scodes):
         raise PlatformError("DUPLICATE_SLOT", "车位 ID 或编号重复", status_code=422)
+    # W1 §5.2: ring geometry is rejected at save time (duplicate vertex / self-intersection /
+    # zero area); the same shared rule runs again inside the publish digest path.
+    from services.contracts_v21 import polygon_ring_issues
+
+    for slot in payload.parking_slots:
+        issues = polygon_ring_issues([{"x": v.x, "y": v.y} for v in slot.polygon], slot.code)
+        if issues:
+            raise PlatformError(issues[0]["code"], f"车位 {slot.code} 多边形无效", status_code=422)
     cids = [c.corridor_id for c in payload.corridors]
     ccodes = [c.code for c in payload.corridors]
     if len(set(cids)) != len(cids) or len(set(ccodes)) != len(ccodes):
