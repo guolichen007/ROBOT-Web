@@ -408,6 +408,12 @@ def handle_status(
         )
     if "estop_active" in msg:
         robot.estop_active = bool(msg["estop_active"])
+        # 字段级通道新鲜度：estop 数据在持续流动时，其通道必须与字段同刷新；
+        # 否则通道按 last_received_at 衰减为 NOT_CONNECTED，控制台对急停状态
+        # fail-closed 锁定运动（DEF：estop 通道与字段数据脱钩）。
+        channel_delta["estop"] = touch_field_channel(
+            db, robot, "estop", source_ts, received, source_kind
+        )
     if "active_task_id" in msg:
         robot.current_task_id = msg.get("active_task_id")
     raw = redis.get(f"robot:{robot.vehicle_id}:latest")
