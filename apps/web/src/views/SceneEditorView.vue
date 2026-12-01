@@ -747,8 +747,8 @@
             坐标合法 ≠ 栅格空闲 ≠ 整车可通行；可通行性由车端导航验证。拖动地图上的方向箭头可旋转朝向。
           </p>
           <p v-if="selected.kind === 'FIRE_OPERATION'" class="se-meta warn" data-testid="se-gap-pending">
-            作业间隙目标 0.20–0.30 m（车体外缘到被检车外缘，作业侧）待现场验证：需真实门帘展开包络、
-            整车 footprint 与定位误差共同确认；未验证前该点保持 PENDING_VERIFICATION，不作为真实运动依据。
+            作业间隙目标 0.20–0.30 m（车体外缘到被检车外缘，作业侧）待现场验证：需真实门帘展开包络、 整车
+            footprint 与定位误差共同确认；未验证前该点保持 PENDING_VERIFICATION，不作为真实运动依据。
           </p>
           <button
             type="button"
