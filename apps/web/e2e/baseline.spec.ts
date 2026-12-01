@@ -44,9 +44,11 @@ test('industrial operations home shows map, roof camera and current control dock
   await expect(page.locator('.device-snapshot')).toContainText('R001')
   await expect(page.getByRole('heading', { name: '监控相机', exact: true })).toBeVisible()
   await page.getByRole('button', { name: '监测', exact: true }).click()
-  // 当前 MOCK 的 estop/safety truth 会让 operationalSituation 正确进入 DEGRADED，
-  // 验证正式 banner 语义（不再是旧 .situation-banner count=0）。
-  await expect(page.getByText('系统降级，数据需核实')).toBeVisible()
+  // A02：estop 通道新鲜度修复后，MOCK 每秒上报 estop_active=false 的真实事实
+  // → 可信 NORMAL（不再因通道 stale 恒 DEGRADED）。DEGRADED/ESTOP_ACTIVE 语义由
+  // operations.test.ts 单测 + 断流时效单测 + 真实急停用例（本文件末尾）覆盖。
+  await expect(page.getByText('系统降级，数据需核实')).toHaveCount(0)
+  await expect(page.getByText('未急停').first()).toBeVisible()
   await expect(page.getByText('数据实时').first()).toBeVisible()
   // 控制 dock 用 state-dependent 动态标签合同，不锁死瞬时标签
   await assertControlDockVisible(page)
@@ -227,4 +229,65 @@ test('patrol report PDF and Excel use authenticated browser downloads', async ({
   } finally {
     await cleanupRobot(request, 'R001')
   }
+})
+
+test('real estop cycle latches motion and reset recovers', async ({ page, request }) => {
+  await forceReleaseManualLease(request, 'R001')
+  await ensureRobotIdle(request, 'R001')
+  const getRuntimeErrors = collectRuntimeErrors(page)
+  await login(page, request)
+  await expect(page.locator('.device-snapshot')).toContainText('R001')
+  await page.getByRole('button', { name: '监测', exact: true }).click()
+  await expect(page.getByText('数据实时').first()).toBeVisible()
+  await expect(page.getByText('系统降级，数据需核实')).toHaveCount(0)
+
+  const patrol = page.getByRole('button', { name: '开始巡检' })
+  const patrolWasEnabled = await patrol.isEnabled()
+
+  // 真实急停：按住 0.8s 确认（dock 常驻安全键位）
+  const hold = page.getByRole('button', { name: '软件急停' })
+  const hb = (await hold.boundingBox())!
+  await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2)
+  await page.mouse.down()
+  await page.waitForTimeout(1000)
+  await page.mouse.up()
+
+  // 急停锁存：危险横幅 + 运动禁用 + 服务端 estop_active=true（车端真相）
+  await expect(page.getByText('软件急停已生效，车辆保持停止。确认现场安全后可解除急停。')).toBeVisible()
+  await expect(patrol).toBeDisabled()
+  const accessToken = await token(request)
+  const headers = { Authorization: `Bearer ${accessToken}` }
+  await expect
+    .poll(
+      async () => {
+        const r = await request.get('/api/v1/monitor/snapshot', { headers })
+        const body = (await r.json()) as { robots: { vehicle_id: string; estop_active: boolean | null }[] }
+        return body.robots.find((x) => x.vehicle_id === 'R001')?.estop_active ?? null
+      },
+      { timeout: 10_000 },
+    )
+    .toBe(true)
+
+  // 解除急停（同键位切换为解除）：按住确认 → 恢复
+  const reset = page.getByRole('button', { name: '解除急停' })
+  const rb = (await reset.boundingBox())!
+  await page.mouse.move(rb.x + rb.width / 2, rb.y + rb.height / 2)
+  await page.mouse.down()
+  await page.waitForTimeout(1000)
+  await page.mouse.up()
+
+  await expect(page.getByText('软件急停已生效，车辆保持停止。确认现场安全后可解除急停。')).toHaveCount(0)
+  await expect
+    .poll(
+      async () => {
+        const r = await request.get('/api/v1/monitor/snapshot', { headers })
+        const body = (await r.json()) as { robots: { vehicle_id: string; estop_active: boolean | null }[] }
+        return body.robots.find((x) => x.vehicle_id === 'R001')?.estop_active ?? null
+      },
+      { timeout: 10_000 },
+    )
+    .toBe(false)
+  // 巡检按钮恢复到急停前状态（可续跑上下文合法保留：PATROL_RESUME_REQUIRED 设计不变）
+  await expect(patrol).toBeEnabled({ enabled: patrolWasEnabled })
+  expect(getRuntimeErrors()).toEqual([])
 })

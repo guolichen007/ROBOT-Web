@@ -973,7 +973,13 @@ def handle_task_status(db, robot: Robot, msg: dict, received: datetime) -> None:
     queue_event(db, "task.updated", serialize_model(task))
 
 
-def process(topic: str, payload: bytes) -> None:
+def retained_field_message_droppable(msg_type: str, retain: bool) -> bool:
+    """status/sensor 是字段与通道新鲜度载体；retained 副本是旧事实，必须丢弃
+    （availability 的 retained LWT offline 保持权威，不在此列）。"""
+    return bool(retain) and msg_type in {"status", "sensor"}
+
+
+def process(topic: str, payload: bytes, *, retain: bool = False) -> None:
     received = datetime.now(UTC)
     if len(payload) > settings.max_mqtt_payload_bytes:
         mqtt_payload_rejected_total.labels(reason="payload_too_large").inc()
@@ -1013,6 +1019,17 @@ def process(topic: str, payload: bytes) -> None:
     if msg["type"] != expected:
         mqtt_invalid_total.labels(reason="topic_type_mismatch").inc()
         increment_mqtt_metric("invalid:topic_type_mismatch")
+        return
+    if retained_field_message_droppable(msg["type"], retain):
+        # G1-P2-L0 A：retained 旧数据不是当前事实——status/sensor 为字段/通道新鲜度载体，
+        # 不得以 retained 副本刷新 estop/battery/smoke 通道，也不得覆盖当前字段值
+        # （与 vehicle-agent 内部链路 v1 retained status dropped 同语义）。
+        # retained availability（LWT offline）保持权威，由 availability 分支处理。
+        mqtt_payload_rejected_total.labels(reason="retained_status_dropped").inc()
+        increment_mqtt_metric("invalid:retained_status_dropped")
+        logger.warning(
+            "v1 retained %s dropped (stale data, vehicle=%s)", msg["type"], msg["vehicle_id"]
+        )
         return
     if not rate_allowed(msg["vehicle_id"], msg["type"]):
         mqtt_payload_rejected_total.labels(reason="rate_limit").inc()
@@ -1272,7 +1289,7 @@ def on_connect(client, userdata, flags, reason_code, properties):
 
 
 def on_message(client, userdata, message):
-    process(message.topic, message.payload)
+    process(message.topic, message.payload, retain=bool(message.retain))
 
 
 def make_client(client_id: str, durable: bool) -> mqtt.Client:
