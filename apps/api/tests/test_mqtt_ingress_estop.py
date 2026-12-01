@@ -7,6 +7,7 @@ message_id 去重 + 单调 seq 守卫覆盖，此处断言入口函数契约)。
 fake db 只实现 handle_status/touch_field_channel/accept_boot_session 用到的接口，
 redis/queue 以 monkeypatch 替换，不依赖真实基础设施。
 """
+
 from __future__ import annotations
 
 import importlib.util
