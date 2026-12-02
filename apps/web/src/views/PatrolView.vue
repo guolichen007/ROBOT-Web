@@ -466,7 +466,8 @@ onMounted(() => Promise.all([load(), loadOptions(), loadReports()]))
           <input v-model.number="form.target_lateral_max_m" type="number" min="0.2" max="0.3" step="0.01" />
         </span>
         <span class="form-hint"
-          >允许范围 0.20–0.30 m；仅记录，不进入导航或机械控制，未经实测显示“未验证”</span
+          >名义作业净距 1.0 m（OWNER 新标准）；0.20–0.30 m
+          为旧设计区间，仅作历史草稿记录待复核，不进入导航或机械控制，未经实测显示“未验证”</span
         ></label
       >
       <label>备注<input v-model="form.description" maxlength="2000" /></label>

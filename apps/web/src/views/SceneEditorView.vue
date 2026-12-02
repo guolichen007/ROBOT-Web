@@ -493,6 +493,20 @@
               />
             </g>
           </g>
+          <!-- A1：1 m 作业包络预览（候选虚线琥珀 / 已选点浅蓝），只预览不运动 -->
+          <g v-if="opPreviewPolys" class="se-op-preview" :class="{ candidate: opPreviewPolys.candidate }">
+            <polygon :points="opPreviewPolys.body" class="se-op-body" data-testid="se-op-body-preview" />
+            <polygon :points="opPreviewPolys.band" class="se-op-band" data-testid="se-op-band-preview" />
+            <text
+              v-if="opPreviewPolys.candidate"
+              :x="scr(opSuggestion!.q).x"
+              :y="scr(opSuggestion!.q).y - 6"
+              text-anchor="middle"
+              class="se-op-q-label"
+            >
+              边界参考点 q
+            </text>
+          </g>
           <g
             v-for="p in editor.scene.points"
             :key="p.point_id"
@@ -660,6 +674,97 @@
                 .join('、') || '未配置检测/作业点（在运行地图上该车位不可作为导航目标）'
             }}
           </p>
+          <section v-if="editor.scene.status === 'DRAFT'" class="se-op" data-testid="se-op-suggest">
+            <h3>右侧 1 m 作业点建议</h3>
+            <p class="se-meta">
+              名义净距 {{ NOMINAL_OPERATION_GAP_M.toFixed(1) }} m（车体外缘→目标车外缘）· 门帘展开
+              {{ DOOR_DEPTH_M.toFixed(2) }} m（CANDIDATE 预览）· 规划值，现场验证前不显示可安全展开
+            </p>
+            <template v-if="slotRect">
+              <p class="se-meta">选择靠车道一侧边界（目标车外缘参考边；非矩形/转角车位不自动选边）：</p>
+              <div class="se-op-edges" data-testid="se-op-edges">
+                <button
+                  v-for="(e, i) in slotEdges"
+                  :key="i"
+                  type="button"
+                  :data-testid="`se-op-edge-${i}`"
+                  @click="suggestOp(i)"
+                >
+                  边{{ i + 1 }}（{{ e.len.toFixed(2) }} m）
+                </button>
+              </div>
+              <p v-if="opSuggestionError" class="se-meta warn" data-testid="se-op-suggest-error">
+                {{ opSuggestionError }}
+              </p>
+              <template v-if="opSuggestion">
+                <div class="se-op-adjust">
+                  <label
+                    >X（米）<input
+                      type="number"
+                      step="0.01"
+                      :value="opSuggestion.pose.x.toFixed(3)"
+                      data-testid="se-op-x"
+                      @change="setOpNumber('x', $event)"
+                  /></label>
+                  <label
+                    >Y（米）<input
+                      type="number"
+                      step="0.01"
+                      :value="opSuggestion.pose.y.toFixed(3)"
+                      data-testid="se-op-y"
+                      @change="setOpNumber('y', $event)"
+                  /></label>
+                  <label
+                    >yaw（度）<input
+                      type="number"
+                      step="1"
+                      :value="((opSuggestion.pose.yaw * 180) / Math.PI).toFixed(1)"
+                      data-testid="se-op-yaw"
+                      @change="setOpNumber('yaw', $event)"
+                  /></label>
+                </div>
+                <p class="se-meta num" data-testid="se-op-gaps">
+                  名义 {{ opGaps?.nominal_gap_m.toFixed(2) }} m · 计划边界距离
+                  {{ opGaps?.planned_gap_to_slot_boundary_m?.toFixed(3) ?? '—' }} m · 实测
+                  {{ opGaps?.measured_gap_m ?? 'null' }} · 最小验证
+                  {{ opGaps?.minimum_verified_gap_m ?? 'null' }}
+                </p>
+                <p
+                  v-for="c in opChecks"
+                  :key="c.code"
+                  class="se-meta"
+                  :class="c.level"
+                  data-testid="se-op-check"
+                >
+                  {{ opCheckLabel[c.code] || c.code }} · {{ c.detail }}
+                </p>
+                <div class="se-op-actions">
+                  <button
+                    type="button"
+                    :disabled="opBlocked"
+                    :title="
+                      opBlocked
+                        ? '存在 error 级检查（占用/未知/重叠/走廊），确认前请先微调姿态'
+                        : '生成 FIRE 作业点（一次撤销可回到生成前）'
+                    "
+                    data-testid="se-op-confirm"
+                    @click="confirmOpSuggestion"
+                  >
+                    确认草稿
+                  </button>
+                  <button
+                    type="button"
+                    class="text-button"
+                    data-testid="se-op-cancel"
+                    @click="cancelOpSuggestion"
+                  >
+                    取消
+                  </button>
+                </div>
+              </template>
+            </template>
+            <p v-else class="se-meta warn">非矩形车位：不自动选边，请手动放置消防作业点并编辑姿态。</p>
+          </section>
           <button
             type="button"
             class="danger"
@@ -748,10 +853,22 @@
           <p class="se-meta">
             坐标合法 ≠ 栅格空闲 ≠ 整车可通行；可通行性由车端导航验证。拖动地图上的方向箭头可旋转朝向。
           </p>
-          <p v-if="selected.kind === 'FIRE_OPERATION'" class="se-meta warn" data-testid="se-gap-pending">
-            作业间隙目标 0.20–0.30 m（车体外缘到被检车外缘，作业侧）待现场验证：需真实门帘展开包络、 整车
-            footprint 与定位误差共同确认；未验证前该点保持 PENDING_VERIFICATION，不作为真实运动依据。
-          </p>
+          <template v-if="selected.kind === 'FIRE_OPERATION'">
+            <p class="se-meta warn" data-testid="se-gap-pending">
+              作业净距名义 {{ NOMINAL_OPERATION_GAP_M.toFixed(1) }} m（右侧车体外缘→目标车外缘）· 门帘展开
+              {{ DOOR_DEPTH_M.toFixed(2) }} m。规划值待现场验证：需实测作业侧净距、真实门帘包络、整车
+              footprint、 定位误差与机械状态共同确认；未验证前该点保持
+              PENDING_VERIFICATION，不作为真实运动依据。
+            </p>
+            <p v-if="opGaps" class="se-meta num" data-testid="se-op-point-gaps">
+              名义 {{ opGaps.nominal_gap_m.toFixed(2) }} m · 计划边界距离
+              {{ opGaps.planned_gap_to_slot_boundary_m?.toFixed(3) ?? '—' }} m · 实测
+              {{ opGaps.measured_gap_m ?? 'null' }} · 最小验证 {{ opGaps.minimum_verified_gap_m ?? 'null' }}
+            </p>
+            <p v-for="c in opChecks" :key="c.code" class="se-meta" :class="c.level">
+              {{ opCheckLabel[c.code] || c.code }} · {{ c.detail }}
+            </p>
+          </template>
           <button
             type="button"
             class="danger"
@@ -846,8 +963,20 @@ import {
   type Issue,
   type ParkingSlot,
   type PointKind,
+  type Pose,
   type ScenePoint,
+  type XY,
 } from '@/lib/scene-editor'
+import {
+  NOMINAL_OPERATION_GAP_M,
+  DOOR_DEPTH_M,
+  blockingChecks,
+  checkOperationEnvelope,
+  operationGapDisplay,
+  suggestRightSideOperationPoint,
+  type EnvelopeContext,
+  type OperationCheck,
+} from '@/lib/operation-geometry'
 
 const route = useRoute()
 const router = useRouter()
@@ -982,6 +1111,147 @@ const canvasHost = ref<HTMLElement | null>(null)
 const vp = reactive({ width: 800, height: 560 })
 const adapter = new MapAdapter({ width_m: 1, height_m: 1, origin_x: 0, origin_y: 0, rotation_rad: 0 }, vp)
 let observer: ResizeObserver | null = null
+// ---------------------------------------------------------------- A1：1 m 右侧作业姿态
+const raster = shallowRef<RasterInfo | null>(null)
+const opSuggestion = ref<{ slotId: string; edgeIndex: number; pose: Pose; q: XY } | null>(null)
+const opSuggestionError = ref('')
+
+function opContext(ownSlotId: string | null): EnvelopeContext {
+  const e = editor.value!
+  return {
+    slots: e.scene.parking_slots,
+    ownSlotId,
+    corridors: e.scene.corridors.map((c) => ({
+      corridor_id: c.corridor_id,
+      code: c.code,
+      polygon: e.corridorPolygon(c.corridor_id),
+    })),
+    grid: grid.value,
+    raster: raster.value,
+  }
+}
+
+/** 候选姿态（未确认）的包络与逐项检查（编辑页实时本地计算，保存后以服务器预检为准）。 */
+const opEnvelope = computed(() => {
+  const s = opSuggestion.value
+  if (!s || !editor.value) return null
+  return checkOperationEnvelope(s.pose, opContext(s.slotId))
+})
+/** 已选 FIRE_OPERATION 点的包络（持久预览；重登后由同一姿态重算，一致）。 */
+const selectedOpEnvelope = computed(() => {
+  const p = selected.value
+  if (!p || p.kind !== 'FIRE_OPERATION' || !editor.value) return null
+  const slotId = editor.value.scene.parking_slots.find((x) => x.code === p.parking_slot_code)?.slot_id ?? null
+  return checkOperationEnvelope(p.pose, opContext(slotId))
+})
+const opChecks = computed<OperationCheck[]>(() => {
+  const env = opSuggestion.value ? opEnvelope.value : selectedOpEnvelope.value
+  return env?.checks ?? []
+})
+const opBlocked = computed(() => blockingChecks(opChecks.value).length > 0)
+const opGaps = computed(() => {
+  const env = opSuggestion.value ? opEnvelope.value : selectedOpEnvelope.value
+  return env ? operationGapDisplay(env) : null
+})
+/** 矩形车位四条边界边（目标车外缘参考边候选；q 取边中点，不是车位中心）。 */
+const slotEdges = computed(() => {
+  const slot = selectedSlot.value
+  if (!slot) return []
+  return slot.polygon.map((a, i) => {
+    const b = slot.polygon[(i + 1) % slot.polygon.length]
+    return { a, b, len: Math.hypot(b.x - a.x, b.y - a.y) }
+  })
+})
+/** 画布预览：候选包络（虚线琥珀）与选中点包络（浅蓝），同一 scr 变换。 */
+const opPreviewPolys = computed(() => {
+  const env = opSuggestion.value ? opEnvelope.value : selectedOpEnvelope.value
+  if (!env) return null
+  const pts = (poly: XY[]) => poly.map((p) => `${scr(p).x},${scr(p).y}`).join(' ')
+  return { body: pts(env.body), band: pts(env.band), candidate: Boolean(opSuggestion.value) }
+})
+
+function suggestOp(edgeIndex: number): void {
+  const slot = selectedSlot.value
+  if (!slot) return
+  opSuggestionError.value = ''
+  const s = suggestRightSideOperationPoint(slot, edgeIndex)
+  if (!s.ok) {
+    opSuggestion.value = null
+    opSuggestionError.value = `${s.code}：${s.detail}`
+    return
+  }
+  opSuggestion.value = { slotId: slot.slot_id, edgeIndex, pose: s.pose, q: s.q }
+}
+function setOpNumber(key: 'x' | 'y' | 'yaw', e: Event): void {
+  const el = e.target as HTMLInputElement
+  const raw = el.value.trim()
+  const current = opSuggestion.value?.pose
+  if (!current) return
+  const restore = () => {
+    el.value = key === 'yaw' ? String(((current[key] as number) * 180) / Math.PI) : String(current[key])
+  }
+  if (raw === '') {
+    error.value = '操作被拒绝：EMPTY_INPUT: 数值不能为空，未修改'
+    restore()
+    return
+  }
+  const v = Number(raw)
+  if (!Number.isFinite(v)) {
+    error.value = '操作被拒绝：NON_FINITE_NUMBER: 数值非法，未修改'
+    restore()
+    return
+  }
+  try {
+    opSuggestion.value!.pose = makePose(
+      key === 'x' ? v : current.x,
+      key === 'y' ? v : current.y,
+      key === 'yaw' ? (v * Math.PI) / 180 : current.yaw,
+    )
+  } catch (err) {
+    error.value = `操作被拒绝：${(err as Error).message}`
+    restore()
+    return
+  }
+  triggerRef(editor)
+}
+function cancelOpSuggestion(): void {
+  opSuggestion.value = null
+  opSuggestionError.value = ''
+}
+/** 确认草稿：建议 + 全部微调合并为一次 addPoint（一个 undo 原子事务）。 */
+function confirmOpSuggestion(): void {
+  const s = opSuggestion.value
+  if (!s || !editor.value) return
+  act(() => {
+    const slot = editor.value!.scene.parking_slots.find((x) => x.slot_id === s.slotId)
+    const id = editor.value!.addPoint({
+      kind: 'FIRE_OPERATION',
+      code: nextFreePointCode('FIRE_OPERATION'),
+      pose: s.pose,
+      parking_slot_code: slot?.code ?? null,
+      taught_from: 'MAP_CLICK', // 几何建议 = 地图几何生成，非车辆位姿示教
+    })
+    selectedId.value = id
+    selectedSlotId.value = null
+  })
+  opSuggestion.value = null
+  opSuggestionError.value = ''
+}
+const opCheckLabel: Record<string, string> = {
+  OPERATION_NO_BOUNDARY: '未关联车位边界',
+  OPERATION_BOUNDARY_EDGE_AMBIGUOUS: '边界不明确',
+  OPERATION_PLANNED_GAP_NEGATIVE: '计划净距为负',
+  OPERATION_ENVELOPE_OUTSIDE_NAV_MAP: '包络超出地图',
+  OPERATION_ENVELOPE_OCCUPIED_CELLS: '覆盖占用栅格',
+  OPERATION_ENVELOPE_UNKNOWN_CELLS: '覆盖未知栅格',
+  OPERATION_GRID_UNAVAILABLE: '栅格不可用',
+  OPERATION_BODY_OVERLAPS_SLOT: '车体与他车位重叠',
+  OPERATION_BAND_OVERLAPS_SLOT: '门帘带与他车位重叠',
+  OPERATION_BODY_ENTERS_OWN_SLOT: '车体进入目标车位',
+  OPERATION_BAND_ENTERS_OWN_SLOT: '门帘带进入目标车位',
+  OPERATION_ENVELOPE_BLOCKS_CORRIDOR: '包络进入右车道走廊',
+  OPERATION_FIELD_VERIFICATION_PENDING: '现场验证待办',
+}
 
 function act(fn: () => void): boolean {
   let ok = true
@@ -1495,8 +1765,9 @@ async function onImport(e: Event): Promise<void> {
     const m = parseMapYaml(new TextDecoder().decode(yamlBytes), yamlBytes.length)
     bindImage(m, imageFile.name)
     const imageBytes = new Uint8Array(await imageFile.arrayBuffer())
-    const raster = parseRaster(imageFile.name, imageBytes)
-    const g = new NavMapGrid(m, raster.width, raster.height)
+    const parsed = parseRaster(imageFile.name, imageBytes)
+    raster.value = parsed
+    const g = new NavMapGrid(m, parsed.width, parsed.height)
     const [imgSha, yamlSha] = await Promise.all([sha256Hex(imageBytes), sha256Hex(yamlBytes)])
     const mapCode = m.image
       .replace(/\.(pgm|png)$/i, '')
@@ -1506,7 +1777,7 @@ async function onImport(e: Event): Promise<void> {
     grid.value = g
     adapter.setMap(g.geometry())
     adapter.reset()
-    preview.value = await rasterPreview(raster, imageFile)
+    preview.value = await rasterPreview(parsed, imageFile)
     editor.value = new SceneEditor(
       {
         scene_id: newSceneId(),
@@ -1520,8 +1791,8 @@ async function onImport(e: Event): Promise<void> {
           frame_id: 'map',
           resolution_m_per_px: m.resolution,
           origin: makePose(m.origin.x, m.origin.y, m.origin.yaw),
-          width_px: raster.width,
-          height_px: raster.height,
+          width_px: parsed.width,
+          height_px: parsed.height,
           image_sha256: imgSha,
           yaml_sha256: yamlSha,
           map_checksum: '',
@@ -1567,9 +1838,10 @@ async function openServerScene(id: string, localImage?: File): Promise<void> {
       ? new Uint8Array(await localImage.arrayBuffer())
       : await loadNavImage(s)
   const name = localImage?.name ?? (bytes && bytes[0] === 0x89 ? 'nav.png' : 'nav.pgm')
-  const raster: RasterInfo = bytes
+  const parsed: RasterInfo = bytes
     ? parseRaster(name, bytes)
     : { format: 'pgm', width: s.nav_map.width_px, height: s.nav_map.height_px }
+  raster.value = parsed.data ? parsed : null
   const m: NavMapMeta = {
     image: name,
     resolution: s.nav_map.resolution_m_per_px,
@@ -1579,12 +1851,12 @@ async function openServerScene(id: string, localImage?: File): Promise<void> {
     free_thresh: s.nav_map.free_thresh,
     mode: 'trinary',
   }
-  const g = new NavMapGrid(m, raster.width, raster.height)
+  const g = new NavMapGrid(m, parsed.width, parsed.height)
   meta.value = m
   grid.value = g
   adapter.setMap(g.geometry())
   adapter.reset()
-  navPreview = bytes ? await rasterPreview(raster, localImage ?? new File([new Uint8Array(bytes)], name)) : ''
+  navPreview = bytes ? await rasterPreview(parsed, localImage ?? new File([new Uint8Array(bytes)], name)) : ''
   currentScene.value = s
   preview.value = navPreview
   baseKind.value = 'NAV'
@@ -2249,5 +2521,87 @@ input:focus-visible {
 .se-waypoints button[aria-pressed='true'] {
   color: var(--yd-danger);
   font-weight: 700;
+}
+/* ---------------------------------------------------------------- A1：1 m 作业包络 */
+.se-op-preview polygon {
+  pointer-events: none;
+}
+.se-op-preview .se-op-body {
+  fill: rgba(20, 108, 255, 0.1);
+  stroke: #146cff;
+  stroke-width: 1.5;
+  stroke-dasharray: 5 3;
+}
+.se-op-preview.candidate .se-op-body {
+  fill: rgba(255, 207, 74, 0.16);
+  stroke: #b77900;
+}
+.se-op-preview .se-op-band {
+  fill: rgba(237, 63, 63, 0.12);
+  stroke: #ed3f3f;
+  stroke-width: 1.5;
+  stroke-dasharray: 3 3;
+}
+.se-op-preview .se-op-q-label {
+  pointer-events: none;
+  font: 600 10px var(--yd-mono);
+  fill: #b77900;
+  paint-order: stroke;
+  stroke: rgba(255, 255, 255, 0.92);
+  stroke-width: 3px;
+}
+.se-op {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--yd-border);
+}
+.se-op h3 {
+  margin: 0;
+  font-size: 13px;
+}
+.se-op-edges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.se-op-edges button {
+  padding: 3px 8px;
+  border: 1px solid var(--yd-border-strong);
+  border-radius: 4px;
+  background: #fff;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.se-op-edges button:hover,
+.se-op-edges button:focus-visible {
+  border-color: var(--yd-primary);
+  color: var(--yd-primary);
+}
+.se-op-adjust {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.se-op-adjust label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+}
+.se-op-adjust input {
+  width: 76px;
+}
+.se-op-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.se-op-actions button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 </style>

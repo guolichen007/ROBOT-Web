@@ -19,6 +19,7 @@ import {
   type ServerSlot,
 } from '@/lib/scene-api'
 import { SceneGrid, centerOn, matchAspect, scaleBar, zoomAt, type UV, type ViewBox } from '@/lib/scene-view'
+import { doorBandCorners, vehicleCorners } from '@/lib/operation-geometry'
 import type { Alarm } from '@/types'
 
 const props = withDefaults(
@@ -138,6 +139,20 @@ const routeLines = computed(() =>
       .join(' '),
   })),
 )
+/** A1：选中 FIRE_OPERATION 点 → 车体 + 门帘候选带预览（纯几何绘制；权威数值在点位栏预检） */
+const selectedOpPolygons = computed(() => {
+  const point = points.value.find((p) => p.point_id === props.selectedPointId)
+  if (!point || point.kind !== 'FIRE_OPERATION') return null
+  const pose = { x: point.x, y: point.y, yaw: point.yaw, frame_id: 'map' as const }
+  const body = vehicleCorners(pose)
+  const band = doorBandCorners(pose)
+  const pts = (poly: { x: number; y: number }[]) =>
+    poly
+      .map((p) => toUv(p))
+      .map((uv) => `${uv.u},${uv.v}`)
+      .join(' ')
+  return { body: pts(body), band: pts(band) }
+})
 /** user units per screen pixel: markers keep a constant on-screen size */
 const k = computed(() => vb.value.w / Math.max(1, size.value.width))
 const bar = computed(() => scaleBar(grid.value.r, 1 / k.value))
@@ -420,6 +435,11 @@ defineExpose({ vb, follow, layerKind })
           class="reference-route"
           data-testid="reference-route"
         />
+      </g>
+
+      <g v-if="selectedOpPolygons" class="scene-op-envelope" data-testid="scene-op-envelope">
+        <polygon :points="selectedOpPolygons.body" class="op-body" />
+        <polygon :points="selectedOpPolygons.band" class="op-band" />
       </g>
 
       <g v-if="showPoints" class="scene-points">
@@ -744,6 +764,21 @@ defineExpose({ vb, follow, layerKind })
   paint-order: stroke;
   stroke: rgba(255, 255, 255, 0.92);
   stroke-width: 3px;
+}
+.scene-op-envelope polygon {
+  pointer-events: none;
+}
+.scene-op-envelope .op-body {
+  fill: rgba(20, 108, 255, 0.1);
+  stroke: #146cff;
+  stroke-width: 1.5;
+  stroke-dasharray: 5 3;
+}
+.scene-op-envelope .op-band {
+  fill: rgba(237, 63, 63, 0.12);
+  stroke: #ed3f3f;
+  stroke-width: 1.5;
+  stroke-dasharray: 3 3;
 }
 /* the vehicle marker never captures clicks: a point under the vehicle stays selectable */
 .robot-marker {

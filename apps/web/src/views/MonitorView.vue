@@ -12,7 +12,9 @@ import {
   cancelSceneMission,
   createSceneMission,
   disposeSceneMission,
+  operationPrecheck,
   type MissionKind,
+  type OperationAdvisory,
   type SceneAction,
 } from '@/lib/scene-api'
 import { intentKey, keyFor, settle } from '@/lib/mission-intent'
@@ -117,6 +119,28 @@ const selectedScenePointId = ref<string | null>(null)
 const selectedScenePoint = computed(() =>
   sceneView.value?.scene?.points.find((p) => p.point_id === selectedScenePointId.value),
 )
+// A1：选中 FIRE_OPERATION 点 → 拉取服务端权威预检（advisory）；只显示，不发运动
+const opAdvisory = ref<OperationAdvisory | null>(null)
+let opRequestSeq = 0
+watch(selectedScenePoint, async (point) => {
+  const seq = ++opRequestSeq
+  opAdvisory.value = null
+  const scene = sceneView.value?.scene
+  if (!point || point.kind !== 'FIRE_OPERATION' || !scene) return
+  try {
+    const advisory = await operationPrecheck(scene.scene_id, {
+      x: point.x,
+      y: point.y,
+      yaw: point.yaw,
+      slot_id: point.slot_id ?? null,
+    })
+    if (seq === opRequestSeq && selectedScenePointId.value === point.point_id) {
+      opAdvisory.value = advisory
+    }
+  } catch {
+    if (seq === opRequestSeq) opAdvisory.value = null // 预检失败保持 null，不伪造数值
+  }
+})
 // W1 §5.3: V2 slot selection is preview-only (no motion); its associated targets are offered
 // through the slot bar, and the single confirmation path stays the point bar.
 const selectedSceneSlotId = ref<string | null>(null)
@@ -999,6 +1023,7 @@ onUnmounted(() => {
           :can-navigate="scenePointAllowed"
           :disabled-reason="scenePointReason"
           :busy="Boolean(busyCommand)"
+          :operation="selectedScenePoint.kind === 'FIRE_OPERATION' ? opAdvisory : null"
           @cancel="selectedScenePointId = null"
           @navigate="navigate"
         />

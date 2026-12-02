@@ -423,3 +423,41 @@ export interface PointCheck {
 export async function pointChecks(sceneId: string): Promise<{ points: PointCheck[]; note: string }> {
   return (await api.get(`/scenes/${sceneId}/point-checks`)).data
 }
+
+// ---------------------------------------------------------------- R002 DAY06-A6 §A1：1 m 作业预检
+/** 服务端权威预检（advisory，只读）。measured/minimum 恒 null；safe_to_deploy 恒 false。 */
+export interface OperationAdvisory {
+  advisory: boolean
+  scene_id: string
+  scene_status: string
+  scene_revision: number
+  map_identity: { map_code: string | null; map_version: string; map_checksum: string | null }
+  pose: { x: number; y: number; yaw: number }
+  gaps: {
+    nominal_gap_m: number
+    door_depth_m: number
+    planned_gap_to_slot_boundary_m: number | null
+    measured_gap_m: number | null
+    minimum_verified_gap_m: number | null
+    planning_xy_tolerance_m: number
+    planning_yaw_tolerance_rad: number
+    lateral_envelope_extra_m: number | null
+    remaining_nominal_m: number | null
+  }
+  envelope: {
+    body_corners: { x: number; y: number }[]
+    door_band_corners: { x: number; y: number }[]
+    door_band_candidate: boolean
+    door_band_note: string
+  }
+  checks: { code: string; ref: string; level: 'error' | 'warning'; detail: string }[]
+  verification: { status: string; safe_to_deploy: boolean; reasons: string[] }
+  source: string | null
+}
+
+export async function operationPrecheck(
+  sceneId: string,
+  body: { x: number; y: number; yaw: number; slot_id?: string | null },
+): Promise<OperationAdvisory> {
+  return (await api.post(`/scenes/${sceneId}/operation-precheck`, body)).data
+}
