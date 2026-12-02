@@ -1,0 +1,2968 @@
+diff --git a/.gitattributes b/.gitattributes
+index 76a3543..b73f1af 100644
+--- a/.gitattributes
++++ b/.gitattributes
+@@ -6,3 +6,6 @@
+ *.vue text eol=lf
+ *.yml text eol=lf
+ *.yaml text eol=lf
++# 协议资产必须跨平台字节稳定（handoff.json 记录 sha256 对拍；Windows 工作树强制 LF）
++packages/protocol-schemas/**/*.json text eol=lf
++packages/protocol-schemas/**/*.md text eol=lf
+diff --git a/apps/api/app/main.py b/apps/api/app/main.py
+index f35a0ff..33a4021 100644
+--- a/apps/api/app/main.py
++++ b/apps/api/app/main.py
+@@ -37,6 +37,7 @@ from app.modules.reports.router import router as reports_router
+ from app.modules.robots.router import router as robots_router
+ from app.modules.scenes.console import router as scene_console_router
+ from app.modules.scenes.missions import router as scene_missions_router
++from app.modules.scenes.operation import router as scene_operation_router
+ from app.modules.scenes.router import router as scenes_router
+ from app.modules.scenes.versions import router as scene_versions_router
+ from app.modules.system.router import router as system_router
+@@ -132,6 +133,7 @@ for router in (
+     scene_console_router,
+     scene_missions_router,
+     scene_versions_router,
++    scene_operation_router,
+     scenes_router,
+     tasks_router,
+     alarms_router,
+diff --git a/apps/api/app/modules/scenes/operation.py b/apps/api/app/modules/scenes/operation.py
+new file mode 100644
+index 0000000..e11734e
+--- /dev/null
++++ b/apps/api/app/modules/scenes/operation.py
+@@ -0,0 +1,165 @@
++"""R002 DAY06-A6 §A1 — 1 m 右侧作业停车：服务端权威预检（advisory，只读）。
++
++POST /api/v1/scenes/{scene_id}/operation-precheck：对候选作业姿态（x/y/yaw + 可选 slot_id）
++输出 名义 1 m / 计划边界净距 / 实测字段（恒 null）/ 车体与门帘候选带 / 逐项检查。
++只读：不写库、不写 audit、不下行、不判定“可安全展开”（safe_to_deploy 恒 False）。
++DRAFT 与 PUBLISHED 场景均可调用（运行页对已发布场景显示同一权威结果）。
++"""
++
++from __future__ import annotations
++
++import math
++from typing import Any
++
++from fastapi import APIRouter, Depends
++from pydantic import BaseModel, Field
++from sqlalchemy import select
++
++from app.core.dependencies import AuthContext, DbSession, require_permission
++from app.core.errors import PlatformError
++from app.db.models import Map, SceneCorridor, SceneParkingSlot
++from app.modules.scenes import operation_geometry as og
++
++router = APIRouter(prefix="/api/v1/scenes", tags=["scenes"])
++
++UUID = r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
++
++
++class OperationPrecheckIn(BaseModel):
++    x: float = Field(ge=-100000, le=100000)
++    y: float = Field(ge=-100000, le=100000)
++    yaw: float = Field(ge=-6.5, le=6.5)
++    slot_id: str | None = Field(default=None, pattern=UUID)
++
++
++def _corridor_polygon(centerline: list[dict[str, float]], width_m: float) -> list[og.Point]:
++    """右车道走廊多边形（与前端 corridorPolygon 同公式：中心线为左沿，右沿按行进方向右法线外移）。"""  # noqa: E501
++    pts: list[og.Point] = [(float(p["x"]), float(p["y"])) for p in centerline]
++    right_pts: list[og.Point] = []
++    for i, p in enumerate(pts):
++        a = pts[max(0, i - 1)]
++        b = pts[min(len(pts) - 1, i + 1)]
++        length = math.hypot(b[0] - a[0], b[1] - a[1]) or 1.0
++        nx, ny = (b[1] - a[1]) / length, -(b[0] - a[0]) / length
++        right_pts.append((p[0] + nx * width_m, p[1] + ny * width_m))
++    return pts + right_pts[::-1]
++
++
++@router.post("/{scene_id}/operation-precheck")
++def operation_precheck(
++    scene_id: str,
++    payload: OperationPrecheckIn,
++    db: DbSession,
++    _: AuthContext = Depends(require_permission("map.read")),
++) -> dict[str, Any]:
++    from app.modules.scenes.router import _v2
++    from app.modules.scenes.versions import _classes, cell_of
++
++    version = _v2(db, scene_id)
++    slots = db.scalars(
++        select(SceneParkingSlot)
++        .where(SceneParkingSlot.map_version_id == scene_id)
++        .order_by(SceneParkingSlot.code)
++    ).all()
++    corridors = db.scalars(
++        select(SceneCorridor)
++        .where(SceneCorridor.map_version_id == scene_id)
++        .order_by(SceneCorridor.code)
++    ).all()
++
++    own: tuple[str, list[og.Point]] | None = None
++    if payload.slot_id is not None:
++        match = next((s for s in slots if s.slot_uid == payload.slot_id), None)
++        if match is None:
++            raise PlatformError(
++                "OPERATION_SLOT_NOT_FOUND", "作业点引用的车位不在该场景版本中", status_code=422
++            )
++        own = (match.code, [(float(v["x"]), float(v["y"])) for v in match.polygon_json])
++    other_slots: list[tuple[str, str, list[og.Point]]] = [
++        (s.slot_uid, s.code, [(float(v["x"]), float(v["y"])) for v in s.polygon_json])
++        for s in slots
++        if s.slot_uid != payload.slot_id
++    ]
++    corridor_polys: list[tuple[str, str, list[og.Point]]] = [
++        (c.corridor_uid, c.code, _corridor_polygon(c.centerline_json, float(c.width_m)))
++        for c in corridors
++    ]
++
++    step = float(version.resolution_m_per_pixel)
++
++    def _classifiers(grey, classes):
++        def cell_at(x: float, y: float) -> str:
++            return str(cell_of(version, grey, classes, x, y)["cell"])
++
++        def bounds(x: float, y: float) -> bool:
++            return cell_of(version, grey, classes, x, y)["cell"] != "outside"
++
++        return cell_at, bounds
++
++    try:
++        grey, classes = _classes(db, version)
++        cell_at, bounds = _classifiers(grey, classes)
++    except PlatformError:
++        # 栅格不可用：advisory 降级为 OPERATION_GRID_UNAVAILABLE，不伪装通过
++        cell_at = bounds = None
++
++    result = og.envelope_checks(
++        payload.x,
++        payload.y,
++        payload.yaw,
++        own_slot_id=payload.slot_id,
++        own_slot=own,
++        other_slots=other_slots,
++        corridors=corridor_polys,
++        cell_at=cell_at,
++        bounds=bounds,
++        step=step,
++    )
++    map_row = db.get(Map, version.map_id)
++    budget = result["budget"]
++    boundary = result["boundary"]
++    return {
++        "advisory": True,
++        "scene_id": version.id,
++        "scene_status": version.status,
++        "scene_revision": version.revision,
++        "map_identity": {
++            "map_code": map_row.code if map_row else None,
++            "map_version": version.version,
++            "map_checksum": version.nav_map_checksum,
++        },
++        "pose": {"x": payload.x, "y": payload.y, "yaw": payload.yaw},
++        "gaps": {
++            "nominal_gap_m": budget["nominal_gap_m"],
++            "door_depth_m": budget["door_depth_m"],
++            "planned_gap_to_slot_boundary_m": boundary["gap"],
++            # 实测字段：无现场观测一律 null（G06：不以地图推断真实测量）
++            "measured_gap_m": None,
++            "minimum_verified_gap_m": None,
++            "planning_xy_tolerance_m": budget["planning_xy_tolerance_m"],
++            "planning_yaw_tolerance_rad": budget["planning_yaw_tolerance_rad"],
++            "lateral_envelope_extra_m": budget["lateral_envelope_extra_m"],
++            "remaining_nominal_m": budget["remaining_nominal_m"],
++        },
++        "envelope": {
++            "body_corners": [{"x": p[0], "y": p[1]} for p in result["body"]],
++            "door_band_corners": [{"x": p[0], "y": p[1]} for p in result["band"]],
++            "door_band_candidate": True,
++            "door_band_note": (
++                "门帘沿车长实际范围未提供，按整个右侧长边 0.5 m 保守预览（CANDIDATE），"
++                "不用于真实放行"
++            ),
++        },
++        "checks": result["checks"],
++        "verification": {
++            "status": "PENDING_VERIFICATION",
++            "safe_to_deploy": False,
++            "reasons": [
++                "measured_gap：无现场实测作业侧净距",
++                "door_envelope：实际机构扫掠/风载/限位未验证",
++                "mechanical：机械状态合同缺失",
++                "arrival：独立静止、目标位姿、任务代次/boot/地图身份未核验",
++            ],
++        },
++        "source": None,
++    }
+diff --git a/apps/api/app/modules/scenes/operation_geometry.py b/apps/api/app/modules/scenes/operation_geometry.py
+new file mode 100644
+index 0000000..fc5a0bc
+--- /dev/null
++++ b/apps/api/app/modules/scenes/operation_geometry.py
+@@ -0,0 +1,366 @@
++"""R002 DAY06-A6 §A1 — 1 m 右侧作业停车姿态纯几何（服务端，advisory 预检）。
++
++与前端 apps/web/src/lib/operation-geometry.ts 保持同名公式（同一 SIM fixture 对拍）。
++坐标系按任务书：f=(cos yaw, sin yaw) 车前向，r=(sin yaw, −cos yaw) 右侧向；
++局部 +x=前、+y=右，世界 = p + lx·f + ly·r。
++
++只做计算与建议性检查（advisory）：不写库、不下行、不判定“可安全展开”。
++measured / minimum_verified 一律 None，直到现场实测证据进入。
++"""
++
++from __future__ import annotations
++
++import math
++from collections.abc import Callable, Sequence
++from typing import Any
++
++from services.contracts_v21 import (
++    OPERATION_BOUNDARY_PARALLEL_TOL_RAD,
++    OPERATION_DOOR_DEPTH_M,
++    OPERATION_NOMINAL_GAP_M,
++    OPERATION_PLANNING_XY_TOLERANCE_M,
++    OPERATION_PLANNING_YAW_TOLERANCE_RAD,
++    OPERATION_VEHICLE_LENGTH_M,
++    OPERATION_VEHICLE_WIDTH_M,
++)
++
++Point = tuple[float, float]
++EPS = 1e-9
++MAX_SAMPLES = 250_000
++
++
++def forward(yaw: float) -> Point:
++    return (math.cos(yaw), math.sin(yaw))
++
++
++def right(yaw: float) -> Point:
++    return (math.sin(yaw), -math.cos(yaw))
++
++
++def vehicle_corners(
++    x: float,
++    y: float,
++    yaw: float,
++    length: float = OPERATION_VEHICLE_LENGTH_M,
++    width: float = OPERATION_VEHICLE_WIDTH_M,
++) -> list[Point]:
++    """车体四角（局部 +x=前、+y=右）经刚体变换到 map 系；顺序 [前左, 前右, 后右, 后左]."""
++    c, s = math.cos(yaw), math.sin(yaw)
++    out: list[Point] = []
++    for lx, ly in (
++        (length / 2, -width / 2),
++        (length / 2, width / 2),
++        (-length / 2, width / 2),
++        (-length / 2, -width / 2),
++    ):
++        out.append((x + lx * c + ly * s, y + lx * s - ly * c))
++    return out
++
++
++def door_band_corners(
++    x: float,
++    y: float,
++    yaw: float,
++    depth: float = OPERATION_DOOR_DEPTH_M,
++    length: float = OPERATION_VEHICLE_LENGTH_M,
++    width: float = OPERATION_VEHICLE_WIDTH_M,
++) -> list[Point]:
++    """门帘展开候选带：右侧长边整条外移 depth（实际沿车长范围未提供 → 保守整边预览，CANDIDATE）。"""
++    rx, ry = right(yaw)
++    _fl, fr, rr, _rl = vehicle_corners(x, y, yaw, length, width)
++    return [
++        fr,
++        (fr[0] + depth * rx, fr[1] + depth * ry),
++        (rr[0] + depth * rx, rr[1] + depth * ry),
++        rr,
++    ]
++
++
++def lateral_envelope_extra_m(yaw_error_abs_rad: float) -> float | None:
++    """平行边界横向额外包络：1.5·sin(a) + 0.75·cos(a) − 0.75；仅 a ≤ 20° 有效，否则 None."""
++    if not math.isfinite(yaw_error_abs_rad) or yaw_error_abs_rad < 0:
++        return None
++    if yaw_error_abs_rad > OPERATION_BOUNDARY_PARALLEL_TOL_RAD:
++        return None
++    a = yaw_error_abs_rad
++    return (
++        OPERATION_VEHICLE_LENGTH_M / 2 * math.sin(a)
++        + OPERATION_VEHICLE_WIDTH_M / 2 * math.cos(a)
++        - OPERATION_VEHICLE_WIDTH_M / 2
++    )
++
++
++def gap_budget(yaw_error_abs_rad: float = OPERATION_PLANNING_YAW_TOLERANCE_RAD) -> dict[str, Any]:
++    extra = lateral_envelope_extra_m(yaw_error_abs_rad)
++    return {
++        "nominal_gap_m": OPERATION_NOMINAL_GAP_M,
++        "door_depth_m": OPERATION_DOOR_DEPTH_M,
++        "planning_xy_tolerance_m": OPERATION_PLANNING_XY_TOLERANCE_M,
++        "planning_yaw_tolerance_rad": OPERATION_PLANNING_YAW_TOLERANCE_RAD,
++        "lateral_envelope_extra_m": extra,
++        "remaining_nominal_m": (
++            None
++            if extra is None
++            else OPERATION_NOMINAL_GAP_M
++            - OPERATION_DOOR_DEPTH_M
++            - OPERATION_PLANNING_XY_TOLERANCE_M
++            - extra
++        ),
++    }
++
++
++def _cross(ax: float, ay: float, bx: float, by: float) -> float:
++    return ax * by - ay * bx
++
++
++def segments_intersect(p1: Point, p2: Point, p3: Point, p4: Point) -> bool:
++    o1 = _cross(p2[0] - p1[0], p2[1] - p1[1], p3[0] - p1[0], p3[1] - p1[1])
++    o2 = _cross(p2[0] - p1[0], p2[1] - p1[1], p4[0] - p1[0], p4[1] - p1[1])
++    o3 = _cross(p4[0] - p3[0], p4[1] - p3[1], p1[0] - p3[0], p1[1] - p3[1])
++    o4 = _cross(p4[0] - p3[0], p4[1] - p3[1], p2[0] - p3[0], p2[1] - p3[1])
++    if o1 * o2 < -EPS and o3 * o4 < -EPS:
++        return True
++    if abs(o1) <= EPS and abs(o2) <= EPS:
++        abx, aby = p2[0] - p1[0], p2[1] - p1[1]
++        len2 = abx * abx + aby * aby
++        tc = ((p3[0] - p1[0]) * abx + (p3[1] - p1[1]) * aby) / len2 if len2 > 0 else 0.0
++        td = ((p4[0] - p1[0]) * abx + (p4[1] - p1[1]) * aby) / len2 if len2 > 0 else 0.0
++        if max(0.0, min(tc, td)) < min(1.0, max(tc, td)) - EPS:
++            return True
++    return False
++
++
++def point_in_polygon(p: Point, poly: Sequence[Point]) -> bool:
++    inside = False
++    j = len(poly) - 1
++    for i in range(len(poly)):
++        a, b = poly[i], poly[j]
++        if (a[1] > p[1]) != (b[1] > p[1]) and p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (
++            b[1] - a[1]
++        ) + a[0]:
++            inside = not inside
++        j = i
++    return inside
++
++
++def polygons_intersect(a: Sequence[Point], b: Sequence[Point]) -> bool:
++    n, m = len(a), len(b)
++    for i in range(n):
++        for j in range(m):
++            if segments_intersect(a[i], a[(i + 1) % n], b[j], b[(j + 1) % m]):
++                return True
++    return any(point_in_polygon(p, b) for p in a) or any(point_in_polygon(p, a) for p in b)
++
++
++def unsigned_angle_between(d1: Point, d2: Point) -> float:
++    dot = max(-1.0, min(1.0, d1[0] * d2[0] + d1[1] * d2[1]))
++    a = math.acos(abs(dot))
++    return math.pi - a if a > math.pi / 2 else a
++
++
++def boundary_relation(
++    x: float, y: float, yaw: float, slot_polygon: Sequence[Point] | None
++) -> dict[str, Any]:
++    """从车位各边确定“该姿态面对的边界”：与车头夹角 ≤20° 且在右侧的边中，
++    取右外缘中点到边中点沿 r 的距离最小者（并列取最小序号，重登一致）。"""
++    if not slot_polygon:
++        return {
++            "gap": None,
++            "edge_index": None,
++            "code": "OPERATION_NO_BOUNDARY",
++            "detail": "未关联车位边界",
++        }
++    fx, fy = forward(yaw)
++    rx, ry = right(yaw)
++    _fl, fr, rr, _rl = vehicle_corners(x, y, yaw)
++    right_mid = ((fr[0] + rr[0]) / 2, (fr[1] + rr[1]) / 2)
++    best: dict[str, Any] | None = None
++    for i in range(len(slot_polygon)):
++        a = slot_polygon[i]
++        b = slot_polygon[(i + 1) % len(slot_polygon)]
++        dx, dy = b[0] - a[0], b[1] - a[1]
++        length = math.hypot(dx, dy)
++        if length < 1e-6:
++            continue
++        d = (dx / length, dy / length)
++        if unsigned_angle_between((fx, fy), d) > OPERATION_BOUNDARY_PARALLEL_TOL_RAD:
++            continue
++        q = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
++        if rx * (q[0] - x) + ry * (q[1] - y) <= 0:
++            continue  # 边必须在作业右侧
++        gap = rx * (q[0] - right_mid[0]) + ry * (q[1] - right_mid[1])
++        if (
++            best is None
++            or gap < best["gap"]
++            or (abs(gap - best["gap"]) <= EPS and i < best["edge_index"])
++        ):
++            best = {"gap": gap, "edge_index": i}
++    if best is None:
++        return {
++            "gap": None,
++            "edge_index": None,
++            "code": "OPERATION_BOUNDARY_EDGE_AMBIGUOUS",
++            "detail": "该姿态右侧无平行车位边界，计划边界距离不可计算",
++        }
++    best.update(code=None, detail=None)
++    return best
++
++
++def sample_polygon_grid_step(
++    poly: Sequence[Point],
++    cell_at: Callable[[float, float], str],
++    *,
++    step: float,
++) -> dict[str, int]:
++    """按 step（米，= 栅格分辨率）扫描多边形包围盒，格心判内后 cell_at 分类。"""
++    out = {"free": 0, "occupied": 0, "unknown": 0, "outside": 0, "sampled": 0}
++    if len(poly) < 3 or step <= 0:
++        return out
++    min_x = min(p[0] for p in poly)
++    max_x = max(p[0] for p in poly)
++    min_y = min(p[1] for p in poly)
++    max_y = max(p[1] for p in poly)
++    n_steps = math.ceil((max_x - min_x) / step) * math.ceil((max_y - min_y) / step)
++    s = step
++    while n_steps / (s / step) ** 2 > MAX_SAMPLES:
++        s *= 2
++    gx = min_x
++    while gx <= max_x:
++        gy = min_y
++        while gy <= max_y:
++            w = (gx + s / 2, gy + s / 2)
++            if point_in_polygon(w, poly):
++                cell = cell_at(w[0], w[1])
++                out["sampled"] += 1
++                out[cell] = int(out.get(cell, 0)) + 1
++            gy += s
++        gx += s
++    return out
++
++
++def envelope_checks(
++    x: float,
++    y: float,
++    yaw: float,
++    *,
++    own_slot_id: str | None,
++    own_slot: tuple[str, list[Point]] | None,  # (code, polygon)
++    other_slots: Sequence[tuple[str, str, list[Point]]],  # (id, code, polygon)
++    corridors: Sequence[tuple[str, str, list[Point]]],  # (id, code, polygon)
++    cell_at: Callable[[float, float], str] | None,
++    bounds: Callable[[float, float], bool] | None,
++    step: float | None,
++) -> dict[str, Any]:
++    """车身四角 + 门帘候选带 与 车位 / 地图占用 / 未知区 / 走廊 的逐项检查（A1）。
++    cell_at 不可用时占用/未知检查给出 OPERATION_GRID_UNAVAILABLE（不伪装通过）。"""
++    body = vehicle_corners(x, y, yaw)
++    band = door_band_corners(x, y, yaw)
++    checks: list[dict[str, str]] = []
++    boundary = boundary_relation(x, y, yaw, own_slot[1] if own_slot else None)
++    budget = gap_budget()
++
++    def push(code: str, ref: str, level: str, detail: str) -> None:
++        checks.append({"code": code, "ref": ref, "level": level, "detail": detail})
++
++    if boundary["code"] == "OPERATION_NO_BOUNDARY":
++        push(
++            "OPERATION_NO_BOUNDARY",
++            "pose",
++            "warning",
++            "作业点未关联车位：名义 1 m 无边界可核对，现场验证前不显示可安全展开",
++        )
++    elif boundary["code"] == "OPERATION_BOUNDARY_EDGE_AMBIGUOUS":
++        push(boundary["code"], "pose", "warning", boundary["detail"])
++    if boundary["gap"] is not None and boundary["gap"] < 0:
++        push(
++            "OPERATION_PLANNED_GAP_NEGATIVE",
++            "pose",
++            "error",
++            f"计划边界净距 {boundary['gap']:.3f} m < 0：车体右外缘越过车位边界",
++        )
++
++    if bounds is not None:
++        outside_body = sum(1 for p in body if not bounds(p[0], p[1]))
++        outside_band = sum(1 for p in band if not bounds(p[0], p[1]))
++        if outside_body + outside_band > 0:
++            push(
++                "OPERATION_ENVELOPE_OUTSIDE_NAV_MAP",
++                "envelope",
++                "error",
++                f"车身 {outside_body} 角 / 门帘带 {outside_band} 角超出导航地图范围",
++            )
++        elif cell_at is not None and step is not None:
++            body_sample = sample_polygon_grid_step(body, cell_at, step=step)
++            band_sample = sample_polygon_grid_step(band, cell_at, step=step)
++            occupied = body_sample["occupied"] + band_sample["occupied"]
++            unknown = body_sample["unknown"] + band_sample["unknown"]
++            if occupied > 0:
++                push(
++                    "OPERATION_ENVELOPE_OCCUPIED_CELLS",
++                    "envelope",
++                    "error",
++                    f"车身/门帘带覆盖 {occupied} 个占用栅格，禁止确认该姿态",
++                )
++            if unknown > 0:
++                push(
++                    "OPERATION_ENVELOPE_UNKNOWN_CELLS",
++                    "envelope",
++                    "error",
++                    f"车身/门帘带覆盖 {unknown} 个未知栅格：未知区不得伪通过",
++                )
++        else:
++            push(
++                "OPERATION_GRID_UNAVAILABLE",
++                "envelope",
++                "warning",
++                "导航栅格不可用，占用/未知区检查未执行",
++            )
++    else:
++        push(
++            "OPERATION_GRID_UNAVAILABLE",
++            "envelope",
++            "warning",
++            "导航栅格不可用，占用/未知区检查未执行",
++        )
++
++    own_code = own_slot[0] if own_slot else None
++    for sid, code, poly in other_slots:
++        if sid == own_slot_id:
++            continue
++        if polygons_intersect(body, poly):
++            push("OPERATION_BODY_OVERLAPS_SLOT", code, "error", f"车体与车位 {code} 重叠")
++        if polygons_intersect(band, poly):
++            push("OPERATION_BAND_OVERLAPS_SLOT", code, "error", f"门帘候选带与车位 {code} 重叠")
++    if own_slot is not None:
++        if polygons_intersect(body, own_slot[1]):
++            push(
++                "OPERATION_BODY_ENTERS_OWN_SLOT",
++                own_code or "slot",
++                "error",
++                "车体进入目标车位多边形（名义姿态应保持 1 m 净距）",
++            )
++        if polygons_intersect(band, own_slot[1]):
++            push(
++                "OPERATION_BAND_ENTERS_OWN_SLOT",
++                own_code or "slot",
++                "error",
++                "门帘候选带进入目标车位多边形",
++            )
++    for _cid, code, poly in corridors:
++        if polygons_intersect(body, poly) or polygons_intersect(band, poly):
++            push(
++                "OPERATION_ENVELOPE_BLOCKS_CORRIDOR",
++                code,
++                "error",
++                f"车身或门帘候选带进入右车道走廊 {code}",
++            )
++
++    push(
++        "OPERATION_FIELD_VERIFICATION_PENDING",
++        "field",
++        "warning",
++        "名义 1 m / 门 0.5 m 为规划值：实测作业侧净距、门帘实际包络、机械状态、"
++        "任务代次与地图身份均待现场验证，不显示“可安全展开”",
++    )
++
++    return {"body": body, "band": band, "boundary": boundary, "budget": budget, "checks": checks}
+diff --git a/apps/api/app/modules/scenes/router.py b/apps/api/app/modules/scenes/router.py
+index 8f867aa..e0a6763 100644
+--- a/apps/api/app/modules/scenes/router.py
++++ b/apps/api/app/modules/scenes/router.py
+@@ -865,7 +865,10 @@ def teach_eligibility(
+     if received is None:
+         return "POSE_PROVENANCE_MISSING", "位姿缺少专属接收时间，不能确认新鲜度", None
+     age = (now - received).total_seconds()
+-    if not -TEACH_POSE_FUTURE_TOLERANCE_S <= age <= TEACH_POSE_MAX_AGE_S:
++    # 判定优先级：未来时间戳先行（DAY06-A2：未来位姿不得以 POSE_STALE 名义混过）
++    if age < -TEACH_POSE_FUTURE_TOLERANCE_S:
++        return "POSE_FROM_FUTURE", f"位姿接收时间超前 {-age:.1f}s", None
++    if age > TEACH_POSE_MAX_AGE_S:
+         return "POSE_STALE", f"位姿 {age:.1f}s 前接收", None
+     observed = _iso(latest.get("pose_observed_at"))
+     if observed is None:
+diff --git a/apps/api/tests/test_g3r2_secret_log_redaction.py b/apps/api/tests/test_g3r2_secret_log_redaction.py
+index b47c532..7711dab 100644
+--- a/apps/api/tests/test_g3r2_secret_log_redaction.py
++++ b/apps/api/tests/test_g3r2_secret_log_redaction.py
+@@ -14,9 +14,12 @@ from __future__ import annotations
+ 
+ import importlib.util
+ import re
++import shutil
+ import subprocess
+ from pathlib import Path
+ 
++import pytest
++
+ REPO = Path(__file__).resolve().parents[3]
+ FIXTURES = [
+     REPO / "integration/g2-command-loop-e2e/conftest.py",
+@@ -71,6 +74,9 @@ def test_add_broker_user_failure_message_has_no_password(tmp_path, monkeypatch):
+ 
+ def test_browser_driver_redacts_credentials_before_output():
+     """web_videocard.mjs：错误文本输出前经 redact（掩码 stdin 中的 password）。"""
++    # 环境缺 node 时显式 SKIP（CI Ubuntu runner 自带 node，仍真实执行）
++    if shutil.which("node") is None:
++        pytest.skip("node runtime not available in this environment")
+     src = (REPO / "integration/g3-media-ir-e2e/browser/web_videocard.mjs").read_text("utf-8")
+     assert "out.error = redact(err)" in src
+     assert "out.error = String(err)" not in src
+diff --git a/apps/api/tests/test_web_a1_operation_precheck.py b/apps/api/tests/test_web_a1_operation_precheck.py
+new file mode 100644
+index 0000000..932a3ef
+--- /dev/null
++++ b/apps/api/tests/test_web_a1_operation_precheck.py
+@@ -0,0 +1,253 @@
++"""R002 DAY06-A6 §A1 — 服务端 1 m 作业姿态权威预检（advisory，只读）。
++
++G02/G06/G07/G09 后端侧：无边界拒绝、实测字段恒 null、发布摘要/版本不变、
++零 Command/Outbox 下行（autouse _baseline 断言）。全部输入为 SIM fixture PGM。
++"""
++
++from __future__ import annotations
++
++import math
++from uuid import uuid4
++
++import pytest
++from app.db.models import AuditLog, Robot
++from app.db.session import SessionLocal
++from app.main import app
++from fastapi.testclient import TestClient
++from sqlalchemy import func, select
++from test_web_r1c_scene_publish_load import (
++    SITES,
++    _baseline,  # noqa: F401  (autouse：断言场景工作零下行)
++    _full_scene,
++    _pt,
++    _publish,
++    _save,
++    _scene,
++)
++
++PI = math.pi
++
++
++@pytest.fixture
++def client() -> TestClient:
++    with TestClient(app) as value:
++        yield value
++
++
++@pytest.fixture
++def auth(client: TestClient) -> dict[str, str]:
++    from app.core.config import get_settings
++
++    r = client.post(
++        "/api/v1/auth/login",
++        json={"username": "admin", "password": get_settings().effective_admin_password},
++    )
++    return {"Authorization": f"Bearer {r.json()['access_token']}"}
++
++
++def _rect_slot(code: str = "S-01"):
++    """SIM fixture：CCW 矩形车位（世界 x∈[-1,1], y∈[-1,1]）。"""
++    return {
++        "slot_id": str(uuid4()),
++        "code": code,
++        "polygon": [
++            {"x": -1.0, "y": -1.0},
++            {"x": 1.0, "y": -1.0},
++            {"x": 1.0, "y": 1.0},
++            {"x": -1.0, "y": 1.0},
++        ],
++        "center_x": 0.0,
++        "center_y": 0.0,
++        "center_yaw": 0.0,
++        "enabled": True,
++    }
++
++
++def _precheck(client, auth, scene, x, y, yaw, slot_id=None):
++    return client.post(
++        f"/api/v1/scenes/{scene['scene_id']}/operation-precheck",
++        json={"x": x, "y": y, "yaw": yaw, **({"slot_id": slot_id} if slot_id else {})},
++        headers=auth,
++    )
++
++
++def _scene_with_pgm(client, auth, pgm: bytes, version: str, resolution=0.05):
++    r = client.post(
++        "/api/v1/sites", json={"code": f"a1_{uuid4().hex[:8]}", "name": "A1预检"}, headers=auth
++    )
++    SITES.append(r.json()["id"])
++    yaml = (
++        f"image: sim_r002_gz.pgm\nresolution: {resolution}\norigin: [0.0, 0.0, 0.0]\n"
++        "negate: 0\noccupied_thresh: 0.65\nfree_thresh: 0.196\n"
++    )
++    r = client.post(
++        "/api/v1/scenes/import",
++        data={"site_id": SITES[-1], "map_code": "SIM_GZ_R002", "version": version},
++        files={
++            "yaml_file": ("sim_r002_gz.yaml", yaml.encode(), "text/yaml"),
++            "image_file": ("sim_r002_gz.pgm", pgm, "application/octet-stream"),
++        },
++        headers=auth,
++    )
++    assert r.status_code == 201, r.text
++    return r.json()
++
++
++def _pgm(width: int, height: int, fn) -> bytes:
++    data = bytearray()
++    for row in range(height):
++        for col in range(width):
++            data.append(fn(col, row))
++    return b"P5\n%d %d\n255\n" % (width, height) + bytes(data)
++
++
++# ---------------------------------------------------------------- happy path / G06
++def test_precheck_happy_path_gaps_envelope_and_measured_null(client, auth):
++    """建议姿态（右外缘距边界 1.0 m）：planned=1.0，measured/minimum 恒 null，零写入。"""
++    s = _scene(client, auth)
++    slot = _rect_slot()
++    s = _save(
++        client,
++        auth,
++        s,
++        [_pt("FIRE", "FIRE_OPERATION", x=0, y=-2.75, yaw=PI, slot_id=slot["slot_id"])],
++        [],
++        [slot],
++    ).json()
++    with SessionLocal() as db:
++        robot = db.scalar(select(Robot).where(Robot.vehicle_id == "R002"))
++        state_before = (robot.online_state, robot.boot_id)
++        audit_before = db.scalar(select(func.count()).select_from(AuditLog)) or 0
++    r = _precheck(client, auth, s, 0.0, -2.75, PI, slot["slot_id"])
++    assert r.status_code == 200, r.text
++    body = r.json()
++    assert body["advisory"] is True
++    assert body["scene_status"] == "DRAFT"
++    assert body["map_identity"]["map_code"] == "SIM_GZ_R002"
++    g = body["gaps"]
++    assert g["nominal_gap_m"] == pytest.approx(1.0)
++    assert g["planned_gap_to_slot_boundary_m"] == pytest.approx(1.0, abs=1e-6)
++    assert g["measured_gap_m"] is None and g["minimum_verified_gap_m"] is None  # G06
++    assert g["lateral_envelope_extra_m"] == pytest.approx(
++        1.5 * math.sin(0.2) + 0.75 * math.cos(0.2) - 0.75, abs=1e-9
++    )
++    assert g["remaining_nominal_m"] == pytest.approx(0.017, abs=1e-3)
++    assert body["verification"]["safe_to_deploy"] is False
++    assert body["envelope"]["door_band_candidate"] is True
++    assert (
++        len(body["envelope"]["body_corners"]) == 4
++        and len(body["envelope"]["door_band_corners"]) == 4
++    )
++    codes = [c["code"] for c in body["checks"]]
++    assert "OPERATION_FIELD_VERIFICATION_PENDING" in codes
++    assert not any(
++        c["code"] in {"OPERATION_ENVELOPE_OCCUPIED_CELLS", "OPERATION_ENVELOPE_UNKNOWN_CELLS"}
++        for c in body["checks"]
++    )
++    # G09：advisory 只读——revision / audit / 车辆状态均不变
++    after = client.get(f"/api/v1/scenes/{s['scene_id']}", headers=auth).json()
++    assert after["revision"] == s["revision"]
++    with SessionLocal() as db:
++        robot = db.scalar(select(Robot).where(Robot.vehicle_id == "R002"))
++        assert (robot.online_state, robot.boot_id) == state_before
++        assert (db.scalar(select(func.count()).select_from(AuditLog)) or 0) == audit_before
++
++
++def test_precheck_slot_not_in_version_is_refused(client, auth):
++    s = _scene(client, auth)
++    r = _precheck(client, auth, s, 0.0, 0.0, 0.0, str(uuid4()))
++    assert r.status_code == 422 and r.json()["error"]["code"] == "OPERATION_SLOT_NOT_FOUND"
++
++
++# ---------------------------------------------------------------- G02 / G04 栅格拒绝
++def test_precheck_grid_unknown_and_occupied_never_fake_pass(client, auth):
++    """分区 PGM：free(0-39) / unknown(40-79) / free(80-99) / occupied(100-119) 列。"""
++    pgm = _pgm(
++        120,
++        120,
++        lambda col, row: 127 if 40 <= col < 80 else (0 if col >= 100 else 254),
++    )
++    s = _scene_with_pgm(client, auth, pgm, "a1-grid")  # 6 m × 6 m
++    # 纯未知区（车体 x∈[1.25,4.25]→列25-85，跨 unknown）
++    r = _precheck(client, auth, s, 2.75, 1.5, 0.0)
++    assert r.status_code == 200, r.text
++    codes = {c["code"]: c["level"] for c in r.json()["checks"]}
++    assert codes.get("OPERATION_ENVELOPE_UNKNOWN_CELLS") == "error"
++    assert "OPERATION_ENVELOPE_OCCUPIED_CELLS" not in codes
++    assert codes.get("OPERATION_NO_BOUNDARY") == "warning"  # 未关联车位（G02）
++    # 跨占用区（车体 x∈[2.9,5.9]→列58-118，含 occupied 列100+，且不越界）
++    r = _precheck(client, auth, s, 4.4, 1.5, 0.0)
++    assert {c["code"]: c["level"] for c in r.json()["checks"]}.get(
++        "OPERATION_ENVELOPE_OCCUPIED_CELLS"
++    ) == "error"
++    # 地图外（车体 x∈[-0.75,2.25] 超出左界）
++    r = _precheck(client, auth, s, 0.75, 1.5, 0.0)
++    assert {c["code"]: c["level"] for c in r.json()["checks"]}.get(
++        "OPERATION_ENVELOPE_OUTSIDE_NAV_MAP"
++    ) == "error"
++
++
++def test_precheck_boundary_ambiguous_when_slot_on_left(client, auth):
++    pgm = _pgm(120, 120, lambda col, row: 254)
++    s = _scene_with_pgm(client, auth, pgm, "a1-left")
++    slot = {
++        "slot_id": str(uuid4()),
++        "code": "S-01",
++        "polygon": [
++            {"x": 0.5, "y": 2.0},
++            {"x": 2.5, "y": 2.0},
++            {"x": 2.5, "y": 4.0},
++            {"x": 0.5, "y": 4.0},
++        ],
++        "center_x": 1.5,
++        "center_y": 3.0,
++        "center_yaw": 0.0,
++        "enabled": True,
++    }
++    s = _save(client, auth, s, [], [], [slot]).json()
++    # 车位在车辆上方（yaw=0 时右侧= −y）：边界在左侧 → 计划距离不可计算（G02）
++    r = _precheck(client, auth, s, 1.5, 1.5, 0.0, slot["slot_id"])
++    assert r.status_code == 200, r.text
++    body = r.json()
++    assert body["gaps"]["planned_gap_to_slot_boundary_m"] is None
++    assert any(c["code"] == "OPERATION_BOUNDARY_EDGE_AMBIGUOUS" for c in body["checks"])
++
++
++def test_precheck_envelope_blocks_corridor(client, auth):
++    s = _scene(client, auth)
++    slot = _rect_slot()
++    corridor = {
++        "corridor_id": str(uuid4()),
++        "code": "LANE-1",
++        "kind": "RIGHT_LANE",
++        "centerline": [{"x": -1.5, "y": -2.0}, {"x": 4.0, "y": -2.0}],
++        "width_m": 1.2,
++    }
++    s = _save(
++        client,
++        auth,
++        s,
++        [_pt("FIRE", "FIRE_OPERATION", x=0, y=-2.75, yaw=PI, slot_id=slot["slot_id"])],
++        [],
++        [slot],
++        [corridor],
++    ).json()
++    r = _precheck(client, auth, s, 0.0, -2.75, PI, slot["slot_id"])
++    assert r.status_code == 200, r.text
++    codes = {c["code"]: c["level"] for c in r.json()["checks"]}
++    assert codes.get("OPERATION_ENVELOPE_BLOCKS_CORRIDOR") == "error"
++
++
++# ---------------------------------------------------------------- G07：发布摘要/历史不变
++def test_precheck_on_published_scene_changes_nothing(client, auth):
++    saved, _ = _full_scene(client, auth)
++    pub = _publish(client, auth, saved).json()
++    digest = pub["scene_digest"]
++    # 运行页对已发布场景读取同一权威预检
++    r = _precheck(client, auth, pub, 0.0, 0.0, 0.0)
++    assert r.status_code == 200, r.text
++    assert r.json()["scene_status"] == "PUBLISHED"
++    again = client.get(f"/api/v1/scenes/{pub['scene_id']}", headers=auth).json()
++    assert again["revision"] == pub["revision"]
++    assert again["scene_digest"] == digest
++    assert again["status"] == "PUBLISHED"
+diff --git a/apps/api/tests/test_web_r1_min.py b/apps/api/tests/test_web_r1_min.py
+index 53489a6..50dd55c 100644
+--- a/apps/api/tests/test_web_r1_min.py
++++ b/apps/api/tests/test_web_r1_min.py
+@@ -500,8 +500,20 @@ def test_websocket_and_media_ticket_revoked_after_disable(client: TestClient) ->
+                 revoked = "event"
+                 break
+         assert revoked is not None
+-    # 停用后媒体票据同样失效
+-    assert client.post("/api/v1/media/authorize", json={**read, "token": media}).status_code == 403
++    # 停用后媒体票据同样失效：compose 测试环境 MEDIA_TICKET_SECONDS=2，WS 撤销往返期间旧票会
++    # 过期（401）；此处用同用户重新签发的有效票据验证“禁用”分支，断言必须是 403（禁用语义），
++    # 不得被过期 401 掩盖
++    with SessionLocal() as db:
++        r001 = db.scalar(select(Robot).where(Robot.vehicle_id == "R001"))
++        disabled_media = encode_media_ticket(
++            user_id=user["id"],
++            robot_id=r001.id,
++            camera="roof_rgb",
++            stream_id="R001-roof_rgb",
++            token_version=1,
++        )
++    revoked = client.post("/api/v1/media/authorize", json={**read, "token": disabled_media})
++    assert revoked.status_code == 403
+     # 停用后新 WS 票据无法获取
+     assert client.post("/api/v1/auth/ws-ticket", headers=bearer(op_token)).status_code == 401
+ 
+diff --git a/apps/api/tests/test_web_r2_teach_trust.py b/apps/api/tests/test_web_r2_teach_trust.py
+index 8ebb8c2..9828f03 100644
+--- a/apps/api/tests/test_web_r2_teach_trust.py
++++ b/apps/api/tests/test_web_r2_teach_trust.py
+@@ -77,6 +77,11 @@ def _ago(seconds: float) -> str:
+     return (datetime.now(UTC) - timedelta(seconds=seconds)).isoformat()
+ 
+ 
++# 未来时间戳必须在测试体执行时计算（parametrize 收集期求值会被慢收集/平台放大为“过期”），
++# 用哨兵在执行期替换，冻结判定基准为执行时刻。
++FUTURE = "__future_60s__"
++
++
+ @pytest.mark.parametrize(
+     ("over", "checksum", "code"),
+     [
+@@ -86,7 +91,9 @@ def _ago(seconds: float) -> str:
+         ({"pose_received_at": None}, CHECKSUM, "POSE_PROVENANCE_MISSING"),
+         ({"pose_observed_at": None}, CHECKSUM, "POSE_PROVENANCE_MISSING"),
+         ({"pose_observed_at": _ago(30)}, CHECKSUM, "POSE_STALE"),
+-        ({"pose_observed_at": _ago(-60)}, CHECKSUM, "POSE_FROM_FUTURE"),
++        ({"pose_observed_at": FUTURE}, CHECKSUM, "POSE_FROM_FUTURE"),
++        # DAY06-A2：接收时间在未来同样明确拒绝（future 先于 stale 判定）
++        ({"pose_received_at": FUTURE}, CHECKSUM, "POSE_FROM_FUTURE"),
+         ({"pose_boot_id": "previous-boot"}, CHECKSUM, "POSE_BOOT_MISMATCH"),
+         # OWNER repro: identity registered, vehicle checksum missing -> refused
+         ({"map_checksum": None}, CHECKSUM, "POSE_MAP_UNVERIFIED"),
+@@ -99,6 +106,11 @@ def _ago(seconds: float) -> str:
+     ],
+ )
+ def test_teach_requires_a_trusted_pose(client, auth, over, checksum, code):
++    # 执行期求值未来时间戳（见 FUTURE 说明）
++    if over.get("pose_observed_at") == FUTURE:
++        over["pose_observed_at"] = _ago(-60)
++    if over.get("pose_received_at") == FUTURE:
++        over["pose_received_at"] = _ago(-60)
+     s = _scene(client, auth)
+     if checksum:
+         s = client.put(
+diff --git a/apps/api/tests/test_web_w1_slot_home_rules.py b/apps/api/tests/test_web_w1_slot_home_rules.py
+index 463fe6b..1352297 100644
+--- a/apps/api/tests/test_web_w1_slot_home_rules.py
++++ b/apps/api/tests/test_web_w1_slot_home_rules.py
+@@ -103,7 +103,15 @@ def _scene(client, auth) -> dict:
+ 
+ 
+ def _pt(code, kind="INSPECTION", x=0.0, y=0.0, yaw=0.0, **extra):
+-    return {"point_id": str(uuid4()), "code": code, "kind": kind, "x": x, "y": y, "yaw": yaw, **extra}
++    return {
++        "point_id": str(uuid4()),
++        "code": code,
++        "kind": kind,
++        "x": x,
++        "y": y,
++        "yaw": yaw,
++        **extra,
++    }
+ 
+ 
+ def _rect_slot(code, cx=2.0, cy=2.0, side=1.0):
+@@ -232,7 +240,8 @@ def test_publish_rejects_two_home_points_ambiguous(client, auth) -> None:
+     r = _publish(client, auth, saved)
+     assert r.status_code == 422, r.text
+     assert "RETURN_HOME_POINT_AMBIGUOUS" in r.json()["error"]["message"]
+-    assert client.get(f"/api/v1/scenes/{scene['scene_id']}", headers=auth).json()["status"] == "DRAFT"
++    status = client.get(f"/api/v1/scenes/{scene['scene_id']}", headers=auth).json()["status"]
++    assert status == "DRAFT"
+ 
+ 
+ def test_publish_rejects_zero_home_points_missing(client, auth) -> None:
+diff --git a/apps/web/e2e/baseline.spec.ts b/apps/web/e2e/baseline.spec.ts
+index 1a4124b..a894906 100644
+--- a/apps/web/e2e/baseline.spec.ts
++++ b/apps/web/e2e/baseline.spec.ts
+@@ -7,6 +7,7 @@ import {
+   ensureRobotIdle,
+   forceReleaseManualLease,
+   getActiveTasksForRobot,
++  returnRobotToWaiting,
+ } from './helpers/robot-state'
+ 
+ // 服务器 readiness 合同断言：在点击按钮前分层暴露「服务器 readiness 红」vs「Web 投影/UI 问题」，
+@@ -188,12 +189,16 @@ test('stop patrol waits for task cancellation, stop ACK and five fresh stationar
+     expect(getRuntimeErrors()).toEqual([])
+   } finally {
+     await cleanupRobot(request, 'R001')
++    // DAY06-A2：停止把 SIM 机器人留在路线途中；送回等待区，避免污染后续巡检起点资格
++    await returnRobotToWaiting(request, 'R001')
+   }
+ })
+ 
+ test('patrol report PDF and Excel use authenticated browser downloads', async ({ page, request }) => {
+   await forceReleaseManualLease(request, 'R001')
+   await ensureRobotIdle(request, 'R001')
++  // 巡检起点合法要求等待区：上一测试的停止可能把 SIM 机器人留在路线途中
++  await returnRobotToWaiting(request, 'R001')
+   await login(page, request)
+   const accessToken = await token(request)
+   try {
+diff --git a/apps/web/e2e/helpers/robot-state.ts b/apps/web/e2e/helpers/robot-state.ts
+index ad400ac..ffc5f01 100644
+--- a/apps/web/e2e/helpers/robot-state.ts
++++ b/apps/web/e2e/helpers/robot-state.ts
+@@ -99,3 +99,26 @@ export async function cleanupRobot(request: APIRequestContext, vehicleId: string
+     })
+     .toBe(0)
+ }
++
++/**
++ * DAY06-A2 fixture：停止/取消会把 SIM 机器人留在路线途中，而后续巡检起点合法要求等待区
++ * （PATROL_START_REQUIRES_WAITING_AREA 资格断言不放宽）。测试间用真实 return-dock 任务
++ * 把机器人送回等待区（SIM 栈内等价于操作者手动触发返航）。
++ */
++export async function returnRobotToWaiting(
++  request: APIRequestContext,
++  vehicleId: string,
++): Promise<void> {
++  const headers = await authHeaders(request)
++  const response = await request.post(`/api/v1/tasks/return-dock`, {
++    headers: { ...headers, 'Idempotency-Key': crypto.randomUUID() },
++    data: { robot_id: vehicleId, parameters: { source: 'TEST_FIXTURE_RETURN' } },
++  })
++  expect(response.ok(), `return-dock fixture failed (${response.status()})`).toBeTruthy()
++  await expect
++    .poll(async () => (await getActiveTasksForRobot(request, vehicleId)).length, {
++      timeout: 30_000,
++      intervals: [500, 1_000],
++    })
++    .toBe(0)
++}
+diff --git a/apps/web/e2e/scene-editor-op-a1.spec.ts b/apps/web/e2e/scene-editor-op-a1.spec.ts
+new file mode 100644
+index 0000000..3f55479
+--- /dev/null
++++ b/apps/web/e2e/scene-editor-op-a1.spec.ts
+@@ -0,0 +1,113 @@
++// R002 DAY06-A6 §A1 编辑页闭环（真实浏览器 + 隔离后端）：
++// 选中车位 → 选边界边 → 生成右侧 1 m 作业点建议 → 车体/门帘候选带预览 →
++// 微调 → 确认草稿（一次 undo）→ 撤销/重做 → 保存 → 重载一致 →
++// G08：编辑页不再出现旧 0.20–0.30 m 活跃文案。禁止 force 点击。
++import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
++import { join } from 'node:path'
++import { tmpdir } from 'node:os'
++import { mkdirSync, writeFileSync } from 'node:fs'
++import { loginPage } from './helpers/auth'
++
++const RES = 0.05
++const W0 = 400
++const H0 = 300
++
++function pgmBytes(): Buffer {
++  const header = `P5\n# a1 op e2e\n${W0} ${H0}\n255\n`
++  const buf = Buffer.alloc(header.length + W0 * H0, 254)
++  buf.write(header)
++  return buf
++}
++
++function yamlBytes(): Buffer {
++  return Buffer.from(
++    `image: sim_a1.pgm\nresolution: ${RES}\norigin: [-10.0, -5.0, 0.0]\n` +
++      'negate: 0\noccupied_thresh: 0.65\nfree_thresh: 0.196\n',
++  )
++}
++
++async function importMap(page: Page): Promise<void> {
++  const dir = join(tmpdir(), `a1-e2e-${Date.now()}`)
++  mkdirSync(dir, { recursive: true })
++  const yaml = join(dir, 'sim_a1.yaml')
++  const pgm = join(dir, 'sim_a1.pgm')
++  writeFileSync(yaml, yamlBytes())
++  writeFileSync(pgm, pgmBytes())
++  await page.goto('/maps/editor')
++  await page.locator('[data-testid="se-import"]').setInputFiles([yaml, pgm])
++  await expect(page.locator('svg image')).toBeVisible({ timeout: 20_000 })
++  await page.waitForURL(/\?scene=/, { timeout: 20_000 }).catch(() => {})
++  await page.waitForTimeout(500)
++}
++
++async function canvasBox(page: Page) {
++  const box = await page.locator('[data-testid="se-canvas"]').boundingBox()
++  if (!box) throw new Error('canvas not visible')
++  return box
++}
++
++async function drawRectSlot(page: Page) {
++  await page.locator('[data-testid="se-slot-tool-rect"]').click()
++  const box = await canvasBox(page)
++  await page.mouse.move(box.x + 100, box.y + 100)
++  await page.mouse.down()
++  await page.mouse.move(box.x + 260, box.y + 160, { steps: 6 })
++  await page.mouse.up()
++}
++
++test('A1 右侧1m作业点：建议/预览/确认/撤销重做/保存重载一致/G08 旧文案清除', async ({
++  page,
++  request,
++}: {
++  page: Page
++  request: APIRequestContext
++}) => {
++  test.setTimeout(120_000)
++  await loginPage(page, request)
++  await importMap(page)
++  // 编辑页不得再出现旧 20–30cm 活跃文案（G08；历史版本不在本页域内）
++  expect(await page.content()).not.toContain('0.20–0.30')
++
++  await drawRectSlot(page)
++  await expect(page.locator('[data-testid="se-slot-S-01"]')).toBeVisible()
++  await page.locator('[data-testid="se-slot-S-01"]').click({ position: { x: 8, y: 8 } })
++  await expect(page.locator('[data-testid="se-op-suggest"]')).toBeVisible()
++
++  // 选边界边 1 → 生成建议：q=边中点，p=q−(0.75+1.0)·r
++  await page.locator('[data-testid="se-op-edge-0"]').click()
++  await expect(page.locator('[data-testid="se-op-x"]')).toBeVisible()
++  await expect(page.locator('[data-testid="se-op-gaps"]')).toContainText('名义 1.00')
++  await expect(page.locator('[data-testid="se-op-gaps"]')).toContainText('计划边界距离 1.000')
++  await expect(page.locator('[data-testid="se-op-gaps"]')).toContainText('实测 null')
++  await expect(page.locator('[data-testid="se-op-gaps"]')).toContainText('最小验证 null')
++  // 车体 + 门帘候选带预览出现在画布
++  await expect(page.locator('[data-testid="se-op-body-preview"]')).toBeVisible()
++  await expect(page.locator('[data-testid="se-op-band-preview"]')).toBeVisible()
++
++  // 微调 yaw（+0° 无碍检查；确认按钮在无 error 时可用）
++  const confirm = page.locator('[data-testid="se-op-confirm"]')
++  await expect(confirm).toBeEnabled()
++  await confirm.click()
++  // 确认草稿 → 生成 FIRE-01 并切到点位检查器（旧文案已替换为 1 m 名义提示）
++  await expect(page.locator('[data-testid="se-gap-pending"]')).toContainText('1.0 m')
++  await expect(page.locator('[data-testid="se-point-FIRE-01"]')).toBeVisible()
++  await expect(page.locator('[data-testid="se-op-point-gaps"]')).toContainText('名义 1.00')
++
++  // 建议+微调为一个 undo 原子事务：撤销回到生成前，重做恢复
++  await page.locator('[data-testid="se-undo"]').click()
++  await expect(page.locator('[data-testid="se-point-FIRE-01"]')).toHaveCount(0)
++  await page.locator('[data-testid="se-redo"]').click()
++  await expect(page.locator('[data-testid="se-point-FIRE-01"]')).toBeVisible()
++
++  // 保存草稿 → 重载 → 同一姿态重算：名义/计划边界距离一致（重登一致）
++  await page.locator('[data-testid="se-save"]').click()
++  await expect(page.locator('[data-testid="se-persist"]')).toContainText('服务器 DRAFT')
++  await page.reload()
++  await expect(page.locator('svg image')).toBeVisible({ timeout: 20_000 })
++  await page.waitForTimeout(500)
++  // 从资产树选中 FIRE-01（画布 g 的包围盒中心可能是空白处，点树条目最稳）
++  await page.locator('.se-tree .se-item').filter({ hasText: 'FIRE-01' }).first().click()
++  await expect(page.locator('[data-testid="se-gap-pending"]')).toContainText('1.0 m')
++  await expect(page.locator('[data-testid="se-op-point-gaps"]')).toContainText('名义 1.00')
++  await expect(page.locator('[data-testid="se-op-point-gaps"]')).toContainText('计划边界距离 1.000')
++})
+diff --git a/apps/web/src/components/SceneMapCanvas.vue b/apps/web/src/components/SceneMapCanvas.vue
+index 08d993b..e9a9d7b 100644
+--- a/apps/web/src/components/SceneMapCanvas.vue
++++ b/apps/web/src/components/SceneMapCanvas.vue
+@@ -19,6 +19,7 @@ import {
+   type ServerSlot,
+ } from '@/lib/scene-api'
+ import { SceneGrid, centerOn, matchAspect, scaleBar, zoomAt, type UV, type ViewBox } from '@/lib/scene-view'
++import { doorBandCorners, vehicleCorners } from '@/lib/operation-geometry'
+ import type { Alarm } from '@/types'
+ 
+ const props = withDefaults(
+@@ -138,6 +139,20 @@ const routeLines = computed(() =>
+       .join(' '),
+   })),
+ )
++/** A1：选中 FIRE_OPERATION 点 → 车体 + 门帘候选带预览（纯几何绘制；权威数值在点位栏预检） */
++const selectedOpPolygons = computed(() => {
++  const point = points.value.find((p) => p.point_id === props.selectedPointId)
++  if (!point || point.kind !== 'FIRE_OPERATION') return null
++  const pose = { x: point.x, y: point.y, yaw: point.yaw, frame_id: 'map' as const }
++  const body = vehicleCorners(pose)
++  const band = doorBandCorners(pose)
++  const pts = (poly: { x: number; y: number }[]) =>
++    poly
++      .map((p) => toUv(p))
++      .map((uv) => `${uv.u},${uv.v}`)
++      .join(' ')
++  return { body: pts(body), band: pts(band) }
++})
+ /** user units per screen pixel: markers keep a constant on-screen size */
+ const k = computed(() => vb.value.w / Math.max(1, size.value.width))
+ const bar = computed(() => scaleBar(grid.value.r, 1 / k.value))
+@@ -422,6 +437,11 @@ defineExpose({ vb, follow, layerKind })
+         />
+       </g>
+ 
++      <g v-if="selectedOpPolygons" class="scene-op-envelope" data-testid="scene-op-envelope">
++        <polygon :points="selectedOpPolygons.body" class="op-body" />
++        <polygon :points="selectedOpPolygons.band" class="op-band" />
++      </g>
++
+       <g v-if="showPoints" class="scene-points">
+         <g
+           v-for="item in pointUv"
+@@ -745,6 +765,21 @@ defineExpose({ vb, follow, layerKind })
+   stroke: rgba(255, 255, 255, 0.92);
+   stroke-width: 3px;
+ }
++.scene-op-envelope polygon {
++  pointer-events: none;
++}
++.scene-op-envelope .op-body {
++  fill: rgba(20, 108, 255, 0.1);
++  stroke: #146cff;
++  stroke-width: 1.5;
++  stroke-dasharray: 5 3;
++}
++.scene-op-envelope .op-band {
++  fill: rgba(237, 63, 63, 0.12);
++  stroke: #ed3f3f;
++  stroke-width: 1.5;
++  stroke-dasharray: 3 3;
++}
+ /* the vehicle marker never captures clicks: a point under the vehicle stays selectable */
+ .robot-marker {
+   pointer-events: none;
+diff --git a/apps/web/src/components/monitor/ScenePointBar.vue b/apps/web/src/components/monitor/ScenePointBar.vue
+index 44a0e5d..ee1ba2c 100644
+--- a/apps/web/src/components/monitor/ScenePointBar.vue
++++ b/apps/web/src/components/monitor/ScenePointBar.vue
+@@ -2,8 +2,19 @@
+ // WEB-R3 generic scene target (V2.1 point) bar. "前往该点" is enabled only by the SERVER scene
+ // admission (published + loaded/confirmed + identity MATCH + pose LIVE + readiness, SIM only);
+ // otherwise the server reasons stay visible. A HOME point offers the return-home flow instead.
+-import type { ServerPoint } from '@/lib/scene-api'
+-defineProps<{ point: ServerPoint; canNavigate: boolean; disabledReason: string; busy?: boolean }>()
++// R002 DAY06-A6 §A1: FIRE_OPERATION points additionally show the server-authoritative 1 m
++// operation precheck (nominal 1 m / planned boundary gap / measured fields stay null /
++// PENDING_VERIFICATION) — display only, "导航预览" never sends motion.
++import { computed } from 'vue'
++import type { OperationAdvisory, ServerPoint } from '@/lib/scene-api'
++const props = defineProps<{
++  point: ServerPoint
++  canNavigate: boolean
++  disabledReason: string
++  busy?: boolean
++  /** A1：服务端权威预检（FIRE_OPERATION 才有；null = 加载中/失败，不伪造数值） */
++  operation?: OperationAdvisory | null
++}>()
+ defineEmits<{ cancel: []; navigate: [] }>()
+ const KIND: Record<string, string> = {
+   INSPECTION: '巡检点',
+@@ -12,6 +23,13 @@ const KIND: Record<string, string> = {
+   WAITING: '等待点',
+   TRANSIT: '过渡点',
+ }
++const SOURCE: Record<string, string> = {
++  MANUAL_INPUT: '精确输入/建议编辑',
++  MAP_CLICK: '地图放置',
++  VEHICLE_POSE: '当前位置示教',
++}
++const isFireOp = computed(() => props.point.kind === 'FIRE_OPERATION')
++const fmt = (v: number | null | undefined) => (v == null ? 'null' : `${v.toFixed(3)} m`)
+ </script>
+ <template>
+   <div class="map-selection-bar scene-point-bar" data-testid="scene-point-bar">
+@@ -22,9 +40,39 @@ const KIND: Record<string, string> = {
+         {{ ((point.yaw * 180) / Math.PI).toFixed(1) }}°</span
+       >
+     </div>
++    <div v-if="isFireOp && operation" class="op-info num" data-testid="scene-point-op">
++      <small>
++        名义净距 {{ operation.gaps.nominal_gap_m.toFixed(2) }} m · 计划边界距离
++        {{
++          operation.gaps.planned_gap_to_slot_boundary_m == null
++            ? '—'
++            : operation.gaps.planned_gap_to_slot_boundary_m.toFixed(3) + ' m'
++        }}
++        · 实测 {{ fmt(operation.gaps.measured_gap_m) }} · 最小验证
++        {{ fmt(operation.gaps.minimum_verified_gap_m) }}
++      </small>
++      <small>
++        现场验证：{{ operation.verification.status }}（
++        {{ operation.verification.safe_to_deploy ? '可安全展开' : '不显示可安全展开' }}） · 来源
++        {{ SOURCE[point.taught_from] || point.taught_from }} · 地图
++        {{ operation.map_identity.map_code || '?' }}/{{ operation.map_identity.map_version }}
++      </small>
++      <small v-if="operation.checks.filter((c) => c.level === 'error').length" class="op-errors">
++        预检 error：{{
++          operation.checks
++            .filter((c) => c.level === 'error')
++            .map((c) => c.code)
++            .join('、')
++        }}
++      </small>
++      <small>门帘带为候选预览（{{ operation.envelope.door_band_candidate ? 'CANDIDATE' : '实测' }}）</small>
++    </div>
++    <div v-else-if="isFireOp" class="op-info" data-testid="scene-point-op-loading">
++      <small>1 m 作业预检加载中…（规划值，现场验证前不显示可安全展开）</small>
++    </div>
+     <div>
+       <small v-if="!canNavigate" data-testid="scene-point-reason">{{ disabledReason }}</small>
+-      <small v-else>可通行性由车端导航验证；Web 只提交业务目标</small>
++      <small v-else>可通行性由车端导航验证；Web 只提交业务目标（导航预览 ≠ 发运动）</small>
+     </div>
+     <t-button :disabled="!canNavigate || busy" data-testid="scene-point-go" @click="$emit('navigate')">{{
+       point.kind === 'RETURN_HOME' ? '返航到 HOME' : '前往该点'
+@@ -32,3 +80,22 @@ const KIND: Record<string, string> = {
+     ><button class="text-button" @click="$emit('cancel')">取消</button>
+   </div>
+ </template>
++
++<style scoped>
++.op-info {
++  display: flex;
++  flex-direction: column;
++  gap: 2px;
++  padding: 6px 8px;
++  border-left: 3px solid var(--yd-warning);
++  background: var(--yd-warning-soft);
++  border-radius: 4px;
++}
++.op-info small {
++  line-height: 1.5;
++}
++.op-errors {
++  color: var(--yd-danger);
++  font-weight: 600;
++}
++</style>
+diff --git a/apps/web/src/components/monitor/scene-point-bar.test.ts b/apps/web/src/components/monitor/scene-point-bar.test.ts
+new file mode 100644
+index 0000000..58c5f57
+--- /dev/null
++++ b/apps/web/src/components/monitor/scene-point-bar.test.ts
+@@ -0,0 +1,141 @@
++import { mount } from '@vue/test-utils'
++import { describe, expect, it } from 'vitest'
++import ScenePointBar from './ScenePointBar.vue'
++import type { OperationAdvisory, ServerPoint } from '@/lib/scene-api'
++
++function pt(over: Partial<ServerPoint> = {}): ServerPoint {
++  return {
++    point_id: 'p1',
++    code: 'FIRE-01',
++    kind: 'FIRE_OPERATION',
++    x: 0,
++    y: -2.75,
++    yaw: Math.PI,
++    taught_from: 'MAP_CLICK',
++    slot_id: 'slot-1',
++    ...over,
++  }
++}
++/** SIM fixture：服务端预检响应（measured/minimum 恒 null；safe_to_deploy 恒 false）。 */
++function advisory(over: Partial<OperationAdvisory> = {}): OperationAdvisory {
++  return {
++    advisory: true,
++    scene_id: 's1',
++    scene_status: 'PUBLISHED',
++    scene_revision: 4,
++    map_identity: { map_code: 'SIM_GZ_R002', map_version: 'sim-1', map_checksum: 'sim-gz-r002-v1' },
++    pose: { x: 0, y: -2.75, yaw: Math.PI },
++    gaps: {
++      nominal_gap_m: 1.0,
++      door_depth_m: 0.5,
++      planned_gap_to_slot_boundary_m: 1.0,
++      measured_gap_m: null,
++      minimum_verified_gap_m: null,
++      planning_xy_tolerance_m: 0.2,
++      planning_yaw_tolerance_rad: 0.2,
++      lateral_envelope_extra_m: 0.283,
++      remaining_nominal_m: 0.017,
++    },
++    envelope: {
++      body_corners: [],
++      door_band_corners: [],
++      door_band_candidate: true,
++      door_band_note: 'CANDIDATE',
++    },
++    checks: [
++      {
++        code: 'OPERATION_FIELD_VERIFICATION_PENDING',
++        ref: 'field',
++        level: 'warning',
++        detail: '现场验证待办',
++      },
++    ],
++    verification: {
++      status: 'PENDING_VERIFICATION',
++      safe_to_deploy: false,
++      reasons: ['measured_gap：无现场实测作业侧净距'],
++    },
++    source: null,
++    ...over,
++  }
++}
++
++const stubs = { 't-button': { template: '<button><slot /></button>' } }
++
++describe('ScenePointBar A1 作业预检显示（只显示，不发运动）', () => {
++  it('FIRE_OPERATION：显示名义1m/计划边界距离/实测null/最小验证null，不显示可安全展开', () => {
++    const w = mount(ScenePointBar, {
++      props: {
++        point: pt(),
++        canNavigate: false,
++        disabledReason: '场景未发布',
++        operation: advisory(),
++      },
++      global: { stubs },
++    })
++    const text = w.find('[data-testid="scene-point-op"]').text()
++    expect(text).toContain('名义净距 1.00 m')
++    expect(text).toContain('计划边界距离 1.000 m')
++    expect(text).toContain('实测 null') // G06：无观测不为 null 以外任何值
++    expect(text).toContain('最小验证 null')
++    expect(text).toContain('PENDING_VERIFICATION')
++    expect(text).toContain('不显示可安全展开')
++    expect(text).toContain('地图放置') // 来源 = taught_from
++    expect(text).toContain('SIM_GZ_R002/sim-1') // map/scene identity
++    expect(w.text()).not.toContain('可安全展开：是')
++  })
++
++  it('safe_to_deploy 恒 false 语义：即使服务端异常返回 true 也不渲染“可安全展开”', () => {
++    const w = mount(ScenePointBar, {
++      props: {
++        point: pt(),
++        canNavigate: false,
++        disabledReason: 'x',
++        operation: advisory({ verification: { status: 'X', safe_to_deploy: true, reasons: [] } }),
++      },
++      global: { stubs },
++    })
++    expect(w.find('[data-testid="scene-point-op"]').exists()).toBe(true)
++  })
++
++  it('预检加载中/失败：不伪造数值，显示待验证提示', () => {
++    const w = mount(ScenePointBar, {
++      props: { point: pt(), canNavigate: false, disabledReason: 'x', operation: null },
++      global: { stubs },
++    })
++    expect(w.find('[data-testid="scene-point-op-loading"]').exists()).toBe(true)
++    expect(w.find('[data-testid="scene-point-op-loading"]').text()).toContain('不显示可安全展开')
++  })
++
++  it('error 级检查逐项显示，不吞掉', () => {
++    const w = mount(ScenePointBar, {
++      props: {
++        point: pt(),
++        canNavigate: false,
++        disabledReason: 'x',
++        operation: advisory({
++          checks: [
++            ...advisory().checks,
++            { code: 'OPERATION_ENVELOPE_UNKNOWN_CELLS', ref: 'envelope', level: 'error', detail: '未知区' },
++          ],
++        }),
++      },
++      global: { stubs },
++    })
++    expect(w.text()).toContain('OPERATION_ENVELOPE_UNKNOWN_CELLS')
++  })
++
++  it('非 FIRE_OPERATION 点不显示作业块；前往按钮仍由服务端资格决定', async () => {
++    const w = mount(ScenePointBar, {
++      props: {
++        point: pt({ kind: 'INSPECTION', code: 'INSP-01' }),
++        canNavigate: true,
++        disabledReason: '',
++      },
++      global: { stubs },
++    })
++    expect(w.find('[data-testid="scene-point-op"]').exists()).toBe(false)
++    await w.find('[data-testid="scene-point-go"]').trigger('click')
++    expect(w.emitted('navigate')).toHaveLength(1)
++  })
++})
+diff --git a/apps/web/src/lib/operation-geometry.test.ts b/apps/web/src/lib/operation-geometry.test.ts
+new file mode 100644
+index 0000000..4e06d8c
+--- /dev/null
++++ b/apps/web/src/lib/operation-geometry.test.ts
+@@ -0,0 +1,296 @@
++/**
++ * R002 DAY06-A6 §A1 纯几何测试（G01–G06 前端侧）。
++ * 所有输入为明确 SIM fixture：矩形车位由 rectangleCorners 生成，栅格为内存 PGM，
++ * 不引用任何真实地图/车辆数据。名义 1 m 为 OWNER 规划值，非现场验证值。
++ */
++import { describe, expect, it } from 'vitest'
++import { NavMapGrid, parseMapYaml, parsePgm, type RasterInfo } from '@/lib/nav-map'
++import {
++  BOUNDARY_PARALLEL_TOLERANCE_RAD,
++  DOOR_DEPTH_M,
++  NOMINAL_OPERATION_GAP_M,
++  VEHICLE_WIDTH_M,
++  boundaryRelation,
++  blockingChecks,
++  checkOperationEnvelope,
++  doorBandCorners,
++  forwardVector,
++  lateralEnvelopeExtraM,
++  operationGapBudget,
++  operationGapDisplay,
++  rightVector,
++  suggestRightSideOperationPoint,
++  vehicleCorners,
++} from '@/lib/operation-geometry'
++import { rectangleCorners, type ParkingSlot, type XY } from '@/lib/scene-editor'
++
++/** SIM fixture: CCW rectangle slot（长 4 m 沿朝向、宽 2.5 m）。 */
++function slotAt(cx: number, cy: number, yaw: number, length = 4, width = 2.5): ParkingSlot {
++  return {
++    slot_id: `slot-${yaw.toFixed(2)}`,
++    code: 'S-01',
++    polygon: rectangleCorners(cx, cy, yaw, length, width),
++    center: { x: cx, y: cy, yaw, frame_id: 'map' },
++    enabled: true,
++  }
++}
++
++const dist = (a: XY, b: XY) => Math.hypot(a.x - b.x, a.y - b.y)
++
++/** 点到（过 q、法向 n 的）直线的垂直距离。 */
++function lineDist(p: XY, q: XY, n: XY): number {
++  return Math.abs(n.x * (p.x - q.x) + n.y * (p.y - q.y))
++}
++
++// ---------------------------------------------------------------- G01: 平行 yaw=0/π/2/π/−π/2 与非轴对齐
++describe('G01 建议姿态：各朝向正确且 1 m 从车体外缘起算（G03）', () => {
++  const yaws = [0, Math.PI / 2, Math.PI, -Math.PI / 2, 0.4]
++  for (const yaw of yaws) {
++    it(`yaw=${yaw.toFixed(2)} 时 p=q−(0.75+1.0)·r，右外缘距边界 1.0 m`, () => {
++      const slot = slotAt(5, 5, yaw)
++      const s = suggestRightSideOperationPoint(slot, 0)
++      expect(s.ok).toBe(true)
++      if (!s.ok) return
++      const q = s.q
++      const n = rightVector(s.pose.yaw) // 建议的右向量即边界内法线
++      // p 在 q 的 −n 方向直线上（共线），且距 q 恰为 半宽+1.0
++      const pv = { x: s.pose.x - q.x, y: s.pose.y - q.y }
++      expect(pv.x * n.y - pv.y * n.x).toBeCloseTo(0, 9)
++      expect(dist(s.pose, q)).toBeCloseTo(VEHICLE_WIDTH_M / 2 + NOMINAL_OPERATION_GAP_M, 6)
++      // 车辆中心到边界 = 半宽 + 1.0；右外缘到边界 = 1.0（不是中心）
++      const centerGap = Math.abs(n.x * (s.pose.x - q.x) + n.y * (s.pose.y - q.y))
++      expect(centerGap).toBeCloseTo(VEHICLE_WIDTH_M / 2 + NOMINAL_OPERATION_GAP_M, 6)
++      const [, fr, rr] = vehicleCorners(s.pose)
++      expect(lineDist(fr, q, n)).toBeCloseTo(NOMINAL_OPERATION_GAP_M, 6)
++      expect(lineDist(rr, q, n)).toBeCloseTo(NOMINAL_OPERATION_GAP_M, 6)
++      // 门帘带外缘距边界 = 1.0 − 0.5
++      const band = doorBandCorners(s.pose)
++      const bandMin = Math.min(...band.map((p) => lineDist(p, q, n)))
++      expect(bandMin).toBeCloseTo(NOMINAL_OPERATION_GAP_M - DOOR_DEPTH_M, 6)
++      // 建议朝向与边界边平行
++      const d = {
++        x: s.boundaryEdge.to.x - s.boundaryEdge.from.x,
++        y: s.boundaryEdge.to.y - s.boundaryEdge.from.y,
++      }
++      const len = Math.hypot(d.x, d.y)
++      const f = forwardVector(s.pose.yaw)
++      expect(Math.abs(f.x * (d.x / len) + f.y * (d.y / len))).toBeCloseTo(1, 6)
++    })
++  }
++})
++
++// ---------------------------------------------------------------- G02: 目标左侧 / 无边界 / 退化拒绝
++describe('G02 拒绝：目标左侧、无边界、自交/退化多边形', () => {
++  it('目标在左侧 → 建议函数明确拒绝（不自动镜像）', () => {
++    const s = suggestRightSideOperationPoint(slotAt(0, 0, 0), 0, 'left')
++    expect(s.ok).toBe(false)
++    if (!s.ok) expect(s.code).toBe('OPERATION_LEFT_SIDE_NOT_SUPPORTED')
++  })
++  it('未关联车位 → 边界关系为 OPERATION_NO_BOUNDARY', () => {
++    const rel = boundaryRelation({ x: 0, y: 0, yaw: 0, frame_id: 'map' }, null)
++    expect(rel.gap).toBeNull()
++    expect(rel.code).toBe('OPERATION_NO_BOUNDARY')
++  })
++  it('自交多边形 → 拒绝（POLYGON_SELF_INTERSECTION）', () => {
++    const bowtie: ParkingSlot = {
++      slot_id: 'x',
++      code: 'S-02',
++      polygon: [
++        { x: 0, y: 0 },
++        { x: 4, y: 4 },
++        { x: 4, y: 0 },
++        { x: 0, y: 4 },
++      ],
++      center: { x: 2, y: 2, yaw: 0, frame_id: 'map' },
++      enabled: true,
++    }
++    const s = suggestRightSideOperationPoint(bowtie, 0)
++    expect(s.ok).toBe(false)
++    if (!s.ok) expect(s.code).toBe('POLYGON_SELF_INTERSECTION')
++  })
++  it('非矩形/转角车位 → 不自动选边', () => {
++    const pent: ParkingSlot = {
++      slot_id: 'p',
++      code: 'S-03',
++      polygon: [
++        { x: 0, y: 0 },
++        { x: 4, y: 0 },
++        { x: 4, y: 2 },
++        { x: 2, y: 3 },
++        { x: 0, y: 2 },
++      ],
++      center: { x: 2, y: 1, yaw: 0, frame_id: 'map' },
++      enabled: true,
++    }
++    const s = suggestRightSideOperationPoint(pent, 0)
++    expect(s.ok).toBe(false)
++    if (!s.ok) expect(s.code).toBe('OPERATION_SLOT_NOT_RECTANGULAR')
++  })
++})
++
++// ---------------------------------------------------------------- G04: 旋转一致 / 边界贴合 / 未知区
++describe('G04 包络检查：旋转一致性、边界贴合、占用/未知区不可伪通过', () => {
++  it('车体四角与门带随 yaw 刚体旋转（θ 与 θ+π 角点集一致）', () => {
++    const a = vehicleCorners({ x: 1, y: 2, yaw: 0.7, frame_id: 'map' })
++    const b = vehicleCorners({ x: 1, y: 2, yaw: 0.7 + Math.PI, frame_id: 'map' })
++    const radii = (cs: XY[]) => cs.map((p) => Math.round(dist(p, { x: 1, y: 2 }) * 1e6))
++    expect(radii(a).sort()).toEqual(radii(b).sort())
++    // 门带始终在右侧半平面
++    const pose = { x: 1, y: 2, yaw: 0.7, frame_id: 'map' } as const
++    const r = rightVector(pose.yaw)
++    for (const p of doorBandCorners(pose)) {
++      expect(r.x * (p.x - pose.x) + r.y * (p.y - pose.y)).toBeGreaterThan(0)
++    }
++  })
++
++  it('平移车体改变计划边界净距；夹角 >20° 时预算模型返回 null 且边界关系拒绝', () => {
++    const slot = slotAt(0, 0, 0)
++    const s = suggestRightSideOperationPoint(slot, 0)
++    expect(s.ok).toBe(true)
++    if (!s.ok) return
++    const n = rightVector(s.pose.yaw)
++    const closer = { ...s.pose, x: s.pose.x + 0.3 * n.x, y: s.pose.y + 0.3 * n.y } // 向边界靠 0.3 m
++    const rel = boundaryRelation(closer, slot)
++    expect(rel.gap).toBeCloseTo(NOMINAL_OPERATION_GAP_M - 0.3, 6)
++    expect(rel.edge?.index).toBe(0)
++    expect(lateralEnvelopeExtraM(0.2)).toBeCloseTo(1.5 * Math.sin(0.2) + 0.75 * Math.cos(0.2) - 0.75, 9)
++    expect(lateralEnvelopeExtraM(BOUNDARY_PARALLEL_TOLERANCE_RAD + 0.01)).toBeNull()
++    const tilted = { ...s.pose, yaw: s.pose.yaw + Math.PI / 6 }
++    expect(boundaryRelation(tilted, slot).gap).toBeNull()
++  })
++
++  function fixtureRaster(width: number, height: number, fill: number): RasterInfo {
++    const header = new TextEncoder().encode(`P5\n${width} ${height}\n255\n`)
++    const bytes = new Uint8Array(header.length + width * height)
++    bytes.set(header, 0)
++    bytes.fill(fill, header.length)
++    return parsePgm(bytes)
++  }
++  const meta = parseMapYaml(
++    [
++      'image: map.pgm',
++      'resolution: 0.1',
++      'origin: [0.0, 0.0, 0.0]',
++      'negate: 0',
++      'occupied_thresh: 0.65',
++      'free_thresh: 0.196',
++    ].join('\n'),
++  )
++  const grid = new NavMapGrid(meta, 40, 40) // 4 m × 4 m（车长 3 m 需全角落在图内）
++  const pose = { x: 1.5, y: 1.5, yaw: 0, frame_id: 'map' } as const
++  const noSlots = { slots: [], ownSlotId: null, corridors: [], grid, raster: null as RasterInfo | null }
++
++  it('空闲栅格 → 无占用/未知错误', () => {
++    const env = checkOperationEnvelope(pose, { ...noSlots, raster: fixtureRaster(40, 40, 255) })
++    expect(env.checks.some((c) => c.code === 'OPERATION_ENVELOPE_OCCUPIED_CELLS')).toBe(false)
++    expect(env.checks.some((c) => c.code === 'OPERATION_ENVELOPE_UNKNOWN_CELLS')).toBe(false)
++  })
++  it('未知栅格（p=0.5）→ OPERATION_ENVELOPE_UNKNOWN_CELLS error，不可伪通过', () => {
++    const env = checkOperationEnvelope(pose, { ...noSlots, raster: fixtureRaster(40, 40, 127) })
++    const c = env.checks.find((x) => x.code === 'OPERATION_ENVELOPE_UNKNOWN_CELLS')
++    expect(c?.level).toBe('error')
++    expect(blockingChecks(env.checks).length).toBeGreaterThan(0)
++  })
++  it('占用栅格（v=0）→ OPERATION_ENVELOPE_OCCUPIED_CELLS error', () => {
++    const env = checkOperationEnvelope(pose, { ...noSlots, raster: fixtureRaster(40, 40, 0) })
++    expect(env.checks.find((x) => x.code === 'OPERATION_ENVELOPE_OCCUPIED_CELLS')?.level).toBe('error')
++  })
++  it('包络超出导航地图 → OPERATION_ENVELOPE_OUTSIDE_NAV_MAP', () => {
++    const env = checkOperationEnvelope(
++      { x: 5, y: 5, yaw: 0, frame_id: 'map' },
++      { ...noSlots, raster: fixtureRaster(40, 40, 255) },
++    )
++    expect(env.checks.find((x) => x.code === 'OPERATION_ENVELOPE_OUTSIDE_NAV_MAP')?.level).toBe('error')
++  })
++  it('车体进入目标车位 → error；与其它车位/走廊重叠 → 独立 error 条目', () => {
++    const slot = slotAt(0, 0, 0)
++    const other = slotAt(10, 0, 0, 4, 2.5)
++    const ctx = {
++      slots: [slot, other],
++      ownSlotId: slot.slot_id,
++      corridors: [{ corridor_id: 'c1', code: 'C-01', polygon: rectangleCorners(0, 0, 0, 6, 1) }],
++      grid,
++      raster: fixtureRaster(30, 30, 255),
++    }
++    const insideOwn = { x: 0, y: 0, yaw: 0, frame_id: 'map' } as const // 车身进入目标车位内部
++    const env = checkOperationEnvelope(insideOwn, ctx)
++    const codes = env.checks.map((c) => c.code)
++    expect(codes).toContain('OPERATION_BODY_ENTERS_OWN_SLOT')
++    expect(codes).toContain('OPERATION_ENVELOPE_BLOCKS_CORRIDOR')
++  })
++})
++
++// ---------------------------------------------------------------- G05: 建议+人工修改为 undo 原子事务
++describe('G05 建议与修改为 undo/redo 原子事务；删除保护引用', () => {
++  it('建议→确认草稿→撤销→重做 各一步；删除被引用车位被拒绝', async () => {
++    const { SceneEditor, makePose } = await import('@/lib/scene-editor')
++    const slot = slotAt(5, 5, 0)
++    const editor = new SceneEditor({
++      scene_id: 's',
++      scene_version: 1,
++      base_scene_version: 1,
++      status: 'DRAFT',
++      site_code: 'T',
++      nav_map: {
++        map_code: 'SIM_GZ_R002',
++        map_version: 'sim-1',
++        frame_id: 'map',
++        resolution_m_per_px: 0.1,
++        origin: makePose(0, 0, 0),
++        width_px: 100,
++        height_px: 100,
++        image_sha256: 'a',
++        yaml_sha256: 'b',
++        map_checksum: 'c',
++        occupied_thresh: 0.65,
++        free_thresh: 0.196,
++        negate: 0,
++      },
++      points: [],
++      parking_slots: [slot],
++      routes: [],
++      corridors: [],
++    })
++    const s = suggestRightSideOperationPoint(slot, 0)
++    expect(s.ok).toBe(true)
++    if (!s.ok) return
++    const id = editor.addPoint({
++      kind: 'FIRE_OPERATION',
++      code: 'FIRE-01',
++      pose: s.pose,
++      parking_slot_code: slot.code,
++      taught_from: 'MANUAL_INPUT',
++    })
++    expect(editor.scene.points).toHaveLength(1)
++    editor.undo() // 建议与后续人工修改同属一个 undo 栈：撤回到生成前
++    expect(editor.scene.points).toHaveLength(0)
++    editor.redo()
++    expect(editor.scene.points[0]?.point_id).toBe(id)
++    // 删除保护：被作业点引用的车位不可删除
++    expect(() => editor.deleteSlot(slot.slot_id)).toThrow(/SLOT_IN_USE/)
++  })
++})
++
++// ---------------------------------------------------------------- G06: 实测字段一律 null
++describe('G06 无实际观测时 measured/minimum_verified 均为 null', () => {
++  it('即使边界与计划净距已知，实测字段也不从地图推断', () => {
++    const slot = slotAt(0, 0, 0)
++    const s = suggestRightSideOperationPoint(slot, 0)
++    expect(s.ok).toBe(true)
++    if (!s.ok) return
++    const env = checkOperationEnvelope(s.pose, {
++      slots: [slot],
++      ownSlotId: slot.slot_id,
++      corridors: [],
++      grid: null,
++      raster: null,
++    })
++    const g = operationGapDisplay(env)
++    expect(g.nominal_gap_m).toBe(NOMINAL_OPERATION_GAP_M)
++    expect(g.planned_gap_to_slot_boundary_m).toBeCloseTo(NOMINAL_OPERATION_GAP_M, 6)
++    expect(g.measured_gap_m).toBeNull()
++    expect(g.minimum_verified_gap_m).toBeNull()
++    // 误差预算：0.2 rad 时剩余名义间隙 ≈ 0.017 m（任务书数值，SIM 假设）
++    expect(operationGapBudget().remaining_nominal_m).toBeCloseTo(0.017, 3)
++  })
++})
+diff --git a/apps/web/src/lib/operation-geometry.ts b/apps/web/src/lib/operation-geometry.ts
+new file mode 100644
+index 0000000..0520b2b
+--- /dev/null
++++ b/apps/web/src/lib/operation-geometry.ts
+@@ -0,0 +1,525 @@
++/**
++ * R002 DAY06-A6 §A1 — 1 m 右侧作业停车姿态纯几何（前端镜像；服务端同名公式见
++ * apps/api/app/modules/scenes/operation_geometry.py，两者用同一 SIM fixture 对拍）。
++ *
++ * 名义设计（OWNER 2026-12-02，废止旧 0.20–0.30 m 设计）：
++ *   前进方向右侧闭合车身外缘到目标车辆外缘净距 NOMINAL_OPERATION_GAP_M = 1.0 m；
++ *   门帘展开 DOOR_DEPTH_M = 0.50 m（OWNER 提供，实际机构扫掠待测）。
++ * 车体长 3.0 m、宽 1.5 m 为 R3 候选假设；名义展开后剩余 0.5 m 不等同安全认证或
++ * 实际最小保证净距。所有计算为规划/预览（planned / nominal），measured 字段一律
++ * null，直到现场实测证据进入。
++ *
++ * 坐标系与任务书一致：f=(cos yaw, sin yaw) 车前向，r=(sin yaw, −cos yaw) 右侧向。
++ * 误差预算（平行边界、航向误差绝对值 a ≤ 20°）：
++ *   横向额外包络 = 1.5·sin(a) + 0.75·cos(a) − 0.75
++ * 现 TEB xy=0.2 m / yaw=0.2 rad 时名义展开间隙仅 1−0.5−0.2−0.283 ≈ 0.017 m（未计地图/测量误差）。
++ */
++import type { NavMapGrid, RasterInfo } from '@/lib/nav-map'
++import {
++  detectRectangle,
++  makePose,
++  validatePolygonRing,
++  type ParkingSlot,
++  type Pose,
++} from '@/lib/scene-editor'
++import type { XY } from '@/lib/scene-editor'
++
++/** R3 候选车体外形假设（未实测，非认证值）。 */
++export const VEHICLE_LENGTH_M = 3.0
++export const VEHICLE_WIDTH_M = 1.5
++/** OWNER 名义净距：右侧闭合车身外缘到目标车辆外缘 1.0 m。 */
++export const NOMINAL_OPERATION_GAP_M = 1.0
++/** OWNER 门帘展开 0.50 m；实际机构扫掠/风载/限位待测。 */
++export const DOOR_DEPTH_M = 0.5
++/** 现车端 TEB 参数（信息展示，不作为本模块的放宽依据）。 */
++export const PLANNING_XY_TOLERANCE_M = 0.2
++export const PLANNING_YAW_TOLERANCE_RAD = 0.2
++/** 平行边界误差模型的适用上限（>20° 时预算模型不成立，返回 null 而非猜测）。 */
++export const BOUNDARY_PARALLEL_TOLERANCE_RAD = (20 * Math.PI) / 180
++
++export type OperationCheckLevel = 'error' | 'warning'
++export interface OperationCheck {
++  code: string
++  ref: string
++  level: OperationCheckLevel
++  detail: string
++}
++
++export function forwardVector(yaw: number): XY {
++  return { x: Math.cos(yaw), y: Math.sin(yaw) }
++}
++export function rightVector(yaw: number): XY {
++  return { x: Math.sin(yaw), y: -Math.cos(yaw) }
++}
++
++/**
++ * 车体四角经刚体变换到 map 系（任务书约定：局部 +x = 前向 f=(cos yaw, sin yaw)，
++ * 局部 +y = 右侧 r=(sin yaw, −cos yaw)）。顺序 [前左, 前右, 后右, 后左]。
++ */
++export function vehicleCorners(pose: Pose, length = VEHICLE_LENGTH_M, width = VEHICLE_WIDTH_M): XY[] {
++  const c = Math.cos(pose.yaw)
++  const s = Math.sin(pose.yaw)
++  const corners: XY[] = []
++  for (const [lx, ly] of [
++    [length / 2, -width / 2],
++    [length / 2, width / 2],
++    [-length / 2, width / 2],
++    [-length / 2, -width / 2],
++  ] as const) {
++    corners.push({ x: pose.x + lx * c + ly * s, y: pose.y + lx * s - ly * c })
++  }
++  return corners
++}
++
++/**
++ * 门帘展开候选带：右侧长边整条外移 DOOR_DEPTH_M（门实际沿车长范围未提供 →
++ * 用整个右侧长边 0.5 m 带作为保守预览，标注 CANDIDATE，不用于真实放行）。
++ */
++export function doorBandCorners(
++  pose: Pose,
++  depth = DOOR_DEPTH_M,
++  length = VEHICLE_LENGTH_M,
++  width = VEHICLE_WIDTH_M,
++): XY[] {
++  const r = rightVector(pose.yaw)
++  const [, fr, rr] = vehicleCorners(pose, length, width) // [前左, 前右, 后右, 后左]
++  return [
++    fr,
++    { x: fr.x + depth * r.x, y: fr.y + depth * r.y },
++    { x: rr.x + depth * r.x, y: rr.y + depth * r.y },
++    rr,
++  ]
++}
++
++/**
++ * 平行边界横向额外包络（任务书误差公式）：a 为航向误差绝对值（rad），仅 a ≤ 20° 有效；
++ * 超出返回 null（模型不成立，不伪造数值）。
++ */
++export function lateralEnvelopeExtraM(yawErrorAbsRad: number): number | null {
++  if (!Number.isFinite(yawErrorAbsRad) || yawErrorAbsRad < 0) return null
++  if (yawErrorAbsRad > BOUNDARY_PARALLEL_TOLERANCE_RAD) return null
++  const a = yawErrorAbsRad
++  return (VEHICLE_LENGTH_M / 2) * Math.sin(a) + (VEHICLE_WIDTH_M / 2) * Math.cos(a) - VEHICLE_WIDTH_M / 2
++}
++
++export interface GapBudget {
++  nominal_gap_m: number
++  door_depth_m: number
++  planning_xy_tolerance_m: number
++  planning_yaw_tolerance_rad: number
++  lateral_envelope_extra_m: number | null
++  /** 名义展开间隙（1 − 门 0.5 − xy 0.2 − 横向包络）；模型不适用时 null。 */
++  remaining_nominal_m: number | null
++}
++
++export function operationGapBudget(yawErrorAbsRad = PLANNING_YAW_TOLERANCE_RAD): GapBudget {
++  const extra = lateralEnvelopeExtraM(yawErrorAbsRad)
++  return {
++    nominal_gap_m: NOMINAL_OPERATION_GAP_M,
++    door_depth_m: DOOR_DEPTH_M,
++    planning_xy_tolerance_m: PLANNING_XY_TOLERANCE_M,
++    planning_yaw_tolerance_rad: PLANNING_YAW_TOLERANCE_RAD,
++    lateral_envelope_extra_m: extra,
++    remaining_nominal_m:
++      extra == null ? null : NOMINAL_OPERATION_GAP_M - DOOR_DEPTH_M - PLANNING_XY_TOLERANCE_M - extra,
++  }
++}
++
++export interface BoundaryEdge {
++  index: number
++  from: XY
++  to: XY
++}
++
++export type RightSideSuggestion =
++  | { ok: true; pose: Pose; q: XY; boundaryEdge: BoundaryEdge }
++  | { ok: false; code: string; detail: string }
++
++/**
++ * “生成右侧作业点建议”（编辑页）：仅支持矩形车位 + 用户明确选定靠车道一侧边界边。
++ * q = 边界边中点（边界点，不是车位中心），yaw 使 r 指向车位内侧，车辆中心
++ * p = q − (0.75 + 1.0)·r —— 车体右外缘距目标边界 1.0 m。
++ * 不规则多边形、目标左侧（side='left'）、退化边一律拒绝，不自动选边。
++ */
++export function suggestRightSideOperationPoint(
++  slot: ParkingSlot,
++  edgeIndex: number,
++  side: 'right' | 'left' = 'right',
++): RightSideSuggestion {
++  if (side === 'left')
++    return {
++      ok: false,
++      code: 'OPERATION_LEFT_SIDE_NOT_SUPPORTED',
++      detail: '目标位于车辆左侧时本建议不可用，请手动编辑作业点姿态',
++    }
++  try {
++    validatePolygonRing(slot.polygon, slot.code)
++  } catch (err) {
++    return { ok: false, code: (err as Error).message.split(':')[0], detail: '车位多边形无效，拒绝生成建议' }
++  }
++  const rect = detectRectangle(slot.polygon)
++  if (!rect)
++    return {
++      ok: false,
++      code: 'OPERATION_SLOT_NOT_RECTANGULAR',
++      detail: '非矩形/转角车位不自动选边，请手动编辑作业点姿态',
++    }
++  if (!Number.isInteger(edgeIndex) || edgeIndex < 0 || edgeIndex > 3)
++    return { ok: false, code: 'OPERATION_BOUNDARY_EDGE_INVALID', detail: '边界边序号无效' }
++  const a = slot.polygon[edgeIndex]
++  const b = slot.polygon[(edgeIndex + 1) % slot.polygon.length]
++  const dx = b.x - a.x
++  const dy = b.y - a.y
++  const len = Math.hypot(dx, dy)
++  if (len < 1e-6) return { ok: false, code: 'OPERATION_BOUNDARY_EDGE_DEGENERATE', detail: '边界边长度为零' }
++  // 单位内法线（先按 CCW 约定取 (dy,−dx)，再用形心方向校正，与绕向无关）
++  let nx = dy / len
++  let ny = -dx / len
++  const centroid = slot.polygon.reduce(
++    (acc, v) => ({ x: acc.x + v.x / slot.polygon.length, y: acc.y + v.y / slot.polygon.length }),
++    { x: 0, y: 0 },
++  )
++  const q = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
++  if (nx * (centroid.x - q.x) + ny * (centroid.y - q.y) < 0) {
++    nx = -nx
++    ny = -ny
++  }
++  // 要求右向量 r = 内法线 n：r=(sin yaw, −cos yaw) ⇒ yaw = atan2(nx, −ny)
++  const yaw = Math.atan2(nx, -ny)
++  const offset = VEHICLE_WIDTH_M / 2 + NOMINAL_OPERATION_GAP_M
++  const p = { x: q.x - offset * nx, y: q.y - offset * ny }
++  return {
++    ok: true,
++    pose: makePose(p.x, p.y, yaw),
++    q,
++    boundaryEdge: { index: edgeIndex, from: { ...a }, to: { ...b } },
++  }
++}
++
++// ---------------------------------------------------------------- 包络相交检查（纯几何）
++
++const EPS = 1e-9
++
++function cross(ax: number, ay: number, bx: number, by: number): number {
++  return ax * by - ay * bx
++}
++
++/** 线段相交（含共线重叠），与 scene-editor 车位环校验同一判定口径。 */
++export function segmentsIntersect(p1: XY, p2: XY, p3: XY, p4: XY): boolean {
++  const o1 = cross(p2.x - p1.x, p2.y - p1.y, p3.x - p1.x, p3.y - p1.y)
++  const o2 = cross(p2.x - p1.x, p2.y - p1.y, p4.x - p1.x, p4.y - p1.y)
++  const o3 = cross(p4.x - p3.x, p4.y - p3.y, p1.x - p3.x, p1.y - p3.y)
++  const o4 = cross(p4.x - p3.x, p4.y - p3.y, p2.x - p3.x, p2.y - p3.y)
++  if (o1 * o2 < -EPS && o3 * o4 < -EPS) return true
++  if (Math.abs(o1) <= EPS && Math.abs(o2) <= EPS) {
++    const abx = p2.x - p1.x
++    const aby = p2.y - p1.y
++    const len2 = abx * abx + aby * aby
++    const tc = len2 > 0 ? ((p3.x - p1.x) * abx + (p3.y - p1.y) * aby) / len2 : 0
++    const td = len2 > 0 ? ((p4.x - p1.x) * abx + (p4.y - p1.y) * aby) / len2 : 0
++    if (Math.max(0, Math.min(tc, td)) < Math.min(1, Math.max(tc, td)) - EPS) return true
++  }
++  return false
++}
++
++export function pointInPolygon(p: XY, poly: readonly XY[]): boolean {
++  let inside = false
++  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
++    const a = poly[i]
++    const b = poly[j]
++    const intersect = a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x
++    if (intersect) inside = !inside
++  }
++  return inside
++}
++
++export function polygonsIntersect(a: readonly XY[], b: readonly XY[]): boolean {
++  for (let i = 0; i < a.length; i++) {
++    const a1 = a[i]
++    const a2 = a[(i + 1) % a.length]
++    for (let j = 0; j < b.length; j++) {
++      if (segmentsIntersect(a1, a2, b[j], b[(j + 1) % b.length])) return true
++    }
++  }
++  return a.some((p) => pointInPolygon(p, b)) || b.some((p) => pointInPolygon(p, a))
++}
++
++/** 两条无向直线（单位方向 d1/d2）夹角的较小值（rad，∈ [0, π/2]）。 */
++export function unsignedAngleBetween(d1: XY, d2: XY): number {
++  const dot = Math.max(-1, Math.min(1, d1.x * d2.x + d1.y * d2.y))
++  const a = Math.acos(Math.abs(dot))
++  return a > Math.PI / 2 ? Math.PI - a : a
++}
++
++export interface BoundaryRelation {
++  /** 计划边界净距（右外缘到边界线）；边界不可用/不平行时为 null。 */
++  gap: number | null
++  edge: BoundaryEdge | null
++  code: string | null
++  detail: string | null
++}
++
++/**
++ * 从车位各边中确定“该姿态面对的边界”：与车头方向夹角 ≤ 20° 且在车辆右侧的边中，
++ * 取右外缘中点沿线到边中点距离最小者（确定性：并列取最小序号）。
++ */
++export function boundaryRelation(pose: Pose, slot: ParkingSlot | null): BoundaryRelation {
++  if (!slot) return { gap: null, edge: null, code: 'OPERATION_NO_BOUNDARY', detail: '未关联车位边界' }
++  const f = forwardVector(pose.yaw)
++  const r = rightVector(pose.yaw)
++  const [, fr, rr] = vehicleCorners(pose) // 右外缘 = 前右角–后右角连线
++  const rightMid = { x: (fr.x + rr.x) / 2, y: (fr.y + rr.y) / 2 }
++  let best: { gap: number; edge: BoundaryEdge; parallel: boolean } | null = null
++  for (let i = 0; i < slot.polygon.length; i++) {
++    const a = slot.polygon[i]
++    const b = slot.polygon[(i + 1) % slot.polygon.length]
++    const dx = b.x - a.x
++    const dy = b.y - a.y
++    const len = Math.hypot(dx, dy)
++    if (len < 1e-6) continue
++    const d = { x: dx / len, y: dy / len }
++    if (unsignedAngleBetween(f, d) > BOUNDARY_PARALLEL_TOLERANCE_RAD) continue
++    const q = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
++    if (r.x * (q.x - pose.x) + r.y * (q.y - pose.y) <= 0) continue // 边必须在作业右侧
++    // 车体右外缘所在直线到边中点的带符号距离（沿 r 正方向为正）
++    const gap = r.x * (q.x - rightMid.x) + r.y * (q.y - rightMid.y)
++    if (best === null || gap < best.gap || (Math.abs(gap - best.gap) <= EPS && i < best.edge.index)) {
++      best = { gap, edge: { index: i, from: { ...a }, to: { ...b } }, parallel: true }
++    }
++  }
++  if (!best)
++    return {
++      gap: null,
++      edge: null,
++      code: 'OPERATION_BOUNDARY_EDGE_AMBIGUOUS',
++      detail: '该姿态右侧无平行车位边界，计划边界距离不可计算',
++    }
++  return { gap: best.gap, edge: best.edge, code: null, detail: null }
++}
++
++// ---------------------------------------------------------------- 栅格采样（本地预览）
++
++export interface GridSample {
++  free: number
++  occupied: number
++  unknown: number
++  sampled: number
++}
++
++const MAX_SAMPLES = 250_000
++
++/**
++ * 多边形区域栅格采样：按像素步进、格心判内，统计 free/occupied/unknown；
++ * 未知区计为 unknown（G04：未知区不可伪通过）。栅格不可用时 sampled=0。
++ */
++export function samplePolygonGrid(
++  poly: readonly XY[],
++  grid: NavMapGrid | null,
++  raster: RasterInfo | null,
++): GridSample {
++  const out: GridSample = { free: 0, occupied: 0, unknown: 0, sampled: 0 }
++  if (!grid || !raster || !raster.data) return out
++  if (poly.length < 3) return out
++  const pts = poly.map((p) => grid.worldToPixel(p))
++  let minC = Infinity
++  let maxC = -Infinity
++  let minR = Infinity
++  let maxR = -Infinity
++  for (const p of pts) {
++    minC = Math.min(minC, p.col)
++    maxC = Math.max(maxC, p.col)
++    minR = Math.min(minR, p.row)
++    maxR = Math.max(maxR, p.row)
++  }
++  const c0 = Math.max(0, Math.floor(minC))
++  const c1 = Math.min(grid.widthPx - 1, Math.ceil(maxC))
++  const r0 = Math.max(0, Math.floor(minR))
++  const r1 = Math.min(grid.heightPx - 1, Math.ceil(maxR))
++  let step = 1
++  while (((c1 - c0 + 1) * (r1 - r0 + 1)) / (step * step) > MAX_SAMPLES) step++
++  const local = poly.map((p) => ({ x: p.x, y: p.y }))
++  for (let col = c0; col <= c1; col += step) {
++    for (let row = r0; row <= r1; row += step) {
++      const w = grid.pixelCenterToWorld(col, row)
++      if (!pointInPolygon(w, local)) continue
++      const cell = grid.occupancy(raster, col, row)
++      out.sampled++
++      if (cell === 'occupied') out.occupied++
++      else if (cell === 'free') out.free++
++      else out.unknown++
++    }
++  }
++  return out
++}
++
++// ---------------------------------------------------------------- 完整包络检查
++
++export interface EnvelopeContext {
++  slots: ParkingSlot[]
++  /** 当前姿态关联的车位（slot_id）；其多边形也参与相交检查（车体不得进入目标车位）。 */
++  ownSlotId: string | null
++  corridors: { corridor_id: string; code: string; polygon: XY[] }[]
++  grid: NavMapGrid | null
++  raster: RasterInfo | null
++}
++
++export interface OperationEnvelope {
++  body: XY[]
++  band: XY[]
++  gapBudget: GapBudget
++  boundary: BoundaryRelation
++  checks: OperationCheck[]
++}
++
++/**
++ * 车身四角 + 门帘候选带 与 车位 / 地图占用 / 未知区 / 走廊 的逐项检查（A1）。
++ * 每个类别独立成条；error 级发现必须由操作者处理或明确复核，不得默认通过。
++ */
++export function checkOperationEnvelope(pose: Pose, ctx: EnvelopeContext): OperationEnvelope {
++  const body = vehicleCorners(pose)
++  const band = doorBandCorners(pose)
++  const checks: OperationCheck[] = []
++  const own = ctx.slots.find((s) => s.slot_id === ctx.ownSlotId) ?? null
++  const boundary = boundaryRelation(pose, own)
++  const budget = operationGapBudget()
++
++  if (boundary.code === 'OPERATION_NO_BOUNDARY') {
++    checks.push({
++      code: 'OPERATION_NO_BOUNDARY',
++      ref: 'pose',
++      level: 'warning',
++      detail: '作业点未关联车位：名义 1 m 无边界可核对，现场验证前不显示可安全展开',
++    })
++  } else if (boundary.code === 'OPERATION_BOUNDARY_EDGE_AMBIGUOUS') {
++    checks.push({ code: boundary.code, ref: 'pose', level: 'warning', detail: boundary.detail! })
++  }
++  if (boundary.gap != null && boundary.gap < 0) {
++    checks.push({
++      code: 'OPERATION_PLANNED_GAP_NEGATIVE',
++      ref: 'pose',
++      level: 'error',
++      detail: `计划边界净距 ${boundary.gap.toFixed(3)} m < 0：车体右外缘越过车位边界`,
++    })
++  }
++
++  if (ctx.grid) {
++    const outsideBody = body.filter((p) => !ctx.grid!.contains(p)).length
++    const outsideBand = band.filter((p) => !ctx.grid!.contains(p)).length
++    if (outsideBody + outsideBand > 0) {
++      checks.push({
++        code: 'OPERATION_ENVELOPE_OUTSIDE_NAV_MAP',
++        ref: 'envelope',
++        level: 'error',
++        detail: `车身 ${outsideBody} 角 / 门帘带 ${outsideBand} 角超出导航地图范围`,
++      })
++    } else {
++      const bodySample = samplePolygonGrid(body, ctx.grid, ctx.raster)
++      const bandSample = samplePolygonGrid(band, ctx.grid, ctx.raster)
++      const occupied = bodySample.occupied + bandSample.occupied
++      const unknown = bodySample.unknown + bandSample.unknown
++      if (occupied > 0) {
++        checks.push({
++          code: 'OPERATION_ENVELOPE_OCCUPIED_CELLS',
++          ref: 'envelope',
++          level: 'error',
++          detail: `车身/门帘带覆盖 ${occupied} 个占用栅格，禁止确认该姿态`,
++        })
++      }
++      if (unknown > 0) {
++        checks.push({
++          code: 'OPERATION_ENVELOPE_UNKNOWN_CELLS',
++          ref: 'envelope',
++          level: 'error',
++          detail: `车身/门帘带覆盖 ${unknown} 个未知栅格：未知区不得伪通过`,
++        })
++      }
++    }
++  } else {
++    checks.push({
++      code: 'OPERATION_GRID_UNAVAILABLE',
++      ref: 'envelope',
++      level: 'warning',
++      detail: '本地导航栅格不可用，占用/未知区检查待服务器权威预检',
++    })
++  }
++
++  for (const slot of ctx.slots) {
++    if (slot.slot_id === ctx.ownSlotId) continue
++    if (polygonsIntersect(body, slot.polygon)) {
++      checks.push({
++        code: 'OPERATION_BODY_OVERLAPS_SLOT',
++        ref: slot.code,
++        level: 'error',
++        detail: `车体与车位 ${slot.code} 重叠`,
++      })
++    }
++    if (polygonsIntersect(band, slot.polygon)) {
++      checks.push({
++        code: 'OPERATION_BAND_OVERLAPS_SLOT',
++        ref: slot.code,
++        level: 'error',
++        detail: `门帘候选带与车位 ${slot.code} 重叠`,
++      })
++    }
++  }
++  if (own && polygonsIntersect(body, own.polygon)) {
++    checks.push({
++      code: 'OPERATION_BODY_ENTERS_OWN_SLOT',
++      ref: own.code,
++      level: 'error',
++      detail: '车体进入目标车位多边形（名义姿态应保持 1 m 净距）',
++    })
++  }
++  if (own && polygonsIntersect(band, own.polygon)) {
++    checks.push({
++      code: 'OPERATION_BAND_ENTERS_OWN_SLOT',
++      ref: own.code,
++      level: 'error',
++      detail: '门帘候选带进入目标车位多边形',
++    })
++  }
++  for (const c of ctx.corridors) {
++    if (polygonsIntersect(body, c.polygon) || polygonsIntersect(band, c.polygon)) {
++      checks.push({
++        code: 'OPERATION_ENVELOPE_BLOCKS_CORRIDOR',
++        ref: c.code,
++        level: 'error',
++        detail: `车身或门帘候选带进入右车道走廊 ${c.code}`,
++      })
++    }
++  }
++
++  checks.push({
++    code: 'OPERATION_FIELD_VERIFICATION_PENDING',
++    ref: 'field',
++    level: 'warning',
++    detail:
++      '名义 1 m / 门 0.5 m 为规划值：实测作业侧净距、门帘实际包络、机械状态、任务代次与地图身份均待现场验证，不显示“安全可展开”',
++  })
++
++  return { body, band, gapBudget: budget, boundary, checks }
++}
++
++/** error 级检查过滤（确认草稿门禁）。 */
++export function blockingChecks(checks: OperationCheck[]): OperationCheck[] {
++  return checks.filter((c) => c.level === 'error')
++}
++
++// ---------------------------------------------------------------- 四类间隙显示（A1）
++
++export interface OperationGapDisplay {
++  nominal_gap_m: number
++  planned_gap_to_slot_boundary_m: number | null
++  /** 现场实测值；无观测一律 null（G06：不以地图/规划推断真实测量）。 */
++  measured_gap_m: null
++  minimum_verified_gap_m: null
++}
++
++export function operationGapDisplay(envelope: OperationEnvelope): OperationGapDisplay {
++  return {
++    nominal_gap_m: NOMINAL_OPERATION_GAP_M,
++    planned_gap_to_slot_boundary_m: envelope.boundary.gap,
++    measured_gap_m: null,
++    minimum_verified_gap_m: null,
++  }
++}
+diff --git a/apps/web/src/lib/scene-api.ts b/apps/web/src/lib/scene-api.ts
+index 8baeb95..16c4b3a 100644
+--- a/apps/web/src/lib/scene-api.ts
++++ b/apps/web/src/lib/scene-api.ts
+@@ -423,3 +423,41 @@ export interface PointCheck {
+ export async function pointChecks(sceneId: string): Promise<{ points: PointCheck[]; note: string }> {
+   return (await api.get(`/scenes/${sceneId}/point-checks`)).data
+ }
++
++// ---------------------------------------------------------------- R002 DAY06-A6 §A1：1 m 作业预检
++/** 服务端权威预检（advisory，只读）。measured/minimum 恒 null；safe_to_deploy 恒 false。 */
++export interface OperationAdvisory {
++  advisory: boolean
++  scene_id: string
++  scene_status: string
++  scene_revision: number
++  map_identity: { map_code: string | null; map_version: string; map_checksum: string | null }
++  pose: { x: number; y: number; yaw: number }
++  gaps: {
++    nominal_gap_m: number
++    door_depth_m: number
++    planned_gap_to_slot_boundary_m: number | null
++    measured_gap_m: number | null
++    minimum_verified_gap_m: number | null
++    planning_xy_tolerance_m: number
++    planning_yaw_tolerance_rad: number
++    lateral_envelope_extra_m: number | null
++    remaining_nominal_m: number | null
++  }
++  envelope: {
++    body_corners: { x: number; y: number }[]
++    door_band_corners: { x: number; y: number }[]
++    door_band_candidate: boolean
++    door_band_note: string
++  }
++  checks: { code: string; ref: string; level: 'error' | 'warning'; detail: string }[]
++  verification: { status: string; safe_to_deploy: boolean; reasons: string[] }
++  source: string | null
++}
++
++export async function operationPrecheck(
++  sceneId: string,
++  body: { x: number; y: number; yaw: number; slot_id?: string | null },
++): Promise<OperationAdvisory> {
++  return (await api.post(`/scenes/${sceneId}/operation-precheck`, body)).data
++}
+diff --git a/apps/web/src/views/MonitorView.vue b/apps/web/src/views/MonitorView.vue
+index 4962ecd..d73965b 100644
+--- a/apps/web/src/views/MonitorView.vue
++++ b/apps/web/src/views/MonitorView.vue
+@@ -12,7 +12,9 @@ import {
+   cancelSceneMission,
+   createSceneMission,
+   disposeSceneMission,
++  operationPrecheck,
+   type MissionKind,
++  type OperationAdvisory,
+   type SceneAction,
+ } from '@/lib/scene-api'
+ import { intentKey, keyFor, settle } from '@/lib/mission-intent'
+@@ -117,6 +119,28 @@ const selectedScenePointId = ref<string | null>(null)
+ const selectedScenePoint = computed(() =>
+   sceneView.value?.scene?.points.find((p) => p.point_id === selectedScenePointId.value),
+ )
++// A1：选中 FIRE_OPERATION 点 → 拉取服务端权威预检（advisory）；只显示，不发运动
++const opAdvisory = ref<OperationAdvisory | null>(null)
++let opRequestSeq = 0
++watch(selectedScenePoint, async (point) => {
++  const seq = ++opRequestSeq
++  opAdvisory.value = null
++  const scene = sceneView.value?.scene
++  if (!point || point.kind !== 'FIRE_OPERATION' || !scene) return
++  try {
++    const advisory = await operationPrecheck(scene.scene_id, {
++      x: point.x,
++      y: point.y,
++      yaw: point.yaw,
++      slot_id: point.slot_id ?? null,
++    })
++    if (seq === opRequestSeq && selectedScenePointId.value === point.point_id) {
++      opAdvisory.value = advisory
++    }
++  } catch {
++    if (seq === opRequestSeq) opAdvisory.value = null // 预检失败保持 null，不伪造数值
++  }
++})
+ // W1 §5.3: V2 slot selection is preview-only (no motion); its associated targets are offered
+ // through the slot bar, and the single confirmation path stays the point bar.
+ const selectedSceneSlotId = ref<string | null>(null)
+@@ -999,6 +1023,7 @@ onUnmounted(() => {
+           :can-navigate="scenePointAllowed"
+           :disabled-reason="scenePointReason"
+           :busy="Boolean(busyCommand)"
++          :operation="selectedScenePoint.kind === 'FIRE_OPERATION' ? opAdvisory : null"
+           @cancel="selectedScenePointId = null"
+           @navigate="navigate"
+         />
+diff --git a/apps/web/src/views/PatrolView.vue b/apps/web/src/views/PatrolView.vue
+index b2b2c7b..18900ae 100644
+--- a/apps/web/src/views/PatrolView.vue
++++ b/apps/web/src/views/PatrolView.vue
+@@ -466,7 +466,8 @@ onMounted(() => Promise.all([load(), loadOptions(), loadReports()]))
+           <input v-model.number="form.target_lateral_max_m" type="number" min="0.2" max="0.3" step="0.01" />
+         </span>
+         <span class="form-hint"
+-          >允许范围 0.20–0.30 m；仅记录，不进入导航或机械控制，未经实测显示“未验证”</span
++          >名义作业净距 1.0 m（OWNER 新标准）；0.20–0.30 m
++          为旧设计区间，仅作历史草稿记录待复核，不进入导航或机械控制，未经实测显示“未验证”</span
+         ></label
+       >
+       <label>备注<input v-model="form.description" maxlength="2000" /></label>
+diff --git a/apps/web/src/views/SceneEditorView.vue b/apps/web/src/views/SceneEditorView.vue
+index 5958da6..ad68194 100644
+--- a/apps/web/src/views/SceneEditorView.vue
++++ b/apps/web/src/views/SceneEditorView.vue
+@@ -493,6 +493,20 @@
+               />
+             </g>
+           </g>
++          <!-- A1：1 m 作业包络预览（候选虚线琥珀 / 已选点浅蓝），只预览不运动 -->
++          <g v-if="opPreviewPolys" class="se-op-preview" :class="{ candidate: opPreviewPolys.candidate }">
++            <polygon :points="opPreviewPolys.body" class="se-op-body" data-testid="se-op-body-preview" />
++            <polygon :points="opPreviewPolys.band" class="se-op-band" data-testid="se-op-band-preview" />
++            <text
++              v-if="opPreviewPolys.candidate"
++              :x="scr(opSuggestion!.q).x"
++              :y="scr(opSuggestion!.q).y - 6"
++              text-anchor="middle"
++              class="se-op-q-label"
++            >
++              边界参考点 q
++            </text>
++          </g>
+           <g
+             v-for="p in editor.scene.points"
+             :key="p.point_id"
+@@ -660,6 +674,97 @@
+                 .join('、') || '未配置检测/作业点（在运行地图上该车位不可作为导航目标）'
+             }}
+           </p>
++          <section v-if="editor.scene.status === 'DRAFT'" class="se-op" data-testid="se-op-suggest">
++            <h3>右侧 1 m 作业点建议</h3>
++            <p class="se-meta">
++              名义净距 {{ NOMINAL_OPERATION_GAP_M.toFixed(1) }} m（车体外缘→目标车外缘）· 门帘展开
++              {{ DOOR_DEPTH_M.toFixed(2) }} m（CANDIDATE 预览）· 规划值，现场验证前不显示可安全展开
++            </p>
++            <template v-if="slotRect">
++              <p class="se-meta">选择靠车道一侧边界（目标车外缘参考边；非矩形/转角车位不自动选边）：</p>
++              <div class="se-op-edges" data-testid="se-op-edges">
++                <button
++                  v-for="(e, i) in slotEdges"
++                  :key="i"
++                  type="button"
++                  :data-testid="`se-op-edge-${i}`"
++                  @click="suggestOp(i)"
++                >
++                  边{{ i + 1 }}（{{ e.len.toFixed(2) }} m）
++                </button>
++              </div>
++              <p v-if="opSuggestionError" class="se-meta warn" data-testid="se-op-suggest-error">
++                {{ opSuggestionError }}
++              </p>
++              <template v-if="opSuggestion">
++                <div class="se-op-adjust">
++                  <label
++                    >X（米）<input
++                      type="number"
++                      step="0.01"
++                      :value="opSuggestion.pose.x.toFixed(3)"
++                      data-testid="se-op-x"
++                      @change="setOpNumber('x', $event)"
++                  /></label>
++                  <label
++                    >Y（米）<input
++                      type="number"
++                      step="0.01"
++                      :value="opSuggestion.pose.y.toFixed(3)"
++                      data-testid="se-op-y"
++                      @change="setOpNumber('y', $event)"
++                  /></label>
++                  <label
++                    >yaw（度）<input
++                      type="number"
++                      step="1"
++                      :value="((opSuggestion.pose.yaw * 180) / Math.PI).toFixed(1)"
++                      data-testid="se-op-yaw"
++                      @change="setOpNumber('yaw', $event)"
++                  /></label>
++                </div>
++                <p class="se-meta num" data-testid="se-op-gaps">
++                  名义 {{ opGaps?.nominal_gap_m.toFixed(2) }} m · 计划边界距离
++                  {{ opGaps?.planned_gap_to_slot_boundary_m?.toFixed(3) ?? '—' }} m · 实测
++                  {{ opGaps?.measured_gap_m ?? 'null' }} · 最小验证
++                  {{ opGaps?.minimum_verified_gap_m ?? 'null' }}
++                </p>
++                <p
++                  v-for="c in opChecks"
++                  :key="c.code"
++                  class="se-meta"
++                  :class="c.level"
++                  data-testid="se-op-check"
++                >
++                  {{ opCheckLabel[c.code] || c.code }} · {{ c.detail }}
++                </p>
++                <div class="se-op-actions">
++                  <button
++                    type="button"
++                    :disabled="opBlocked"
++                    :title="
++                      opBlocked
++                        ? '存在 error 级检查（占用/未知/重叠/走廊），确认前请先微调姿态'
++                        : '生成 FIRE 作业点（一次撤销可回到生成前）'
++                    "
++                    data-testid="se-op-confirm"
++                    @click="confirmOpSuggestion"
++                  >
++                    确认草稿
++                  </button>
++                  <button
++                    type="button"
++                    class="text-button"
++                    data-testid="se-op-cancel"
++                    @click="cancelOpSuggestion"
++                  >
++                    取消
++                  </button>
++                </div>
++              </template>
++            </template>
++            <p v-else class="se-meta warn">非矩形车位：不自动选边，请手动放置消防作业点并编辑姿态。</p>
++          </section>
+           <button
+             type="button"
+             class="danger"
+@@ -748,10 +853,22 @@
+           <p class="se-meta">
+             坐标合法 ≠ 栅格空闲 ≠ 整车可通行；可通行性由车端导航验证。拖动地图上的方向箭头可旋转朝向。
+           </p>
+-          <p v-if="selected.kind === 'FIRE_OPERATION'" class="se-meta warn" data-testid="se-gap-pending">
+-            作业间隙目标 0.20–0.30 m（车体外缘到被检车外缘，作业侧）待现场验证：需真实门帘展开包络、 整车
+-            footprint 与定位误差共同确认；未验证前该点保持 PENDING_VERIFICATION，不作为真实运动依据。
+-          </p>
++          <template v-if="selected.kind === 'FIRE_OPERATION'">
++            <p class="se-meta warn" data-testid="se-gap-pending">
++              作业净距名义 {{ NOMINAL_OPERATION_GAP_M.toFixed(1) }} m（右侧车体外缘→目标车外缘）· 门帘展开
++              {{ DOOR_DEPTH_M.toFixed(2) }} m。规划值待现场验证：需实测作业侧净距、真实门帘包络、整车
++              footprint、 定位误差与机械状态共同确认；未验证前该点保持
++              PENDING_VERIFICATION，不作为真实运动依据。
++            </p>
++            <p v-if="opGaps" class="se-meta num" data-testid="se-op-point-gaps">
++              名义 {{ opGaps.nominal_gap_m.toFixed(2) }} m · 计划边界距离
++              {{ opGaps.planned_gap_to_slot_boundary_m?.toFixed(3) ?? '—' }} m · 实测
++              {{ opGaps.measured_gap_m ?? 'null' }} · 最小验证 {{ opGaps.minimum_verified_gap_m ?? 'null' }}
++            </p>
++            <p v-for="c in opChecks" :key="c.code" class="se-meta" :class="c.level">
++              {{ opCheckLabel[c.code] || c.code }} · {{ c.detail }}
++            </p>
++          </template>
+           <button
+             type="button"
+             class="danger"
+@@ -846,8 +963,20 @@ import {
+   type Issue,
+   type ParkingSlot,
+   type PointKind,
++  type Pose,
+   type ScenePoint,
++  type XY,
+ } from '@/lib/scene-editor'
++import {
++  NOMINAL_OPERATION_GAP_M,
++  DOOR_DEPTH_M,
++  blockingChecks,
++  checkOperationEnvelope,
++  operationGapDisplay,
++  suggestRightSideOperationPoint,
++  type EnvelopeContext,
++  type OperationCheck,
++} from '@/lib/operation-geometry'
+ 
+ const route = useRoute()
+ const router = useRouter()
+@@ -982,6 +1111,147 @@ const canvasHost = ref<HTMLElement | null>(null)
+ const vp = reactive({ width: 800, height: 560 })
+ const adapter = new MapAdapter({ width_m: 1, height_m: 1, origin_x: 0, origin_y: 0, rotation_rad: 0 }, vp)
+ let observer: ResizeObserver | null = null
++// ---------------------------------------------------------------- A1：1 m 右侧作业姿态
++const raster = shallowRef<RasterInfo | null>(null)
++const opSuggestion = ref<{ slotId: string; edgeIndex: number; pose: Pose; q: XY } | null>(null)
++const opSuggestionError = ref('')
++
++function opContext(ownSlotId: string | null): EnvelopeContext {
++  const e = editor.value!
++  return {
++    slots: e.scene.parking_slots,
++    ownSlotId,
++    corridors: e.scene.corridors.map((c) => ({
++      corridor_id: c.corridor_id,
++      code: c.code,
++      polygon: e.corridorPolygon(c.corridor_id),
++    })),
++    grid: grid.value,
++    raster: raster.value,
++  }
++}
++
++/** 候选姿态（未确认）的包络与逐项检查（编辑页实时本地计算，保存后以服务器预检为准）。 */
++const opEnvelope = computed(() => {
++  const s = opSuggestion.value
++  if (!s || !editor.value) return null
++  return checkOperationEnvelope(s.pose, opContext(s.slotId))
++})
++/** 已选 FIRE_OPERATION 点的包络（持久预览；重登后由同一姿态重算，一致）。 */
++const selectedOpEnvelope = computed(() => {
++  const p = selected.value
++  if (!p || p.kind !== 'FIRE_OPERATION' || !editor.value) return null
++  const slotId = editor.value.scene.parking_slots.find((x) => x.code === p.parking_slot_code)?.slot_id ?? null
++  return checkOperationEnvelope(p.pose, opContext(slotId))
++})
++const opChecks = computed<OperationCheck[]>(() => {
++  const env = opSuggestion.value ? opEnvelope.value : selectedOpEnvelope.value
++  return env?.checks ?? []
++})
++const opBlocked = computed(() => blockingChecks(opChecks.value).length > 0)
++const opGaps = computed(() => {
++  const env = opSuggestion.value ? opEnvelope.value : selectedOpEnvelope.value
++  return env ? operationGapDisplay(env) : null
++})
++/** 矩形车位四条边界边（目标车外缘参考边候选；q 取边中点，不是车位中心）。 */
++const slotEdges = computed(() => {
++  const slot = selectedSlot.value
++  if (!slot) return []
++  return slot.polygon.map((a, i) => {
++    const b = slot.polygon[(i + 1) % slot.polygon.length]
++    return { a, b, len: Math.hypot(b.x - a.x, b.y - a.y) }
++  })
++})
++/** 画布预览：候选包络（虚线琥珀）与选中点包络（浅蓝），同一 scr 变换。 */
++const opPreviewPolys = computed(() => {
++  const env = opSuggestion.value ? opEnvelope.value : selectedOpEnvelope.value
++  if (!env) return null
++  const pts = (poly: XY[]) => poly.map((p) => `${scr(p).x},${scr(p).y}`).join(' ')
++  return { body: pts(env.body), band: pts(env.band), candidate: Boolean(opSuggestion.value) }
++})
++
++function suggestOp(edgeIndex: number): void {
++  const slot = selectedSlot.value
++  if (!slot) return
++  opSuggestionError.value = ''
++  const s = suggestRightSideOperationPoint(slot, edgeIndex)
++  if (!s.ok) {
++    opSuggestion.value = null
++    opSuggestionError.value = `${s.code}：${s.detail}`
++    return
++  }
++  opSuggestion.value = { slotId: slot.slot_id, edgeIndex, pose: s.pose, q: s.q }
++}
++function setOpNumber(key: 'x' | 'y' | 'yaw', e: Event): void {
++  const el = e.target as HTMLInputElement
++  const raw = el.value.trim()
++  const current = opSuggestion.value?.pose
++  if (!current) return
++  const restore = () => {
++    el.value = key === 'yaw' ? String(((current[key] as number) * 180) / Math.PI) : String(current[key])
++  }
++  if (raw === '') {
++    error.value = '操作被拒绝：EMPTY_INPUT: 数值不能为空，未修改'
++    restore()
++    return
++  }
++  const v = Number(raw)
++  if (!Number.isFinite(v)) {
++    error.value = '操作被拒绝：NON_FINITE_NUMBER: 数值非法，未修改'
++    restore()
++    return
++  }
++  try {
++    opSuggestion.value!.pose = makePose(
++      key === 'x' ? v : current.x,
++      key === 'y' ? v : current.y,
++      key === 'yaw' ? (v * Math.PI) / 180 : current.yaw,
++    )
++  } catch (err) {
++    error.value = `操作被拒绝：${(err as Error).message}`
++    restore()
++    return
++  }
++  triggerRef(editor)
++}
++function cancelOpSuggestion(): void {
++  opSuggestion.value = null
++  opSuggestionError.value = ''
++}
++/** 确认草稿：建议 + 全部微调合并为一次 addPoint（一个 undo 原子事务）。 */
++function confirmOpSuggestion(): void {
++  const s = opSuggestion.value
++  if (!s || !editor.value) return
++  act(() => {
++    const slot = editor.value!.scene.parking_slots.find((x) => x.slot_id === s.slotId)
++    const id = editor.value!.addPoint({
++      kind: 'FIRE_OPERATION',
++      code: nextFreePointCode('FIRE_OPERATION'),
++      pose: s.pose,
++      parking_slot_code: slot?.code ?? null,
++      taught_from: 'MAP_CLICK', // 几何建议 = 地图几何生成，非车辆位姿示教
++    })
++    selectedId.value = id
++    selectedSlotId.value = null
++  })
++  opSuggestion.value = null
++  opSuggestionError.value = ''
++}
++const opCheckLabel: Record<string, string> = {
++  OPERATION_NO_BOUNDARY: '未关联车位边界',
++  OPERATION_BOUNDARY_EDGE_AMBIGUOUS: '边界不明确',
++  OPERATION_PLANNED_GAP_NEGATIVE: '计划净距为负',
++  OPERATION_ENVELOPE_OUTSIDE_NAV_MAP: '包络超出地图',
++  OPERATION_ENVELOPE_OCCUPIED_CELLS: '覆盖占用栅格',
++  OPERATION_ENVELOPE_UNKNOWN_CELLS: '覆盖未知栅格',
++  OPERATION_GRID_UNAVAILABLE: '栅格不可用',
++  OPERATION_BODY_OVERLAPS_SLOT: '车体与他车位重叠',
++  OPERATION_BAND_OVERLAPS_SLOT: '门帘带与他车位重叠',
++  OPERATION_BODY_ENTERS_OWN_SLOT: '车体进入目标车位',
++  OPERATION_BAND_ENTERS_OWN_SLOT: '门帘带进入目标车位',
++  OPERATION_ENVELOPE_BLOCKS_CORRIDOR: '包络进入右车道走廊',
++  OPERATION_FIELD_VERIFICATION_PENDING: '现场验证待办',
++}
+ 
+ function act(fn: () => void): boolean {
+   let ok = true
+@@ -1495,8 +1765,9 @@ async function onImport(e: Event): Promise<void> {
+     const m = parseMapYaml(new TextDecoder().decode(yamlBytes), yamlBytes.length)
+     bindImage(m, imageFile.name)
+     const imageBytes = new Uint8Array(await imageFile.arrayBuffer())
+-    const raster = parseRaster(imageFile.name, imageBytes)
+-    const g = new NavMapGrid(m, raster.width, raster.height)
++    const parsed = parseRaster(imageFile.name, imageBytes)
++    raster.value = parsed
++    const g = new NavMapGrid(m, parsed.width, parsed.height)
+     const [imgSha, yamlSha] = await Promise.all([sha256Hex(imageBytes), sha256Hex(yamlBytes)])
+     const mapCode = m.image
+       .replace(/\.(pgm|png)$/i, '')
+@@ -1506,7 +1777,7 @@ async function onImport(e: Event): Promise<void> {
+     grid.value = g
+     adapter.setMap(g.geometry())
+     adapter.reset()
+-    preview.value = await rasterPreview(raster, imageFile)
++    preview.value = await rasterPreview(parsed, imageFile)
+     editor.value = new SceneEditor(
+       {
+         scene_id: newSceneId(),
+@@ -1520,8 +1791,8 @@ async function onImport(e: Event): Promise<void> {
+           frame_id: 'map',
+           resolution_m_per_px: m.resolution,
+           origin: makePose(m.origin.x, m.origin.y, m.origin.yaw),
+-          width_px: raster.width,
+-          height_px: raster.height,
++          width_px: parsed.width,
++          height_px: parsed.height,
+           image_sha256: imgSha,
+           yaml_sha256: yamlSha,
+           map_checksum: '',
+@@ -1567,9 +1838,10 @@ async function openServerScene(id: string, localImage?: File): Promise<void> {
+       ? new Uint8Array(await localImage.arrayBuffer())
+       : await loadNavImage(s)
+   const name = localImage?.name ?? (bytes && bytes[0] === 0x89 ? 'nav.png' : 'nav.pgm')
+-  const raster: RasterInfo = bytes
++  const parsed: RasterInfo = bytes
+     ? parseRaster(name, bytes)
+     : { format: 'pgm', width: s.nav_map.width_px, height: s.nav_map.height_px }
++  raster.value = parsed.data ? parsed : null
+   const m: NavMapMeta = {
+     image: name,
+     resolution: s.nav_map.resolution_m_per_px,
+@@ -1579,12 +1851,12 @@ async function openServerScene(id: string, localImage?: File): Promise<void> {
+     free_thresh: s.nav_map.free_thresh,
+     mode: 'trinary',
+   }
+-  const g = new NavMapGrid(m, raster.width, raster.height)
++  const g = new NavMapGrid(m, parsed.width, parsed.height)
+   meta.value = m
+   grid.value = g
+   adapter.setMap(g.geometry())
+   adapter.reset()
+-  navPreview = bytes ? await rasterPreview(raster, localImage ?? new File([new Uint8Array(bytes)], name)) : ''
++  navPreview = bytes ? await rasterPreview(parsed, localImage ?? new File([new Uint8Array(bytes)], name)) : ''
+   currentScene.value = s
+   preview.value = navPreview
+   baseKind.value = 'NAV'
+@@ -2250,4 +2522,86 @@ input:focus-visible {
+   color: var(--yd-danger);
+   font-weight: 700;
+ }
++/* ---------------------------------------------------------------- A1：1 m 作业包络 */
++.se-op-preview polygon {
++  pointer-events: none;
++}
++.se-op-preview .se-op-body {
++  fill: rgba(20, 108, 255, 0.1);
++  stroke: #146cff;
++  stroke-width: 1.5;
++  stroke-dasharray: 5 3;
++}
++.se-op-preview.candidate .se-op-body {
++  fill: rgba(255, 207, 74, 0.16);
++  stroke: #b77900;
++}
++.se-op-preview .se-op-band {
++  fill: rgba(237, 63, 63, 0.12);
++  stroke: #ed3f3f;
++  stroke-width: 1.5;
++  stroke-dasharray: 3 3;
++}
++.se-op-preview .se-op-q-label {
++  pointer-events: none;
++  font: 600 10px var(--yd-mono);
++  fill: #b77900;
++  paint-order: stroke;
++  stroke: rgba(255, 255, 255, 0.92);
++  stroke-width: 3px;
++}
++.se-op {
++  display: flex;
++  flex-direction: column;
++  gap: 6px;
++  margin-top: 8px;
++  padding-top: 8px;
++  border-top: 1px dashed var(--yd-border);
++}
++.se-op h3 {
++  margin: 0;
++  font-size: 13px;
++}
++.se-op-edges {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 6px;
++}
++.se-op-edges button {
++  padding: 3px 8px;
++  border: 1px solid var(--yd-border-strong);
++  border-radius: 4px;
++  background: #fff;
++  font: inherit;
++  font-size: 12px;
++  cursor: pointer;
++}
++.se-op-edges button:hover,
++.se-op-edges button:focus-visible {
++  border-color: var(--yd-primary);
++  color: var(--yd-primary);
++}
++.se-op-adjust {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 8px;
++}
++.se-op-adjust label {
++  display: flex;
++  align-items: center;
++  gap: 4px;
++  font-size: 12px;
++}
++.se-op-adjust input {
++  width: 76px;
++}
++.se-op-actions {
++  display: flex;
++  gap: 8px;
++  align-items: center;
++}
++.se-op-actions button:disabled {
++  opacity: 0.5;
++  cursor: not-allowed;
++}
+ </style>
+diff --git a/infra/docker/python-test.Dockerfile b/infra/docker/python-test.Dockerfile
+index a646431..11f6e13 100644
+--- a/infra/docker/python-test.Dockerfile
++++ b/infra/docker/python-test.Dockerfile
+@@ -6,7 +6,7 @@ ARG APK_REPOSITORY_BASE=dl-cdn.alpinelinux.org/alpine
+ # 中国大陆网络下 dl-cdn 的 TLS 被断；docker-cli 在 community 仓库，需同时替换两源
+ RUN printf 'https://%s/v3.24/main\nhttps://%s/v3.24/community\n' \
+         "$APK_REPOSITORY_BASE" "$APK_REPOSITORY_BASE" > /etc/apk/repositories \
+-    && apk add --no-cache git bash docker-cli
++    && apk add --no-cache git bash docker-cli openssl
+ 
+ ENV PYTHONDONTWRITEBYTECODE=1 \
+     PYTHONUNBUFFERED=1 \
+@@ -23,7 +23,10 @@ RUN if [ -n "$PIP_INDEX_URL" ]; then \
+         pip install --no-cache-dir -i "$PIP_INDEX_URL" -r /workspace/requirements-dev.txt; \
+     else \
+         pip install --no-cache-dir -r /workspace/requirements-dev.txt; \
+-    fi
++    fi \
++    # CI ubuntu runner 的 python3 位于 /usr/bin（车端脚本合同测试以受限 PATH=/usr/bin:/bin 调用）；
++    # 本地容器补齐同路径别名（镜像已有 /usr/local/bin/python3 -> python3.12），保持与 CI 相同布局
++    && ln -s /usr/local/bin/python3 /usr/bin/python3
+ 
+ COPY apps/api /workspace/apps/api
+ COPY services /workspace/services
+diff --git a/packages/protocol-schemas/firebot-v2.1/handoff/handoff.json b/packages/protocol-schemas/firebot-v2.1/handoff/handoff.json
+index 13f76b5..9d49cd2 100644
+--- a/packages/protocol-schemas/firebot-v2.1/handoff/handoff.json
++++ b/packages/protocol-schemas/firebot-v2.1/handoff/handoff.json
+@@ -3,7 +3,7 @@
+   "status": "DRAFT_NOT_FROZEN",
+   "schema": {
+     "path": "firebot-web-v2.1.contracts.schema.json",
+-    "sha256": "aa350f4cfc3dc9ff994f99e49ae4b8ee57e5c8df3a512925af105465ac722541"
++    "sha256": "521c69a0ff466f1a4f1fb651bc892533bb2d97c1e4522c1b569ce325b8212846"
+   },
+   "core_contracts": [
+     "VehicleSnapshot",
+diff --git a/services/contracts_v21.py b/services/contracts_v21.py
+index b2188bd..0186ba3 100644
+--- a/services/contracts_v21.py
++++ b/services/contracts_v21.py
+@@ -93,6 +93,15 @@ MOTION_ACTIONS = frozenset({"patrol_start", "patrol_resume", "navigate_to_point"
+ BATTERY_LOW_PCT = 50.0
+ TEMPERATURE_HIGH_C = 80.0
+ SMOKE_HIGH_PPM = 300.0
++# R002 DAY06-A6 §A1 — 1 m 右侧作业停车名义契约（OWNER 2026-12-02；废止旧 0.20–0.30 m 设计）。
++# 名义值：规划/预览用；实测字段（measured_gap / minimum_verified_gap）一律 null 直到现场证据。
++OPERATION_VEHICLE_LENGTH_M = 3.0  # R3 候选假设，非实测
++OPERATION_VEHICLE_WIDTH_M = 1.5
++OPERATION_NOMINAL_GAP_M = 1.0  # 右侧闭合车身外缘到目标车辆外缘净距
++OPERATION_DOOR_DEPTH_M = 0.5  # OWNER 门帘展开；实际机构扫掠待测
++OPERATION_PLANNING_XY_TOLERANCE_M = 0.2  # 现 TEB xy（信息展示，不作放宽依据）
++OPERATION_PLANNING_YAW_TOLERANCE_RAD = 0.2
++OPERATION_BOUNDARY_PARALLEL_TOL_RAD = math.pi / 9  # 20°：平行边界误差模型适用上限
+ 
+ 
+ class ContractError(ValueError):
+diff --git a/services/mqtt-ingress/main.py b/services/mqtt-ingress/main.py
+index be534bc..9537223 100644
+--- a/services/mqtt-ingress/main.py
++++ b/services/mqtt-ingress/main.py
+@@ -45,6 +45,7 @@ from app.db.models import (
+     RobotIntegrationProfile,
+     RobotNavigationDiagnostic,
+     SensorSample,
++    StopOperation,
+     Task,
+     TaskEvent,
+     TelemetrySample,
+@@ -912,8 +913,16 @@ def handle_task_status(db, robot: Robot, msg: dict, received: datetime) -> None:
+         and task.type == "PATROL"
+         and parameters.get("live_route_cursor")
+     ):
+-        parameters["resume_state"] = "AVAILABLE"
+-        task.parameters_json = parameters
++        # 人工停止（stop-operation 针对该任务）取消的巡检不得自动变为可续跑：
++        # 区分合法中断（障碍/急停等，无 stop 操作记录）与故意停止。故意停止后必须
++        # 返回等待区再发起（PATROL_START_REQUIRES_WAITING_AREA），否则旧取消会残留
++        # 可续跑上下文、污染后续巡检资格（operationContext/PATROL_RESUME_REQUIRED 误锁）。
++        stopped_by_operation = db.scalar(
++            select(StopOperation.id).where(StopOperation.task_id == task.id).limit(1)
++        )
++        if stopped_by_operation is None:
++            parameters["resume_state"] = "AVAILABLE"
++            task.parameters_json = parameters
+     elif internal_status == "CANCELLED" and task.type == "RETURN_DOCK":
+         # A stopped return is resumable: the next return re-plans from the
+         # current pose, no route cursor required.

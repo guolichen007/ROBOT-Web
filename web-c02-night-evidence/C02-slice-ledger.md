@@ -2,9 +2,34 @@
 
 基线：`5027dcec64a471ee2d54a67675fe9122b01c9d5d`
 分支：`feature/firebot-r002-web-closure-01`（工作树 C:\Users\13576\Desktop\web_robot_c02）
-提交（本地恢复点，未推送）：22089d7 → 4b334d5 → 55320ec → f16fba8 → 4e5be0f → 78d127d → d7af319 → 153bb15
-门禁：REAL_CONTROL=NO-GO · PRODUCTION_MUTATION=NONE · VEHICLE_MUTATION=NONE · SCHEDULE_EXECUTION=PREVIEW_ONLY
+提交（本地恢复点，未推送）：22089d7 → 4b334d5 → 55320ec → f16fba8 → 4e5be0f → 78d127d → d7af319 → 153bb15 → 4e2b864 → 713f087
 （本夜未获新推送授权：以上提交全部为本地提交，未 push）
+
+## DAY06-A6 追加（2026-12-02 白天，本批）
+提交：e3a1123（A1 后端）→ 6deee0a（A1 Web）→ 5cb496b（A2 收口），未推送，见
+`web-c02-day06-a6-evidence/`。
+
+### A1 右侧 1 m 作业（LOCAL_TEST_PASS / SIM_PASS 待 CI）
+- 名义契约（OWNER 2026-12-02）：净距 1.0 m、门帘 0.5 m、车体 3.0×1.5（R3 候选），废止 20–30 cm
+- 纯几何（前端 operation-geometry.ts / 后端 operation_geometry.py 同公式）：f=(cos,sin)、r=(sin,−cos)；
+  车体四角、门帘候选带（整条右侧长边 0.5 m，CANDIDATE）、横向包络 1.5sin(a)+0.75cos(a)−0.75（a≤20°）
+- 服务端权威预检 POST /scenes/{id}/operation-precheck：advisory 只读；planned 计算、measured/minimum 恒 null、
+  safe_to_deploy 恒 false；DRAFT/PUBLISHED 均可读；栅格按包络多边形采样（未知区不可伪通过）
+- 编辑页：选车位→选边界边（q=边中点非车位中心）→建议 p=q−1.75·r→预览/微调→确认草稿（一次 undo）→保存重载一致
+- 运行页：选中 FIRE_OPERATION 点→服务端预检显示（名义/计划/实测null/验证状态/来源/map identity）+ 画布车体/门帘带
+- 无迁移：复用 FIRE_OPERATION pose 持久化，0013 不变，旧 digest 不重算，历史任务不动
+- 测试：前端 382/382（+23）、后端预检 6 项、E2E 编辑页闭环 1 项；G08 旧 20–30 cm 活跃文案清除
+
+### A2 收口（LOCAL_TEST_PASS）
+- teach_trust POSE_FROM_FUTURE：未来时间戳明确拒绝（future 先于 stale）；测试未来戳执行期求值（原 import 期
+  求值在慢平台上过期，基线同样复现）
+- 媒体票据禁用语义：compose MEDIA_TICKET_SECONDS=2 下，停用后断言改用同用户新签发票据 → 403（不再被过期 401 掩盖）
+- mqtt-ingress：stop-operation 取消的巡检不再 resume_state=AVAILABLE（故意停止≠可续跑）；E2E fixture 增加
+  return-dock 送回等待区（PATROL_START_REQUIRES_WAITING_AREA 资格断言保留）
+- 后端 Linux 容器全量门禁：ruff/format/mypy + manifest/迁移矩阵 + 966 passed 3 skipped（CI 同源流程）
+- E2E（compose 全栈 + 正确 E2E_ADMIN_PASSWORD）：夜间两败项（stop-patrol、report downloads）复跑通过；
+  全量见 evidence 日志
+- 协议 handoff schema sha 更新；协议资产 LF 归一；python-test 镜像对齐 CI（python3 路径/openssl）
 
 ## W1 地图与车位（LOCAL_TEST_PASS）
 - lib/scene-editor：validatePolygonRing（自交/重复顶点/零面积/非有限）、rectangleCorners、
@@ -12,8 +37,8 @@
   nextFreeCode 自动编号（删除可复用）、RETURN_HOME 歧义提示
 - SceneEditorView：车位画布渲染/选择、矩形绘制+手绘多边形工具（双击/回车完成、Esc 取消）、
   拖拽/旋转（一次撤销一步）、属性检查器（编号/启用/中心/朝向/顶点编辑/长宽识别）、
-  beforeunload 保护、FIRE_OPERATION 20–30cm 待验证提示
-- SceneMapCanvas：V2 车位图层 + slotClick（仅预览不运动）+ 键盘可达 + 图例
+  beforeunload 保护、FIRE_OPERATION 作业间隙提示（已更新为 1 m 名义）
+- SceneMapCanvas：V2 车位图层 + slotClick（仅预览不运动）+ 键盘可达 + 图例 + A1 作业包络
 - SceneSlotBar：关联检测/作业点目标、无目标提示+编辑器入口（map.edit）、停用标记；
   选点后仍走 ScenePointBar 单一确认
 - contracts_v21：polygon_ring_issues 共享规则；发布恰好 1 HOME（0→MISSING、>1→AMBIGUOUS）
@@ -73,7 +98,8 @@
 - E5 真实车辆：NOT_AUTHORIZED（全部保持）
 - 右车道真实执行能力：SIM 执行器 corridor 不支持 → 保留拒绝（EXECUTOR_CORRIDOR_UNSUPPORTED）
 - 导航遇障专用语音：未定义 → 不播（已测试 null 行为）
-- 20–30cm 作业间隙：待现场验证（车体/门帘包络/定位误差），UI 仅提示
+- 作业间距现场验证：名义 1 m/门 0.5 m 为规划值，实测作业侧净距/门帘实际包络/机械状态
+  待现场证据 → 保持 PENDING_VERIFICATION（FIELD_PENDING）
 - 温度真实来源：平台无已验证摄氏温度源 → NO_VERIFIED_SOURCE
 - 机械真实反馈/互锁/限位：车端合同缺失 → 全禁用
 - 定时持久化/执行：U19 迁移与执行授权未获批准

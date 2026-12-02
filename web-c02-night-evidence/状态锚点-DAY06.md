@@ -1,10 +1,10 @@
 # Firebot R002 DAY06-WEB-CLOSURE-01 本地状态锚点（私有，不含凭证）
 
-更新：2026-12-02（北京，Day06 夜间）｜执行者：桌面 CC（本工作树）
+更新：2026-12-02（北京，Day06 夜间 + DAY06-A6 白天）｜执行者：桌面 CC（本工作树）
 
 ## 安全门（不变）
 REAL_CONTROL=NO-GO · PRODUCTION_MUTATION=NONE · VEHICLE_MUTATION=NONE ·
-SCHEDULE_EXECUTION=PREVIEW_ONLY · 无新推送授权（本夜 8 个本地提交未 push）·
+SCHEDULE_EXECUTION=PREVIEW_ONLY · 无新推送授权（全部本地提交未 push）·
 无迁移授权（U19 未落地，云端未应用任何迁移）· C02 未上云
 
 ## C01（云，已授权隔离部署）
@@ -13,8 +13,18 @@ SCHEDULE_EXECUTION=PREVIEW_ONLY · 无新推送授权（本夜 8 个本地提交
   SIM 拒绝/火警注入/observer 零下行 → S6b corp 导入（DRAFT 9点）→ S6c OWNER 账号就绪
 - OWNER 入口：https://localhost:28084（SSH 隧道，说明见 OWNER-ACCESS.md，服务器 mode 600）
 - 生产与旧候选（28083）只读对照不变；候选 ready=503 为冻结态预期
+- DAY06-A6 复核：五容器 Up、镜像 digest sha256:332d0da9…、下行冻结、登录页 200
+  （隧道需本地重拉，见 firebot-c01-cloud 记忆）
 
-## C02（本地分支 feature/firebot-r002-web-closure-01 @ 4e2b864）
+## C02 DAY06-A6（本地分支 feature/firebot-r002-web-closure-01 @ 5cb496b）
+- A1 1 m 右侧作业：LOCAL_TEST_PASS（前端 382/382、后端预检 6/6、E2E 编辑页闭环通过）
+- A2 收口：LOCAL_TEST_PASS——后端 Linux 容器全量 966 passed 3 skipped；
+  E2E 全量 35 passed 2 skipped（夜间两败项复跑通过）
+- 证据：web-c02-day06-a6-evidence/（diff 5027dce..HEAD 与 713f087..HEAD、backend-linux-gate.log、
+  e2e-full.log、frontend-gate.txt、SHA256SUMS）
+- 未推送；新 SHA 推送/CI/隔离部署待 OWNER 授权（同 SHA 10/10 标准）
+
+## C02（夜间历史 @ 4e2b864）
 - W1 LOCAL_TEST_PASS｜W2 LOCAL_TEST_PASS｜W3 LOCAL_TEST_PASS｜W4 LOCAL_TEST_PASS｜
   W5 LOCAL_TEST_PASS（持久化 BLOCKED）｜W6 LOCAL_TEST_PASS｜W7 LOCAL_TEST_PASS
 - 前端 vitest 359/359 + TSC/ESLint/Prettier/构建全绿

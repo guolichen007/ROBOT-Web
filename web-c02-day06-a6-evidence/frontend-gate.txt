@@ -1,0 +1,13 @@
+Firebot R002 DAY06-A6 C02 前端门禁（apps/web，Windows 主机，Node 24.19.0）
+命令与结果（2026-12-02 北京，提交 6deee0a/5cb496b 对应工作树）：
+
+  npm run test        -> 44 files, 382 passed（夜间 359 + A1 纯几何 18 + ScenePointBar 5）
+  npm run typecheck   -> vue-tsc -b --force 0 errors
+  npm run lint        -> eslint --max-warnings=0 0 errors
+  npm run format:check-> All matched files use Prettier code style
+  npm run build       -> vite build 成功（12.14s，579 modules）
+
+E2E（compose 全栈 + chromium + E2E_ADMIN_PASSWORD=栈引导密码）：
+  npm run test:e2e -- --grep-invert 'Browser → API → Outbox → adapter'
+  -> 35 passed, 2 skipped（含夜间两败项 stop-patrol / report downloads 复跑通过 + 新增
+     scene-editor-op-a1.spec.ts）；日志见 e2e-full.log
