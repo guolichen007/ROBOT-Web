@@ -418,7 +418,13 @@ class CutoverTests(unittest.TestCase):
             self.assertEqual(state["current_sha"], B)
             self.assertEqual(state["previous_sha"], A)
             self.assertIn("git checkout " + B, self.trace)
-            expected = {svc: {"revision": B} for svc in APP_SERVICES if svc != "ros-compat-adapter"}
+            # A4：command-dispatcher 冻结服务不进入回滚服务集——补偿回滚后它保持部署时
+            # 的 revision（A），绝不因回滚被重建/重启；其余服务恢复为 B。
+            expected = {
+                svc: {"revision": B if svc != "command-dispatcher" else A}
+                for svc in APP_SERVICES
+                if svc != "ros-compat-adapter"
+            }
         containers = json.loads((self.work / "docker.json").read_text())["containers"]
         for service, item in expected.items():
             if kind == "legacy_snapshot":

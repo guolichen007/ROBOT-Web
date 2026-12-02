@@ -7,6 +7,7 @@ DOWNLINK_FROZEN=true（默认）：
 - 健康检查绝不要求/拉起 dispatcher。
 未冻结：dispatcher 心跳恢复为 required（fail-closed 503）。
 """
+
 from datetime import UTC, datetime
 
 import pytest
