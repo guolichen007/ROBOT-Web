@@ -154,15 +154,22 @@ describe('WEB-R1C console layout', () => {
   it('device tab shows server reasons for start/close and fire shield; feedback never claims a position', async () => {
     const w = await mountConsole(robot({ operation_readiness: readiness('R001', { stop_motion: true }) }))
     const device = document.querySelector('[data-testid="device-fire-shield"]')!
-    const buttons = [...device.querySelectorAll('button')]
+    // WEB-HMI-UI-01：标题行新增「详情」折叠入口；动作按钮取 .device-actions 内的按钮
+    const buttons = [...device.querySelectorAll('.device-actions button')]
     expect(buttons.map((b) => b.textContent!.trim())).toEqual(['展开', '停止', '回收'])
     for (const b of buttons) expect(b.hasAttribute('disabled')).toBe(true)
+    // 详情入口存在且默认折叠；反馈内容折叠后仍在 DOM（展开即显示）
+    const toggle = device.querySelector('[data-testid="device-detail-toggle-fire-shield"]')!
+    expect(toggle.textContent!.trim()).toBe('详情')
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
     // the server did not provide fire_shield_* → explicit reason, not a silent grey button
     expect(device.textContent).toContain('服务端未提供该动作资格')
     expect(device.querySelector('.device-feedback')!.textContent).toContain('未知')
     expect(device.textContent).not.toMatch(/已展开|已回收|已到位/)
     const power = document.querySelector('[data-testid="device-power"]')!
-    expect([...power.querySelectorAll('button')].every((b) => b.hasAttribute('disabled'))).toBe(true)
+    expect(
+      [...power.querySelectorAll('.device-actions button')].every((b) => b.hasAttribute('disabled')),
+    ).toBe(true)
     expect(power.textContent).toContain('服务端未提供该动作资格')
     w.unmount()
   })

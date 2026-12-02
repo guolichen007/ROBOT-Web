@@ -49,13 +49,28 @@ STREAMS: tuple[tuple[str, str], ...] = (
     (f"{TARGET_VEHICLE}-roof_rgb", "roof_rgb"),
     (f"{TARGET_VEHICLE}-roof_thermal", "roof_thermal"),
 )
+# WEB-HMI-UI-01：002 专项入口——实际 firebot-vehicle-02 在注册表 protected_vehicles 中，
+# 与 001 相同只走自身专项入口（目标/流写死，无任何参数可改变目标），同一事务核心。
+TARGET_VEHICLE_002 = "firebot-vehicle-02"
+STREAMS_002: tuple[tuple[str, str], ...] = (
+    (f"{TARGET_VEHICLE_002}-roof_rgb", "roof_rgb"),
+    (f"{TARGET_VEHICLE_002}-roof_thermal", "roof_thermal"),
+)
 RECEIPT_KIND = "firebot.g4r1.stream-registration.v1"
+RECEIPT_KIND_002 = "firebot.g4r1.stream-registration.002.v1"
 GENERIC_RECEIPT_KIND = "firebot.media-stream-registration.v1"
 
 
 def _target_001() -> core.Target:
     # 001 专项入口：唯一允许对受保护车辆 001 登记的路径（目标/流写死）
     return core.Target(TARGET_VEHICLE, tuple(c for _, c in STREAMS), None, allow_protected=True)
+
+
+def _target_002() -> core.Target:
+    # 002 专项入口：与 001 同构，唯一允许对受保护车辆 firebot-vehicle-02 登记的路径
+    return core.Target(
+        TARGET_VEHICLE_002, tuple(c for _, c in STREAMS_002), None, allow_protected=True
+    )
 
 
 def _snapshot_protected(db: Session) -> list[dict[str, Any]]:
@@ -72,6 +87,20 @@ def rollback(receipt: dict[str, Any], *, apply: bool, confirm: bool = False) -> 
         receipt,
         apply=apply,
         receipt_kind=RECEIPT_KIND,
+        confirm_publishers_stopped=confirm,
+    )
+
+
+def register_002(*, apply: bool) -> dict[str, Any]:
+    return core.register(_target_002(), apply=apply, receipt_kind=RECEIPT_KIND_002)
+
+
+def rollback_002(receipt: dict[str, Any], *, apply: bool, confirm: bool = False) -> dict[str, Any]:
+    return core.rollback(
+        _target_002(),
+        receipt,
+        apply=apply,
+        receipt_kind=RECEIPT_KIND_002,
         confirm_publishers_stopped=confirm,
     )
 
@@ -140,10 +169,39 @@ def _generic(argv: list[str]) -> int:
         return _fail(exc)
 
 
+def _002(argv: list[str]) -> int:
+    p = argparse.ArgumentParser(
+        prog="python -m app.dev.register_vehicle_streams 002",
+        description=f"登记 {TARGET_VEHICLE_002} 的 roof_rgb / roof_thermal 媒体流（默认 dry-run）",
+    )
+    p.add_argument("--apply", action="store_true", help="真正写库（默认只预演）")
+    p.add_argument("--rollback", metavar="RECEIPT", help="撤销：receipt 文件路径，'-' 表示 stdin")
+    p.add_argument("--confirm-publishers-stopped", action="store_true")
+    try:
+        args = p.parse_args(argv)
+    except SystemExit as exc:
+        return EXIT_USAGE if exc.code else EXIT_OK
+    try:
+        if args.rollback:
+            try:
+                receipt = _read_receipt(args.rollback)
+            except (OSError, ValueError) as exc:
+                raise ToolError(EXIT_USAGE, f"receipt 读取失败: {exc}") from exc
+            return _emit(
+                rollback_002(receipt, apply=args.apply, confirm=args.confirm_publishers_stopped),
+                "STREAM_ROLLBACK",
+            )
+        return _emit(register_002(apply=args.apply), "STREAM_REGISTRATION")
+    except ToolError as exc:
+        return _fail(exc)
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["generic"]:
         return _generic(argv[1:])
+    if argv[:1] == ["002"]:
+        return _002(argv[1:])
     parser = argparse.ArgumentParser(
         prog="python -m app.dev.register_vehicle_streams",
         description=f"登记 {TARGET_VEHICLE} 的 roof_rgb / roof_thermal 媒体流（默认 dry-run）",

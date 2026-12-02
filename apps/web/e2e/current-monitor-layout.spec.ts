@@ -1,4 +1,5 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { loginPage } from './helpers/auth'
 import { ensureRobotIdle } from './helpers/robot-state'
 import { assertControlDockVisible } from './helpers/control-dock'
@@ -86,4 +87,168 @@ test('R1C OWNER layout: left control panel, stacked videos, fixed task bar at 3 
     await page.screenshot({ path: `artifacts/r1c-console-${viewport.width}x${viewport.height}.png` })
   }
   await assertPanelOnlyOnConsole(page)
+})
+
+// WEB-HMI-UI-01：设备控制区首屏验收——OWNER 尺寸 1675×1243 为第一验收基准，1366×768 与
+// 1920×1080 附加适配。Playwright 真实测量：左侧面板高度、每张设备卡高度、每个按钮
+// boundingBox、控制区 scrollHeight/clientHeight、页面滚动位置。所有设备控制按钮一次显示
+// 完整，无需滚动；按钮组恒横向单行；不横向溢出、不遮挡左侧导航；详情展开后可正常滚动。
+function buttonsOf(page: Page) {
+  return page.locator(
+    '[data-testid="console-control-panel"] [data-device-action], [data-testid="console-control-panel"] [data-action]',
+  )
+}
+
+test('WEB-HMI-UI-01 device control buttons all fit the first screen', async ({ page, request }) => {
+  test.setTimeout(180_000)
+  await ensureRobotIdle(request, 'R001')
+  await loginPage(page, request)
+  await expect(page.getByRole('heading', { name: '停车场二维地图' })).toBeVisible()
+
+  const viewports = [
+    { width: 1675, height: 1243, strict: true },
+    { width: 1920, height: 1080, strict: true },
+    { width: 1366, height: 768, strict: false },
+  ]
+  const report: Record<string, unknown> = {}
+
+  for (const viewport of viewports) {
+    await page.setViewportSize({ width: viewport.width, height: viewport.height })
+    const panel = page.locator('[data-testid="console-control-panel"]')
+    await expect(panel).toBeVisible()
+    const nav = page.locator('.sidebar nav[aria-label="主导航"]')
+    const scrollBox = (await page.locator('.console-panel-scroll').boundingBox())!
+    const panelBox = (await panel.boundingBox())!
+    const navBox = (await nav.boundingBox())!
+
+    // 控制区（设备页签）滚动度量：1675×1243（OWNER 基准）与 1920×1080 必须零滚动；
+    // 1366×768 为低高度适配（侧栏导航占高），验收项为可滚动触达全部按钮（见下）
+    const scrollMetrics = await page.locator('.console-panel-scroll').evaluate((el) => ({
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+      scrollTop: el.scrollTop,
+    }))
+    if (viewport.strict) {
+      expect(
+        scrollMetrics.scrollHeight,
+        `${viewport.width}x${viewport.height}: 设备页签内容应无需滚动（scrollHeight ${scrollMetrics.scrollHeight} vs clientHeight ${scrollMetrics.clientHeight}）`,
+      ).toBeLessThanOrEqual(scrollMetrics.clientHeight + 1)
+    } else {
+      // 适配模式：面板自身可滚动，滚动到底能触达全部按钮（按钮不被裁掉）
+      await page.locator('.console-panel-scroll').evaluate((el) => {
+        el.scrollTop = el.scrollHeight
+      })
+      const lastButton = await buttonsOf(page).last().boundingBox()
+      expect(lastButton!.y + lastButton!.height).toBeLessThanOrEqual(panelBox.y + panelBox.height + 1)
+      await page.locator('.console-panel-scroll').evaluate((el) => {
+        el.scrollTop = 0
+      })
+    }
+
+    // 所有设备控制按钮完整可见（在面板可视范围内，不被裁切）。
+    // 严格尺寸（OWNER 基准）要求全部按钮一次可见；低高度适配尺寸先验证滚动触达（上方已测）。
+    const buttons = buttonsOf(page)
+    const buttonCount = await buttons.count()
+    expect(buttonCount).toBeGreaterThanOrEqual(16)
+    const buttonBoxes: Array<Record<string, number>> = []
+    for (let i = 0; i < buttonCount; i += 1) {
+      const box = (await buttons.nth(i).boundingBox())!
+      expect(box.width, `button ${i} width`).toBeGreaterThan(30)
+      if (viewport.strict) {
+        expect(box.y, `button ${i} top inside panel`).toBeGreaterThanOrEqual(panelBox.y - 1)
+        expect(box.y + box.height, `button ${i} bottom inside panel`).toBeLessThanOrEqual(
+          panelBox.y + panelBox.height + 1,
+        )
+      }
+      buttonBoxes.push({
+        x: +box.x.toFixed(1),
+        y: +box.y.toFixed(1),
+        width: +box.width.toFixed(1),
+        height: +box.height.toFixed(1),
+      })
+    }
+
+    // 每个按钮组横向单行：组内所有按钮 y 一致，高度 28~34px
+    const rows = page.locator('[data-testid="console-control-panel"] .device-actions--single-row')
+    const rowCount = await rows.count()
+    expect(rowCount).toBeGreaterThanOrEqual(7)
+    for (let i = 0; i < rowCount; i += 1) {
+      const rowButtons = rows.nth(i).locator('button')
+      const count = await rowButtons.count()
+      const boxes = []
+      for (let j = 0; j < count; j += 1) boxes.push((await rowButtons.nth(j).boundingBox())!)
+      const ys = new Set(boxes.map((b) => Math.round(b.y)))
+      expect(ys.size, `row ${i} buttons share one line`).toBe(1)
+      for (const b of boxes) {
+        expect(b.height).toBeGreaterThanOrEqual(28)
+        expect(b.height).toBeLessThanOrEqual(34)
+      }
+    }
+
+    // 每张设备卡标题与「详情」同行：详情按钮右侧对齐
+    const toggles = page.locator(
+      '[data-testid="console-control-panel"] [data-testid^="device-detail-toggle-"]',
+    )
+    const toggleCount = await toggles.count()
+    expect(toggleCount).toBeGreaterThanOrEqual(7)
+    for (let i = 0; i < toggleCount; i += 1) {
+      const t = await toggles.nth(i).boundingBox()
+      const head = await toggles.nth(i).locator('xpath=..').boundingBox()
+      expect(t!.y + t!.height).toBeLessThanOrEqual(head!.y + head!.height + 1)
+      expect(t!.x + t!.width).toBeGreaterThanOrEqual(head!.x + head!.width - 1)
+    }
+
+    // 不横向溢出、不遮挡左侧导航、页面本身未滚动
+    const meta = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth,
+      scrollY: window.scrollY,
+    }))
+    expect(meta.scrollWidth).toBeLessThanOrEqual(meta.innerWidth + 2)
+    expect(meta.scrollY).toBe(0)
+    expect(panelBox.y).toBeGreaterThanOrEqual(navBox.y + navBox.height - 1)
+
+    // 默认折叠：详情区不可见；展开后可正常滚动
+    await expect(page.locator('[data-testid="device-fire-shield-detail"]')).toBeHidden()
+    await page.locator('[data-testid="device-detail-toggle-fire-shield"]').click()
+    await expect(page.locator('[data-testid="device-fire-shield-detail"]')).toBeVisible()
+    const expanded = await page.locator('.console-panel-scroll').evaluate((el) => ({
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+    }))
+    if (expanded.scrollHeight > expanded.clientHeight) {
+      await page.locator('.console-panel-scroll').evaluate((el) => {
+        el.scrollTop = el.scrollHeight
+      })
+      const after = await page.locator('.console-panel-scroll').evaluate((el) => el.scrollTop)
+      expect(after).toBeGreaterThan(0)
+      await page.locator('.console-panel-scroll').evaluate((el) => {
+        el.scrollTop = 0
+      })
+    }
+    await page.locator('[data-testid="device-detail-toggle-fire-shield"]').click()
+    await expect(page.locator('[data-testid="device-fire-shield-detail"]')).toBeHidden()
+    // 关键原因常驻：折叠后简短状态标识仍可见
+    await expect(page.locator('[data-testid="device-shield-reason"]')).toBeVisible()
+
+    await page.screenshot({
+      path: `artifacts/hmi-ui-01-device-tab-${viewport.width}x${viewport.height}.png`,
+      fullPage: true,
+    })
+    report[`${viewport.width}x${viewport.height}`] = {
+      panel: {
+        x: +panelBox.x.toFixed(1),
+        y: +panelBox.y.toFixed(1),
+        width: +panelBox.width.toFixed(1),
+        height: +panelBox.height.toFixed(1),
+      },
+      scroll: { ...scrollMetrics, scrollBox },
+      buttons: buttonBoxes,
+      buttonCount,
+      rowCount,
+    }
+  }
+
+  mkdirSync('artifacts', { recursive: true })
+  writeFileSync('artifacts/hmi-ui-01-measurements.json', `${JSON.stringify(report, null, 2)}\n`)
 })

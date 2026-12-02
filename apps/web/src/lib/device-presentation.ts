@@ -26,6 +26,8 @@ export interface DevicePresentation {
   availableActions: DeviceActionPresentation[]
   /** SIM 反馈明确标记；真实来源缺失时恒 UNKNOWN */
   simulated: boolean
+  /** 设备说明（限位/互锁/拓扑等合同备注），仅在详情区展示，不进标题 */
+  note?: string
 }
 
 const NO_CONTRACT = '未接入真实设备合同（接口/限位/互锁/反馈待车端交付）'
@@ -34,7 +36,16 @@ export function deviceActions(keys: string[], labels: string[]): DeviceActionPre
   return keys.map((key, i) => ({ key, label: labels[i] ?? key, allowed: false, reasons: [NO_CONTRACT] }))
 }
 
-/** 默认冻结投影：五个待合同设备 + 既有防火罩（历史明确暂缓自动作业）。 */
+/**
+ * 默认冻结投影：五个待合同设备（伸缩杆/水阀/前升降/后升降/门帘）。
+ *
+ * WEB-HMI-UI-01：防火罩不再出现在本投影中。追踪结论——R002_OPERATION_CONTRACT §4
+ * DeviceOperation 把 `fire_shield_*`（开/关/停）定义为合同动作，由 DeviceControlPanel 的
+ * 专用防火罩段（OperationReadiness 驱动）承担唯一展示；本投影曾以 `fire_shield_mech`
+ * 重复同一设备身份与 `fire_shield_open/close` 动作标识，造成页面上两个防火罩展示组、
+ * 动作标识重复。移除的是重复的投影条目：展开/回收动作仍存在于合同防火罩段，
+ * 设备身份（防火罩）不变、不丢失任何动作。
+ */
 export function defaultFirebotDevices(): DevicePresentation[] {
   const mk = (
     deviceId: string,
@@ -43,13 +54,15 @@ export function defaultFirebotDevices(): DevicePresentation[] {
     note = '',
   ): DevicePresentation => ({
     deviceId,
-    label: note ? `${label}（${note}）` : label,
+    label,
     quality: 'UNKNOWN',
     feedbackState: null,
     observedAt: null,
     pendingOperationId: null,
     availableActions: actions,
     simulated: false,
+    // WEB-HMI-UI-01：说明进详情区，不进标题——标题与「详情」恒同一行，首屏只留按钮与简短状态
+    note: note || undefined,
   })
   return [
     mk(
@@ -66,13 +79,13 @@ export function defaultFirebotDevices(): DevicePresentation[] {
     ),
     mk(
       'front_lift',
-      '前升降装置',
+      '前升降',
       deviceActions(['front_lift_up', 'front_lift_down', 'front_lift_stop'], ['上升', '下降', '停止']),
       '前后独立身份',
     ),
     mk(
       'rear_lift',
-      '后升降装置',
+      '后升降',
       deviceActions(['rear_lift_up', 'rear_lift_down', 'rear_lift_stop'], ['上升', '下降', '停止']),
       '不添加未确认的一键同步',
     ),
@@ -81,12 +94,6 @@ export function defaultFirebotDevices(): DevicePresentation[] {
       '门帘',
       deviceActions(['curtain_expand', 'curtain_retract', 'curtain_stop'], ['展开', '收回', '停止']),
       '左右/整体拓扑待确认',
-    ),
-    mk(
-      'fire_shield_mech',
-      '防火罩',
-      deviceActions(['fire_shield_open', 'fire_shield_close'], ['展开', '回收']),
-      '历史明确暂缓自动作业',
     ),
   ]
 }

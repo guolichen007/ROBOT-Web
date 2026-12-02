@@ -61,6 +61,8 @@ const CONTROL_TABS = [
   { id: 'monitor', label: '监测' },
 ] as const
 const mapMode = ref('live')
+// WEB-HMI-UI-01：车端诊断独立折叠详情区（默认折叠）
+const diagnosticsOpen = ref(false)
 const busyMode = ref('')
 const busyCommand = ref('')
 const timeline = ref<AlarmTimelineItem[]>([])
@@ -1094,7 +1096,34 @@ onUnmounted(() => {
               :slots="monitor.snapshot.parking_slots"
               :action-state="ops.state"
             />
-            <VehicleDiagnosticsPanel />
+            <!-- WEB-HMI-UI-01：车端诊断放入独立折叠详情区，不把主要控制按钮挤出首屏 -->
+            <section
+              v-if="agentBound"
+              class="device-block device-diagnostics-block"
+              data-testid="device-diagnostics-section"
+            >
+              <div class="device-block-head">
+                <h3>车端诊断</h3>
+                <button
+                  type="button"
+                  class="device-detail-toggle"
+                  data-testid="device-diagnostics-toggle"
+                  :aria-expanded="diagnosticsOpen"
+                  aria-controls="device-diagnostics-detail"
+                  @click="diagnosticsOpen = !diagnosticsOpen"
+                >
+                  详情
+                </button>
+              </div>
+              <div
+                id="device-diagnostics-detail"
+                data-testid="device-diagnostics-detail"
+                v-show="diagnosticsOpen"
+                class="device-detail"
+              >
+                <VehicleDiagnosticsPanel />
+              </div>
+            </section>
           </section>
           <section v-show="controlTab === 'monitor'" class="console-panel-section hmi-monitor-details">
             <template v-if="primaryAlarm">

@@ -40,13 +40,27 @@ test('Browser → API → Outbox → adapter → mock → ACK/status → WS and 
   }
   await page.setViewportSize({ width: 1920, height: 1080 })
 
+  // WEB-HMI-UI-01：目标车位改为向上弹出的 ARIA 列表框；选择只更新 selectedSlotId
   const dropdown = page.getByRole('combobox', { name: '停车位', exact: true })
-  await dropdown.selectOption({ index: 1 })
+  await dropdown.click()
+  await expect(dropdown).toHaveAttribute('aria-expanded', 'true')
+  const slotMenu = page.locator('[data-testid="slot-select-menu"]')
+  await expect(slotMenu).toBeVisible()
+  // 菜单向上展开：菜单底边不越过触发框顶边
+  const menuBox = (await slotMenu.boundingBox())!
+  const triggerBox = (await dropdown.boundingBox())!
+  expect(menuBox.y + menuBox.height).toBeLessThanOrEqual(triggerBox.y + 1)
+  // 菜单不超出浏览器可视区域
+  expect(menuBox.x).toBeGreaterThanOrEqual(0)
+  expect(menuBox.y).toBeGreaterThanOrEqual(0)
+  expect(menuBox.x + menuBox.width).toBeLessThanOrEqual(page.viewportSize()!.width + 1)
+  expect(menuBox.y + menuBox.height).toBeLessThanOrEqual(page.viewportSize()!.height + 1)
+  await slotMenu.locator('[role="option"]:not(.is-disabled)').nth(1).click()
   await expect(page.locator('.parking-slot.selected')).toHaveCount(1)
   const secondSlot = page.locator('.slot-group').nth(1)
   const code = (await secondSlot.getAttribute('aria-label'))!.replace('车位 ', '')
   await secondSlot.click()
-  await expect(dropdown.locator('option:checked')).toHaveText(code)
+  await expect(dropdown).toContainText(code)
   await expect(page.locator('[data-action="resume_patrol"]')).toBeDisabled()
   await expect(page.locator('[data-action="navigate"]')).toBeDisabled()
 
