@@ -160,15 +160,25 @@ function onMenuKeydown(event: KeyboardEvent) {
   }
 }
 
+function insideMenu(target: Node | null): boolean {
+  if (!target) return false
+  const menuEl = document.getElementById(menuId)
+  return Boolean(menuEl && (menuEl === target || menuEl.contains(target)))
+}
 function onDocumentPointerdown(event: PointerEvent) {
   const target = event.target as Node | null
   if (!open.value || !target) return
   const host = trigger.value?.closest('.slot-select')
   if (host && (host === target || host.contains(target))) return
+  // 菜单自身（Teleport 到 body）内的点击不算外部点击：否则 pointerdown 先收起菜单，
+  // 选项的 click 事件随之丢失，无法选择
+  if (insideMenu(target)) return
   closeMenu(false)
 }
-function onWindowEvent() {
-  // 滚动/缩放会让 fixed 定位失效（触发框已移动），直接收起，避免菜单悬空
+function onWindowEvent(event: Event) {
+  // 菜单内部滚动不算外部滚动（选项多时需要菜单内滚动）；其余滚动/缩放会让
+  // fixed 定位失效（触发框已移动），直接收起，避免菜单悬空
+  if (insideMenu(event.target as Node | null)) return
   if (open.value) closeMenu(false)
 }
 

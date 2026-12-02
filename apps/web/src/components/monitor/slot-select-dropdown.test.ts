@@ -113,6 +113,28 @@ describe('SlotSelectDropdown (upward ARIA listbox)', () => {
     expect(menu()).toBeNull()
   })
 
+  it('pointerdown inside the menu does not close it, so the option click still selects', async () => {
+    const w = mountDropdown()
+    await w.get('[data-testid="slot-select-trigger"]').trigger('click')
+    const opt = optionEls()[1]
+    opt.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
+    await w.vm.$nextTick()
+    expect(menu()).not.toBeNull()
+    opt.click()
+    await w.vm.$nextTick()
+    expect(w.emitted('change')?.[0]).toEqual(['s1'])
+    expect(menu()).toBeNull()
+  })
+
+  it('scrolling inside the menu keeps it open', async () => {
+    const w = mountDropdown()
+    await w.get('[data-testid="slot-select-trigger"]').trigger('click')
+    const menuEl = menu()!
+    menuEl.dispatchEvent(new Event('scroll', { bubbles: true }))
+    await w.vm.$nextTick()
+    expect(menu()).not.toBeNull()
+  })
+
   it('clicking the empty option emits change with empty string (parent maps to null)', async () => {
     const w = mountDropdown('s1')
     await w.get('[data-testid="slot-select-trigger"]').trigger('click')

@@ -57,10 +57,20 @@ test('four KPI cards without temperature keep desktop and mobile layout', async 
     await expect(page.locator('.hmi-kpis')).not.toContainText('温度')
     await expect(page.locator('.hmi-kpis')).not.toContainText('℃')
     await expect(page.locator('.hmi-camera')).toHaveCount(2)
+    // 视口切换后头部布局需数帧收敛（状态栏 flex-wrap 级联重排）：
+    // 先轮询到 KPI 行数稳定为期望值，再测量几何，避免捕捉中间态
+    await expect
+      .poll(
+        async () => {
+          const ys = []
+          for (const card of await kpis.all()) ys.push(Math.round((await card.boundingBox())!.y))
+          return new Set(ys).size
+        },
+        { timeout: 5_000 },
+      )
+      .toBe(4 / viewport.columns)
     const boxes = []
     for (const card of await kpis.all()) boxes.push((await card.boundingBox())!)
-    const rows = new Set(boxes.map((b) => Math.round(b.y)))
-    expect(rows.size).toBe(4 / viewport.columns)
     for (const b of boxes) {
       expect(b.width).toBeGreaterThan(60)
       expect(b.x).toBeGreaterThanOrEqual(0)
@@ -74,6 +84,27 @@ test('four KPI cards without temperature keep desktop and mobile layout', async 
 
 // WEB-R1C：OWNER 批准布局在三档分辨率上的完整几何验收（与 vehicle-agent-mock 同一 helper），
 // 外加“左侧控制面板仅在综合控制台显示，其他页面保持原有导航”。
+// 视口切换后头部布局需数帧收敛（状态栏 flex-wrap 级联重排），先等 KPI 行 y 稳定再测量。
+async function settleAfterResize(page: Page) {
+  await expect
+    .poll(
+      async () => {
+        const before = []
+        for (const card of await page.locator('.hmi-kpi').all()) {
+          before.push(Math.round((await card.boundingBox())!.y))
+        }
+        await page.waitForTimeout(100)
+        const after = []
+        for (const card of await page.locator('.hmi-kpi').all()) {
+          after.push(Math.round((await card.boundingBox())!.y))
+        }
+        return JSON.stringify(before) === JSON.stringify(after)
+      },
+      { timeout: 5_000 },
+    )
+    .toBe(true)
+}
+
 test('R1C OWNER layout: left control panel, stacked videos, fixed task bar at 3 viewports', async ({
   page,
   request,
@@ -83,6 +114,7 @@ test('R1C OWNER layout: left control panel, stacked videos, fixed task bar at 3 
   await expect(page.getByRole('heading', { name: '停车场二维地图' })).toBeVisible()
   for (const viewport of CONSOLE_VIEWPORTS) {
     await page.setViewportSize(viewport)
+    await settleAfterResize(page)
     await assertConsoleLayout(page, viewport)
     await page.screenshot({ path: `artifacts/r1c-console-${viewport.width}x${viewport.height}.png` })
   }
@@ -114,6 +146,7 @@ test('WEB-HMI-UI-01 device control buttons all fit the first screen', async ({ p
 
   for (const viewport of viewports) {
     await page.setViewportSize({ width: viewport.width, height: viewport.height })
+    await settleAfterResize(page)
     const panel = page.locator('[data-testid="console-control-panel"]')
     await expect(panel).toBeVisible()
     const nav = page.locator('.sidebar nav[aria-label="主导航"]')
