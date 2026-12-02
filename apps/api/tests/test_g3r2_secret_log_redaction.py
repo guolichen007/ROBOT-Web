@@ -14,8 +14,11 @@ from __future__ import annotations
 
 import importlib.util
 import re
+import shutil
 import subprocess
 from pathlib import Path
+
+import pytest
 
 REPO = Path(__file__).resolve().parents[3]
 FIXTURES = [
@@ -71,6 +74,9 @@ def test_add_broker_user_failure_message_has_no_password(tmp_path, monkeypatch):
 
 def test_browser_driver_redacts_credentials_before_output():
     """web_videocard.mjs：错误文本输出前经 redact（掩码 stdin 中的 password）。"""
+    # 环境缺 node 时显式 SKIP（CI Ubuntu runner 自带 node，仍真实执行）
+    if shutil.which("node") is None:
+        pytest.skip("node runtime not available in this environment")
     src = (REPO / "integration/g3-media-ir-e2e/browser/web_videocard.mjs").read_text("utf-8")
     assert "out.error = redact(err)" in src
     assert "out.error = String(err)" not in src

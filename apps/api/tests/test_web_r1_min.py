@@ -500,8 +500,20 @@ def test_websocket_and_media_ticket_revoked_after_disable(client: TestClient) ->
                 revoked = "event"
                 break
         assert revoked is not None
-    # 停用后媒体票据同样失效
-    assert client.post("/api/v1/media/authorize", json={**read, "token": media}).status_code == 403
+    # 停用后媒体票据同样失效：compose 测试环境 MEDIA_TICKET_SECONDS=2，WS 撤销往返期间旧票会
+    # 过期（401）；此处用同用户重新签发的有效票据验证“禁用”分支，断言必须是 403（禁用语义），
+    # 不得被过期 401 掩盖
+    with SessionLocal() as db:
+        r001 = db.scalar(select(Robot).where(Robot.vehicle_id == "R001"))
+        disabled_media = encode_media_ticket(
+            user_id=user["id"],
+            robot_id=r001.id,
+            camera="roof_rgb",
+            stream_id="R001-roof_rgb",
+            token_version=1,
+        )
+    revoked = client.post("/api/v1/media/authorize", json={**read, "token": disabled_media})
+    assert revoked.status_code == 403
     # 停用后新 WS 票据无法获取
     assert client.post("/api/v1/auth/ws-ticket", headers=bearer(op_token)).status_code == 401
 

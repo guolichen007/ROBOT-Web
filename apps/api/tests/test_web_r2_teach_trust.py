@@ -77,6 +77,11 @@ def _ago(seconds: float) -> str:
     return (datetime.now(UTC) - timedelta(seconds=seconds)).isoformat()
 
 
+# 未来时间戳必须在测试体执行时计算（parametrize 收集期求值会被慢收集/平台放大为“过期”），
+# 用哨兵在执行期替换，冻结判定基准为执行时刻。
+FUTURE = "__future_60s__"
+
+
 @pytest.mark.parametrize(
     ("over", "checksum", "code"),
     [
@@ -86,7 +91,9 @@ def _ago(seconds: float) -> str:
         ({"pose_received_at": None}, CHECKSUM, "POSE_PROVENANCE_MISSING"),
         ({"pose_observed_at": None}, CHECKSUM, "POSE_PROVENANCE_MISSING"),
         ({"pose_observed_at": _ago(30)}, CHECKSUM, "POSE_STALE"),
-        ({"pose_observed_at": _ago(-60)}, CHECKSUM, "POSE_FROM_FUTURE"),
+        ({"pose_observed_at": FUTURE}, CHECKSUM, "POSE_FROM_FUTURE"),
+        # DAY06-A2：接收时间在未来同样明确拒绝（future 先于 stale 判定）
+        ({"pose_received_at": FUTURE}, CHECKSUM, "POSE_FROM_FUTURE"),
         ({"pose_boot_id": "previous-boot"}, CHECKSUM, "POSE_BOOT_MISMATCH"),
         # OWNER repro: identity registered, vehicle checksum missing -> refused
         ({"map_checksum": None}, CHECKSUM, "POSE_MAP_UNVERIFIED"),
@@ -99,6 +106,11 @@ def _ago(seconds: float) -> str:
     ],
 )
 def test_teach_requires_a_trusted_pose(client, auth, over, checksum, code):
+    # 执行期求值未来时间戳（见 FUTURE 说明）
+    if over.get("pose_observed_at") == FUTURE:
+        over["pose_observed_at"] = _ago(-60)
+    if over.get("pose_received_at") == FUTURE:
+        over["pose_received_at"] = _ago(-60)
     s = _scene(client, auth)
     if checksum:
         s = client.put(

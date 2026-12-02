@@ -99,3 +99,26 @@ export async function cleanupRobot(request: APIRequestContext, vehicleId: string
     })
     .toBe(0)
 }
+
+/**
+ * DAY06-A2 fixture：停止/取消会把 SIM 机器人留在路线途中，而后续巡检起点合法要求等待区
+ * （PATROL_START_REQUIRES_WAITING_AREA 资格断言不放宽）。测试间用真实 return-dock 任务
+ * 把机器人送回等待区（SIM 栈内等价于操作者手动触发返航）。
+ */
+export async function returnRobotToWaiting(
+  request: APIRequestContext,
+  vehicleId: string,
+): Promise<void> {
+  const headers = await authHeaders(request)
+  const response = await request.post(`/api/v1/tasks/return-dock`, {
+    headers: { ...headers, 'Idempotency-Key': crypto.randomUUID() },
+    data: { robot_id: vehicleId, parameters: { source: 'TEST_FIXTURE_RETURN' } },
+  })
+  expect(response.ok(), `return-dock fixture failed (${response.status()})`).toBeTruthy()
+  await expect
+    .poll(async () => (await getActiveTasksForRobot(request, vehicleId)).length, {
+      timeout: 30_000,
+      intervals: [500, 1_000],
+    })
+    .toBe(0)
+}

@@ -103,7 +103,15 @@ def _scene(client, auth) -> dict:
 
 
 def _pt(code, kind="INSPECTION", x=0.0, y=0.0, yaw=0.0, **extra):
-    return {"point_id": str(uuid4()), "code": code, "kind": kind, "x": x, "y": y, "yaw": yaw, **extra}
+    return {
+        "point_id": str(uuid4()),
+        "code": code,
+        "kind": kind,
+        "x": x,
+        "y": y,
+        "yaw": yaw,
+        **extra,
+    }
 
 
 def _rect_slot(code, cx=2.0, cy=2.0, side=1.0):
@@ -232,7 +240,8 @@ def test_publish_rejects_two_home_points_ambiguous(client, auth) -> None:
     r = _publish(client, auth, saved)
     assert r.status_code == 422, r.text
     assert "RETURN_HOME_POINT_AMBIGUOUS" in r.json()["error"]["message"]
-    assert client.get(f"/api/v1/scenes/{scene['scene_id']}", headers=auth).json()["status"] == "DRAFT"
+    status = client.get(f"/api/v1/scenes/{scene['scene_id']}", headers=auth).json()["status"]
+    assert status == "DRAFT"
 
 
 def test_publish_rejects_zero_home_points_missing(client, auth) -> None:

@@ -865,7 +865,10 @@ def teach_eligibility(
     if received is None:
         return "POSE_PROVENANCE_MISSING", "位姿缺少专属接收时间，不能确认新鲜度", None
     age = (now - received).total_seconds()
-    if not -TEACH_POSE_FUTURE_TOLERANCE_S <= age <= TEACH_POSE_MAX_AGE_S:
+    # 判定优先级：未来时间戳先行（DAY06-A2：未来位姿不得以 POSE_STALE 名义混过）
+    if age < -TEACH_POSE_FUTURE_TOLERANCE_S:
+        return "POSE_FROM_FUTURE", f"位姿接收时间超前 {-age:.1f}s", None
+    if age > TEACH_POSE_MAX_AGE_S:
         return "POSE_STALE", f"位姿 {age:.1f}s 前接收", None
     observed = _iso(latest.get("pose_observed_at"))
     if observed is None:

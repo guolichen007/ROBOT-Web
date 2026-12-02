@@ -7,6 +7,7 @@ import {
   ensureRobotIdle,
   forceReleaseManualLease,
   getActiveTasksForRobot,
+  returnRobotToWaiting,
 } from './helpers/robot-state'
 
 // 服务器 readiness 合同断言：在点击按钮前分层暴露「服务器 readiness 红」vs「Web 投影/UI 问题」，
@@ -188,12 +189,16 @@ test('stop patrol waits for task cancellation, stop ACK and five fresh stationar
     expect(getRuntimeErrors()).toEqual([])
   } finally {
     await cleanupRobot(request, 'R001')
+    // DAY06-A2：停止把 SIM 机器人留在路线途中；送回等待区，避免污染后续巡检起点资格
+    await returnRobotToWaiting(request, 'R001')
   }
 })
 
 test('patrol report PDF and Excel use authenticated browser downloads', async ({ page, request }) => {
   await forceReleaseManualLease(request, 'R001')
   await ensureRobotIdle(request, 'R001')
+  // 巡检起点合法要求等待区：上一测试的停止可能把 SIM 机器人留在路线途中
+  await returnRobotToWaiting(request, 'R001')
   await login(page, request)
   const accessToken = await token(request)
   try {

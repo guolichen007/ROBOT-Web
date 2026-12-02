@@ -6,3 +6,6 @@
 *.vue text eol=lf
 *.yml text eol=lf
 *.yaml text eol=lf
+# 协议资产必须跨平台字节稳定（handoff.json 记录 sha256 对拍；Windows 工作树强制 LF）
+packages/protocol-schemas/**/*.json text eol=lf
+packages/protocol-schemas/**/*.md text eol=lf

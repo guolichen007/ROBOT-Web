@@ -45,6 +45,7 @@ from app.db.models import (
     RobotIntegrationProfile,
     RobotNavigationDiagnostic,
     SensorSample,
+    StopOperation,
     Task,
     TaskEvent,
     TelemetrySample,
@@ -912,8 +913,16 @@ def handle_task_status(db, robot: Robot, msg: dict, received: datetime) -> None:
         and task.type == "PATROL"
         and parameters.get("live_route_cursor")
     ):
-        parameters["resume_state"] = "AVAILABLE"
-        task.parameters_json = parameters
+        # 人工停止（stop-operation 针对该任务）取消的巡检不得自动变为可续跑：
+        # 区分合法中断（障碍/急停等，无 stop 操作记录）与故意停止。故意停止后必须
+        # 返回等待区再发起（PATROL_START_REQUIRES_WAITING_AREA），否则旧取消会残留
+        # 可续跑上下文、污染后续巡检资格（operationContext/PATROL_RESUME_REQUIRED 误锁）。
+        stopped_by_operation = db.scalar(
+            select(StopOperation.id).where(StopOperation.task_id == task.id).limit(1)
+        )
+        if stopped_by_operation is None:
+            parameters["resume_state"] = "AVAILABLE"
+            task.parameters_json = parameters
     elif internal_status == "CANCELLED" and task.type == "RETURN_DOCK":
         # A stopped return is resumable: the next return re-plans from the
         # current pose, no route cursor required.
