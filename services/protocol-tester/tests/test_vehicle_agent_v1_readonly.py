@@ -998,6 +998,12 @@ def test_e2e_lifecycle_restart_and_owner_conflict(identity_config, broker, tmp_p
         assert status["programs"]["agent"] is True
         assert status["programs"]["chassis"] is False  # 真实 001 未接入底盘
         assert "host" not in status  # 扩展默认关闭
+        # telemetry 为周期发布，可能晚于首条 status：先等待合同消息再解析（负载下不裸取 [0]）
+        wait_until(
+            lambda: any(m["topic"] == topic(VEHICLE, "telemetry") for m in local.messages),
+            20.0,
+            "first telemetry",
+        )
         telemetry = json.loads(
             [m for m in local.messages if m["topic"] == topic(VEHICLE, "telemetry")][0]["payload"]
         )
