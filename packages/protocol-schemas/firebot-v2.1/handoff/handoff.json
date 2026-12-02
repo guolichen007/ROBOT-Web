@@ -3,7 +3,7 @@
   "status": "DRAFT_NOT_FROZEN",
   "schema": {
     "path": "firebot-web-v2.1.contracts.schema.json",
-    "sha256": "521c69a0ff466f1a4f1fb651bc892533bb2d97c1e4522c1b569ce325b8212846"
+    "sha256": "aa350f4cfc3dc9ff994f99e49ae4b8ee57e5c8df3a512925af105465ac722541"
   },
   "core_contracts": [
     "VehicleSnapshot",

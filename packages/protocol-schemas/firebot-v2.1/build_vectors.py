@@ -1834,8 +1834,10 @@ def write_handoff() -> None:
     }
     out = here / "handoff"
     out.mkdir(exist_ok=True)
+    # newline="\n"：Windows 文本模式默认把 \n 翻译成 \r\n，导致跨平台再生字节不一致
+    # （handoff.json 记录 sha256 对拍；5cb496b 曾因此写入 CRLF 哈希使 CI 失败）。
     (out / "handoff.json").write_text(
-        json.dumps(index, ensure_ascii=False, indent=2) + "\n", "utf-8"
+        json.dumps(index, ensure_ascii=False, indent=2) + "\n", "utf-8", newline="\n"
     )
 
 
@@ -1843,7 +1845,7 @@ if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     for name, vec in ALL.items():
         (OUT / f"{name}.vectors.json").write_text(
-            json.dumps(vec, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+            json.dumps(vec, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n"
         )
     print("written", len(ALL), "vector files ->", OUT)
     write_handoff()

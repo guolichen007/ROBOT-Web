@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import importlib.util
 import sys
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
@@ -490,7 +491,10 @@ def test_websocket_and_media_ticket_revoked_after_disable(client: TestClient) ->
             headers=bearer(token),
         )
         revoked = None
-        for _ in range(10):
+        # 按墙钟时间等待吊销（≥2× SESSION_RECHECK_SECONDS）：事件流有实时灌入时
+        # 10 次 receive 会在重检周期前瞬间耗尽（时序缺陷），不能以事件数计时。
+        deadline = time.monotonic() + 6.0
+        while time.monotonic() < deadline:
             try:
                 event = websocket.receive_json()
             except WebSocketDisconnect:

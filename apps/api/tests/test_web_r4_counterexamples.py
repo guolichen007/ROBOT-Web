@@ -22,7 +22,7 @@ from uuid import uuid4
 import pytest
 from app.db.models import Robot, SceneLoadRequest, Task
 from app.db.session import SessionLocal
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
 from test_web_r1c_scene_publish_load import (  # noqa: F401  (autouse cleanup fixture re-used)
     CHECKSUM,
     _baseline,
@@ -261,16 +261,31 @@ def test_p0_05_other_site_operator_cannot_read_or_cancel(client, auth, sim, read
     monkeypatch.setattr(get_settings(), "operating_site_code", "DEMO_PARKING")
     from app.db.models import Site
 
+    other_code = f"R4_OTHER_{uuid4().hex[:6]}"
+    original_site_id = None
     with SessionLocal.begin() as db:
-        other = Site(code=f"R4_OTHER_{uuid4().hex[:6]}", name="其他站点", active=True)
+        other = Site(code=other_code, name="其他站点", active=True)
         db.add(other)
         db.flush()
-        db.scalar(select(Robot).where(Robot.vehicle_id == SIM_ID)).site_id = other.id
-    name = f"r4op{uuid4().hex[:6]}"
-    make_user(client, admin_token(client), name, ["operator"])
-    op = bearer(activate(client, f"{PREFIX}{name}"))
-    assert client.get(f"/api/v1/scenes/sim-missions/{mid}", headers=op).status_code == 404
-    assert client.post(f"/api/v1/scenes/sim-missions/{mid}/cancel", headers=op).status_code == 404
-    with SessionLocal() as db:
-        task = db.get(Task, out["task_id"])
-        assert not (task.parameters_json or {}).get("cancel_requested_at")
+        robot = db.scalar(select(Robot).where(Robot.vehicle_id == SIM_ID))
+        original_site_id = robot.site_id
+        robot.site_id = other.id
+    try:
+        name = f"r4op{uuid4().hex[:6]}"
+        make_user(client, admin_token(client), name, ["operator"])
+        op = bearer(activate(client, f"{PREFIX}{name}"))
+        assert client.get(f"/api/v1/scenes/sim-missions/{mid}", headers=op).status_code == 404
+        assert (
+            client.post(f"/api/v1/scenes/sim-missions/{mid}/cancel", headers=op).status_code == 404
+        )
+        with SessionLocal() as db:
+            task = db.get(Task, out["task_id"])
+            assert not (task.parameters_json or {}).get("cancel_requested_at")
+    finally:
+        # P1-03 站点泄漏收口：恢复 SIM 车辆原站点并删除临时站点，
+        # 避免残留的第二个启用站点使后续用例（如 test_web_r1_min 媒体授权）fail-closed 503。
+        with SessionLocal.begin() as db:
+            db.execute(
+                update(Robot).where(Robot.vehicle_id == SIM_ID).values(site_id=original_site_id)
+            )
+            db.execute(delete(Site).where(Site.code == other_code))
