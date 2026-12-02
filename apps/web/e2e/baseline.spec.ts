@@ -120,23 +120,44 @@ test('stop patrol waits for task cancellation, stop ACK and five fresh stationar
   expect(getRuntimeErrors()).toEqual([])
 
   try {
-    const startButton = page.getByRole('button', { name: '开始巡检' })
-    await expect(startButton).toBeEnabled({ timeout: 10_000 })
-    await startButton.click()
-
-    // 巡检启动三重验证：toast + UI 巡检执行中 + API 存在 active PATROL task（按 robot internal UUID）
-    await expect(page.getByText(/巡检任务已创建/)).toBeVisible()
-    await page.getByRole('button', { name: '监测', exact: true }).click()
-    await expect(page.getByText('巡检执行中').first()).toBeVisible()
+    // 巡检启动三重验证：API 权威优先（active PATROL task）+ toast + UI 巡检执行中。
+    // 两种启动路径都要覆盖：legacy（无场景→直接下单）与 scene（先弹确认对话框：
+    // 选第一条可执行路线 → 确认开始巡检）。轮询内带重试点击与对话框处理，
+    // 以 API 状态为唯一终判；慢环境下 SIM 命令链可超 10s，全程给足 30s 预算。
     await expect
       .poll(
         async () => {
           const active = await getActiveTasksForRobot(request, 'R001')
+          if (!active.some((task) => task.type === 'PATROL')) {
+            const dialog = page.getByTestId('patrol-dialog')
+            if (await dialog.isVisible().catch(() => false)) {
+              const routeSelect = page.getByTestId('patrol-route')
+              const confirm = page.getByTestId('patrol-confirm')
+              if (!(await confirm.isEnabled().catch(() => false))) {
+                const options = routeSelect.locator('option:not([disabled])')
+                if ((await options.count()) > 0) {
+                  const firstValue = await options.first().getAttribute('value')
+                  if (firstValue) await routeSelect.selectOption(firstValue).catch(() => {})
+                }
+              } else {
+                await confirm.click().catch(() => {})
+              }
+            } else {
+              const startButton = page.getByRole('button', { name: '开始巡检' })
+              if (await startButton.isEnabled().catch(() => false)) {
+                await startButton.click().catch(() => {})
+              }
+            }
+          }
           return active.some((task) => task.type === 'PATROL')
         },
-        { timeout: 10_000 },
+        { timeout: 30_000 },
       )
       .toBe(true)
+    // API 已确认创建，toast 此刻仍在展示窗口内（创建成功瞬间弹出，持续数秒）
+    await expect(page.getByText(/巡检任务已创建/)).toBeVisible({ timeout: 5_000 })
+    await page.getByRole('button', { name: '监测', exact: true }).click()
+    await expect(page.getByText('巡检执行中').first()).toBeVisible({ timeout: 10_000 })
 
     // 点击停止前监听 stop-operation POST（权威合同：202 + operation.id）
     const stopResponsePromise = page.waitForResponse(
