@@ -13,8 +13,10 @@ ROOT = Path(__file__).resolve().parents[1]
 BASELINE = "584efcfda60b8d39c516a9939bc0481609fc6f3c"
 POST_BASELINE = "f8bb20e9d0e192f814265a0a671b3be3a077c34d"
 CURRENT = "1" * 40
-CORE = ["api", "mqtt-ingress", "command-dispatcher", "task-worker", "web"]
+# A4：command-dispatcher 冻结服务不进入任何部署/回滚服务集（OWNER 安全策略）。
+CORE = ["api", "mqtt-ingress", "task-worker", "web"]
 ADAPTER = "vehicle-agent-adapter"
+DISPATCHER = "command-dispatcher"
 
 HARNESS = r"""
 set -euo pipefail
@@ -90,7 +92,7 @@ build_images() { trace BUILD; }
 # Instrument the shared helper, retaining its actual implementation and effects.
 eval "$(declare -f rollback_to | sed '1s/rollback_to/actual_rollback_to/')"
 rollback_to() { trace SHARED_ROLLBACK_HELPER; actual_rollback_to "$@"; }
-if [ "$CALLER" = explicit ]; then do_rollback; else deploy_scope all-app "${APP_ALL[@]}"; fi
+if [ "$CALLER" = explicit ]; then do_rollback; elif [ "${WEB_RELEASE:-0}" = 1 ]; then deploy_scope web-release "${READ_ONLY_RELEASE[@]}"; else deploy_scope all-app "${APP_ALL[@]}"; fi
 """
 
 
@@ -102,7 +104,8 @@ def compose(services):
 
 class RollbackTests(unittest.TestCase):
     def run_case(
-        self, caller, has_adapter, *, fail_stop=False, fail_remove=False, leak_remove=False
+        self, caller, has_adapter, *, fail_stop=False, fail_remove=False, leak_remove=False,
+        web_release=False,
     ):
         previous = POST_BASELINE if has_adapter else BASELINE
         historical = subprocess.check_output(
@@ -125,7 +128,9 @@ class RollbackTests(unittest.TestCase):
                 "legacy_runtime.py",
             ):
                 shutil.copyfile(ROOT / "scripts" / name, work / "scripts" / name)
-            (work / "docker-compose.server.yml").write_text(compose([*CORE, ADAPTER]), newline="\n")
+            (work / "docker-compose.server.yml").write_text(
+                compose([*CORE, DISPATCHER, ADAPTER]), newline="\n"
+            )
             (work / "previous.yml").write_text(historical, encoding="utf-8", newline="\n")
             (work / "adapters").write_text("new-adapter-a\nnew-adapter-b\n", newline="\n")
             (work / "head").write_text(CURRENT)
@@ -151,6 +156,7 @@ class RollbackTests(unittest.TestCase):
                     "FAIL_STOP": "1" if fail_stop else "0",
                     "FAIL_REMOVE": "1" if fail_remove else "0",
                     "LEAK_REMOVE": "1" if leak_remove else "0",
+                    "WEB_RELEASE": "1" if web_release else "0",
                 },
                 timeout=30,
             )
@@ -207,6 +213,71 @@ class RollbackTests(unittest.TestCase):
         self.assertTrue(set(CORE) <= services)
         self.assertNotIn(ADAPTER, services)
         print(f"ROLLBACK_584EFCF_SERVICE_SET=PASS sha={BASELINE}")
+
+    def test_web_release_scope_never_touches_dispatcher(self):
+        """A4：web-release 部署与自动回滚均不得启动/重建 command-dispatcher。"""
+        previous = POST_BASELINE
+        artifacts = ROOT / "artifacts"
+        artifacts.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="rollback-test-", dir=artifacts) as directory:
+            work = Path(directory).resolve()
+            (work / "scripts").mkdir()
+            for name in (
+                "server-deploy.sh",
+                "docker_cmd.sh",
+                "vehicle-agent-rollout.sh",
+                "deployment_state.py",
+                "legacy_runtime.py",
+            ):
+                shutil.copyfile(ROOT / "scripts" / name, work / "scripts" / name)
+            (work / "docker-compose.server.yml").write_text(
+                compose([*CORE, DISPATCHER, ADAPTER]), newline="\n"
+            )
+            historical = subprocess.check_output(
+                ["git", "show", f"{previous}:docker-compose.server.yml"],
+                cwd=ROOT,
+                text=True,
+                encoding="utf-8",
+            )
+            (work / "previous.yml").write_text(historical, encoding="utf-8", newline="\n")
+            (work / "adapters").write_text("new-adapter-a\nnew-adapter-b\n", newline="\n")
+            (work / "head").write_text(CURRENT)
+            (work / "harness.sh").write_text(HARNESS, encoding="utf-8", newline="\n")
+            bash = (
+                str(Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "Git/bin/bash.exe")
+                if os.name == "nt"
+                else "bash"
+            )
+            result = subprocess.run(
+                [bash, "harness.sh"],
+                cwd=work,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                env={
+                    **os.environ,
+                    "CURRENT": CURRENT,
+                    "TARGET_SHA": CURRENT,
+                    "PREV": previous,
+                    "CALLER": "auto",
+                    "TEST_PYTHON": sys.executable,
+                    "WEB_RELEASE": "1",
+                },
+                timeout=30,
+            )
+            trace = (work / "trace.log").read_text()
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("AUTO_ROLLBACK=PASS", result.stdout + result.stderr)
+            self.assertNotIn(DISPATCHER, (work / "adapters").read_text())
+            self.assertFalse((work / f"cid-{DISPATCHER}").exists(), "dispatcher 被意外重建")
+            up_lines = [line for line in trace.splitlines() if " up " in line]
+            self.assertTrue(up_lines, "未捕获到任何 up 调用")
+            first_up = up_lines[0]
+            for svc in (*CORE, ADAPTER):
+                self.assertIn(svc, first_up, first_up)
+            self.assertNotIn(DISPATCHER, first_up, first_up)
+            self.assertIn("SERVER_DEPLOY=FAIL", result.stdout + result.stderr)
+            print("WEB_RELEASE_SCOPE_DISPATCHER_FROZEN=PASS")
 
 
 if __name__ == "__main__":

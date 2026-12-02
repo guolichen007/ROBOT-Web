@@ -80,6 +80,10 @@ def live() -> dict:
 
 
 def readiness_payload(db: DbSession) -> dict:
+    # A4 三态 readiness：application（业务就绪）/ control-plane（命令调度）/
+    # vehicle-control（车辆下行）。DOWNLINK_FROZEN=true（OWNER 安全策略）时：
+    # 控制平面显式 FROZEN、车辆控制显式 DISABLED，
+    # 二者不参与 application ready 判定；健康检查绝不自动拉起 dispatcher。
     settings = get_settings()
     checks: dict[str, dict] = {}
     postgres_ok, postgres_error = bounded_tcp_probe("postgres", 5432)
@@ -118,6 +122,7 @@ def readiness_payload(db: DbSession) -> dict:
     }
     from app.core.vehicle_agent_health import adapter_healthy
 
+    control_plane_frozen = settings.downlink_frozen
     v1_required = settings.vehicle_agent_v1_downlink_enabled or bool(
         db.scalar(
             select(Robot.id)
@@ -127,7 +132,8 @@ def readiness_payload(db: DbSession) -> dict:
     )
     checks["vehicle_agent_adapter"] = {
         "ok": adapter_healthy() if checks["redis"]["ok"] else False,
-        "required": v1_required,
+        "required": v1_required and not control_plane_frozen,
+        "disabled": control_plane_frozen,
     }
     worker_heartbeat = (
         get_redis().get("service:task-worker:heartbeat")
@@ -152,6 +158,8 @@ def readiness_payload(db: DbSession) -> dict:
         "ok": bool(dispatcher_outbox and dispatcher_safety),
         "outbox_heartbeat": dispatcher_outbox,
         "safety_heartbeat": dispatcher_safety,
+        "frozen": control_plane_frozen,
+        "required": not control_plane_frozen,
     }
     mqtt_ok, mqtt_error = bounded_tcp_probe(settings.mqtt_host, settings.mqtt_port)
     checks["mqtt_broker"] = (
@@ -159,16 +167,45 @@ def readiness_payload(db: DbSession) -> dict:
         if mqtt_ok
         else {"ok": False, "error": mqtt_error}
     )
-    # 整体 ready：除 optional 的 ros_compat_adapter 外，其余全部 fail-closed。
+    # application ready：控制平面冻结时 dispatcher 不参与；车辆下行冻结/不需要时 adapter 不参与。
     ok = True
     for name, item in checks.items():
         if name == "ros_compat_adapter" and not ros_compat_required:
             continue
-        if name == "vehicle_agent_adapter" and not v1_required:
+        if name == "command_dispatcher" and control_plane_frozen:
+            continue
+        if name == "vehicle_agent_adapter" and (control_plane_frozen or not v1_required):
             continue
         if not item["ok"]:
             ok = False
-    return {"status": "ready" if ok else "degraded", "ok": ok, "checks": checks}
+    control_plane_state = (
+        "FROZEN"
+        if control_plane_frozen
+        else ("READY" if checks["command_dispatcher"]["ok"] else "DEGRADED")
+    )
+    if control_plane_frozen or not v1_required:
+        vehicle_control_state = "DISABLED" if control_plane_frozen else "NOT_REQUIRED"
+    else:
+        vehicle_control_state = "READY" if checks["vehicle_agent_adapter"]["ok"] else "DEGRADED"
+    return {
+        "status": "ready" if ok else "degraded",
+        "ok": ok,
+        "readiness": {
+            "application": {"ok": ok},
+            "control_plane": {
+                "state": control_plane_state,
+                "frozen": control_plane_frozen,
+                "ok": checks["command_dispatcher"]["ok"],
+            },
+            "vehicle_control": {
+                "state": vehicle_control_state,
+                "downlink_enabled": settings.vehicle_agent_v1_downlink_enabled
+                and not control_plane_frozen,
+                "ok": checks["vehicle_agent_adapter"]["ok"],
+            },
+        },
+        "checks": checks,
+    }
 
 
 @router.get("/health/ready")

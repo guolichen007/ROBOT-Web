@@ -71,6 +71,9 @@ deployment_state() { python3 -c "$DEPLOYMENT_STATE_CODE" "$@"; }
 
 CONTROL_PLANE=(api mqtt-ingress command-dispatcher task-worker)
 APP_ALL=(api mqtt-ingress command-dispatcher task-worker web)
+# A4 只读生产发布组：web-release 不含 command-dispatcher——冻结服务绝不随部署/回滚意外启动。
+# OWNER 安全策略（DOWNLINK_FROZEN）下 dispatcher 保持 STOPPED/FROZEN，健康检查也不得拉起。
+READ_ONLY_RELEASE=(api mqtt-ingress task-worker web)
 source scripts/vehicle-agent-rollout.sh
 init_deploy_context() {
   V1_REQUIRED="$(v1_required)" || { echo 'ERROR: cannot determine v1 rollout requirement' >&2; return 1; }
@@ -78,6 +81,7 @@ init_deploy_context() {
     COMPOSE+=(--profile vehicle-agent)
     CONTROL_PLANE+=(vehicle-agent-adapter)
     APP_ALL+=(vehicle-agent-adapter)
+    READ_ONLY_RELEASE+=(vehicle-agent-adapter)
   fi
 }
 
@@ -245,10 +249,12 @@ compose_project_name() {
 
 rollback_service_set() {
   # Read the checked-out rollback target, including services behind profiles.
+  # A4：command-dispatcher 不进入回滚服务集——回滚/自动回滚绝不重启冻结的 dispatcher
+  #（目标 compose 仍定义 dispatcher 时也只停留在 STOPPED/FROZEN）。
   local defined svc
   defined="$("${COMPOSE[@]}" --profile '*' config --services)" || return 1
   ROLLBACK_SERVICES=()
-  for svc in api mqtt-ingress command-dispatcher task-worker web; do
+  for svc in api mqtt-ingress task-worker web; do
     grep -Fxq "$svc" <<< "$defined" || { echo "ROLLBACK_SERVICE_MISSING=$svc" >&2; return 1; }
     ROLLBACK_SERVICES+=("$svc")
   done
@@ -755,13 +761,14 @@ case "${1:-}" in
     [ "$V1_REQUIRED" = true ] || { echo 'ERROR: set VEHICLE_AGENT_V1_ROLLOUT=true for first adapter rollout' >&2; exit 1; }
     deploy_scope "adapter" vehicle-agent-adapter ;;
   web) deploy_scope "web" web ;;
+  web-release) deploy_scope "web-release" "${READ_ONLY_RELEASE[@]}" ;;
   control-plane) deploy_scope "control-plane" "${CONTROL_PLANE[@]}" ;;
   all-app) deploy_scope "all-app" "${APP_ALL[@]}" ;;
   verify) do_verify ;;
   refresh-ros-compat) do_refresh_ros_compat ;;
   rollback) do_rollback ;;
   *)
-    echo "用法: TARGET_SHA=<40SHA> $0 status|preflight|bootstrap|migrate|backup|backup-verify|api|worker|web|control-plane|all-app|verify|rollback|refresh-ros-compat" >&2
+    echo "用法: TARGET_SHA=<40SHA> $0 status|preflight|bootstrap|migrate|backup|backup-verify|api|worker|web|web-release|control-plane|all-app|verify|rollback|refresh-ros-compat" >&2
     exit 1
     ;;
 esac

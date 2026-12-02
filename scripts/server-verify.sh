@@ -47,6 +47,30 @@ effective_ros_compat_mode() {
   fi
 }
 
+# A4：DOWNLINK_FROZEN 有效值（api 容器 env；absent → 默认 true 与 settings 一致，fail-safe 冻结）。
+effective_downlink_frozen() {
+  local line
+  line="$(api_container_env 2>/dev/null | grep -E '^DOWNLINK_FROZEN=' | tail -n1 || true)"
+  if [ -z "$line" ]; then
+    echo "true"
+  else
+    printf '%s' "$line" | cut -d= -f2-
+  fi
+}
+
+# A4：冻结契约检查——dispatcher 容器必须 absent 或 stopped；任何 running 状态都算违规。
+dispatcher_frozen_ok() {
+  local cid
+  cid="$(get_service_container_id command-dispatcher)"
+  [ -n "$cid" ] || { echo "COMMAND_DISPATCHER_FROZEN=ABSENT"; return 0; }
+  if "${DOCKER[@]}" inspect --format '{{.State.Running}}' "$cid" 2>/dev/null | grep -q '^false$'; then
+    echo "COMMAND_DISPATCHER_FROZEN=STOPPED"
+    return 0
+  fi
+  echo "COMMAND_DISPATCHER_FROZEN=VIOLATION（冻结期间 dispatcher 处于运行状态）"
+  return 1
+}
+
 # gate_check <label> <cmd...>：成功 PASS；失败 FAIL 并累计 verify_failed=1（不提前 exit）。
 gate_check() {
   local label="$1"; shift
@@ -156,11 +180,19 @@ if [ "$V1_REQUIRED" = true ]; then
 fi
 echo "SERVER_SHA=$(git rev-parse HEAD)"
 
-# 1) 核心容器健康概览（只覆盖 required 五核心；optional ros-compat 不参与本概览，避免误导性 CHECK）
+# 1) 核心容器健康概览（只覆盖 required 四核心；冻结的 dispatcher 不参与健康概览，单独报告冻结契约）
+DOWNLINK_FROZEN="$(effective_downlink_frozen)"
 core_healthy=1
-for svc in api mqtt-ingress command-dispatcher task-worker web; do
+for svc in api mqtt-ingress task-worker web; do
   service_healthy "$svc" || core_healthy=0
 done
+if [ "$DOWNLINK_FROZEN" = "true" ]; then
+  if dispatcher_frozen_ok; then
+    :
+  else
+    verify_failed=1
+  fi
+fi
 if [ "$core_healthy" = "1" ]; then
   echo "CONTAINERS_HEALTHY=PASS"
 else
@@ -177,8 +209,14 @@ gate_check MQTT_8883 "${COMPOSE[@]}" port mosquitto 8883
 # 4) ingress / dispatcher 心跳（走 api 容器内 get_redis，自动用 REDIS_URL 认证，不会 NOAUTH 误判）
 gate_check MQTT_INGRESS_HEALTH "${COMPOSE[@]}" exec -T api python -c \
   "from app.core.events import get_redis; raise SystemExit(0 if get_redis().get('service:mqtt-ingress:heartbeat') else 1)"
-gate_check COMMAND_DISPATCHER_HEALTH "${COMPOSE[@]}" exec -T api python -c \
-  "from app.core.events import get_redis; r=get_redis(); raise SystemExit(0 if r.get('service:command-dispatcher:outbox-heartbeat') and r.get('service:command-dispatcher:safety-heartbeat') else 1)"
+# A4：DOWNLINK_FROZEN=true 时不要求 dispatcher 心跳（冻结≠故障），改查冻结契约；
+# 未冻结时 dispatcher 心跳仍是 required gate（fail-closed）。
+if [ "$DOWNLINK_FROZEN" = "true" ]; then
+  dispatcher_frozen_ok || verify_failed=1
+else
+  gate_check COMMAND_DISPATCHER_HEALTH "${COMPOSE[@]}" exec -T api python -c \
+    "from app.core.events import get_redis; r=get_redis(); raise SystemExit(0 if r.get('service:command-dispatcher:outbox-heartbeat') and r.get('service:command-dispatcher:safety-heartbeat') else 1)"
+fi
 
 # 5) schema 文件存在（informational）
 [ -f packages/protocol-schemas/firebot-message-1.2.schema.json ] && echo "SCHEMA_1_2=PRESENT" || echo "SCHEMA_1_2=MISSING"
@@ -263,7 +301,10 @@ echo "WORKER_IMAGE_REVISION=$WORKER_IMAGE_REVISION"
 echo "WEB_IMAGE_REVISION=$WEB_IMAGE_REVISION"
 if [ -n "$VERIFY_SHA" ]; then
   mismatch=""
-  for rev in "$API_IMAGE_REVISION" "$INGRESS_IMAGE_REVISION" "$DISPATCHER_IMAGE_REVISION" "$WORKER_IMAGE_REVISION" "$WEB_IMAGE_REVISION"; do
+  # A4：冻结的 dispatcher 不参与 image SHA 对拍（容器 absent/stopped 时 revision=UNKNOWN 属预期）。
+  revs=("$API_IMAGE_REVISION" "$INGRESS_IMAGE_REVISION" "$WORKER_IMAGE_REVISION" "$WEB_IMAGE_REVISION")
+  if [ "$DOWNLINK_FROZEN" != "true" ]; then revs+=("$DISPATCHER_IMAGE_REVISION"); fi
+  for rev in "${revs[@]}"; do
     [ "$rev" = "$VERIFY_SHA" ] || mismatch="$mismatch $rev"
   done
   if [ -n "$mismatch" ]; then
@@ -279,7 +320,8 @@ gate_check TASK_WORKER_HEARTBEAT "${COMPOSE[@]}" exec -T api python -c \
   "from app.core.events import get_redis; raise SystemExit(0 if get_redis().get('service:task-worker:heartbeat') else 1)"
 
 # 10) required services 全部 healthy（fail-closed：累计失败，不提前 exit）
-for svc in api mqtt-ingress command-dispatcher task-worker web; do
+# A4：冻结期 dispatcher 不算 required，改由冻结契约检查约束（绝不要求它 healthy）。
+for svc in api mqtt-ingress task-worker web; do
   if service_healthy "$svc"; then
     echo "SERVICE_${svc}=HEALTHY"
   else
@@ -287,6 +329,14 @@ for svc in api mqtt-ingress command-dispatcher task-worker web; do
     verify_failed=1
   fi
 done
+if [ "$DOWNLINK_FROZEN" != "true" ]; then
+  if service_healthy command-dispatcher; then
+    echo "SERVICE_command-dispatcher=HEALTHY"
+  else
+    echo "SERVICE_command-dispatcher=UNHEALTHY"
+    verify_failed=1
+  fi
+fi
 
 # ros-compat-adapter：以实际运行 api 容器的有效 ROS_COMPAT_MODE 判定
 ROS_COMPAT_MODE="$(effective_ros_compat_mode)"

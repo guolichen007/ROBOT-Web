@@ -189,10 +189,13 @@ def test_ack_missing_status_observation_and_reboot_rejects_old_ack(runtime):
         assert row.ack_at is None
 
 
-def test_adapter_health_gates_control_and_readiness(runtime):
+def test_adapter_health_gates_control_and_readiness(runtime, monkeypatch):
+    from app.core.config import get_settings
     from app.modules.commands.vehicle_agent_gate import gate_reason
     from app.modules.system import router as system
 
+    # A4：车辆控制门禁只在未冻结（DOWNLINK_FROZEN=false）时参与 readiness。
+    monkeypatch.setattr(get_settings(), "downlink_frozen", False)
     for stamp, healthy in [
         (datetime.now(UTC).isoformat(), True),
         (None, False),
@@ -212,7 +215,9 @@ def test_adapter_health_gates_control_and_readiness(runtime):
             reason = gate_reason(db, robot_in(db), "start")
             assert reason == ("" if healthy else "VEHICLE_AGENT_ADAPTER_UNAVAILABLE")
             result = system.readiness_payload(db)
-            assert result["checks"]["vehicle_agent_adapter"] == {"ok": healthy, "required": True}
+            assert result["checks"]["vehicle_agent_adapter"]["ok"] is healthy
+            assert result["checks"]["vehicle_agent_adapter"]["required"] is True
+            assert result["checks"]["vehicle_agent_adapter"]["disabled"] is False
             assert result["ok"] is healthy
 
 
