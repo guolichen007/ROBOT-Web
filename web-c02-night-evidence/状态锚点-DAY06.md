@@ -16,7 +16,7 @@ SCHEDULE_EXECUTION=PREVIEW_ONLY · 无新推送授权（全部本地提交未 pu
 - DAY06-A6 复核：五容器 Up、镜像 digest sha256:332d0da9…、下行冻结、登录页 200
   （隧道需本地重拉，见 firebot-c01-cloud 记忆）
 
-## C02 DAY06-A6（本地分支 feature/firebot-r002-web-closure-01 @ 5cb496b）
+## C02 DAY06-A6（本地分支 feature/firebot-r002-web-closure-01 @ 8135e81（证据包 HEAD ff24a29，docs-only））
 - A1 1 m 右侧作业：LOCAL_TEST_PASS（前端 382/382、后端预检 6/6、E2E 编辑页闭环通过）
 - A2 收口：LOCAL_TEST_PASS——后端 Linux 容器全量 966 passed 3 skipped；
   E2E 全量 35 passed 2 skipped（夜间两败项复跑通过）
