@@ -93,6 +93,15 @@ MOTION_ACTIONS = frozenset({"patrol_start", "patrol_resume", "navigate_to_point"
 BATTERY_LOW_PCT = 50.0
 TEMPERATURE_HIGH_C = 80.0
 SMOKE_HIGH_PPM = 300.0
+# R002 DAY06-A6 §A1 — 1 m 右侧作业停车名义契约（OWNER 2026-12-02；废止旧 0.20–0.30 m 设计）。
+# 名义值：规划/预览用；实测字段（measured_gap / minimum_verified_gap）一律 null 直到现场证据。
+OPERATION_VEHICLE_LENGTH_M = 3.0  # R3 候选假设，非实测
+OPERATION_VEHICLE_WIDTH_M = 1.5
+OPERATION_NOMINAL_GAP_M = 1.0  # 右侧闭合车身外缘到目标车辆外缘净距
+OPERATION_DOOR_DEPTH_M = 0.5  # OWNER 门帘展开；实际机构扫掠待测
+OPERATION_PLANNING_XY_TOLERANCE_M = 0.2  # 现 TEB xy（信息展示，不作放宽依据）
+OPERATION_PLANNING_YAW_TOLERANCE_RAD = 0.2
+OPERATION_BOUNDARY_PARALLEL_TOL_RAD = math.pi / 9  # 20°：平行边界误差模型适用上限
 
 
 class ContractError(ValueError):

@@ -37,6 +37,7 @@ from app.modules.reports.router import router as reports_router
 from app.modules.robots.router import router as robots_router
 from app.modules.scenes.console import router as scene_console_router
 from app.modules.scenes.missions import router as scene_missions_router
+from app.modules.scenes.operation import router as scene_operation_router
 from app.modules.scenes.router import router as scenes_router
 from app.modules.scenes.versions import router as scene_versions_router
 from app.modules.system.router import router as system_router
@@ -132,6 +133,7 @@ for router in (
     scene_console_router,
     scene_missions_router,
     scene_versions_router,
+    scene_operation_router,
     scenes_router,
     tasks_router,
     alarms_router,
