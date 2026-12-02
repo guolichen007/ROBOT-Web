@@ -1,0 +1,253 @@
+{
+  "video": [
+    {
+      "title": "监控相机",
+      "buttons": [
+        "连接视频"
+      ]
+    },
+    {
+      "title": "红外热成像",
+      "buttons": [
+        "连接视频"
+      ]
+    }
+  ],
+  "mapEmpty": "firebot-vehicle-02 未配置业务场景",
+  "panel": {
+    "x": 0,
+    "y": 323,
+    "w": 247,
+    "h": 920
+  },
+  "scroll": {
+    "clientHeight": 873,
+    "scrollHeight": 873,
+    "boxY": 370
+  },
+  "blocks": [
+    {
+      "id": "device-power",
+      "y": 378,
+      "height": 90.8,
+      "buttons": [
+        {
+          "label": "启动",
+          "x": 17,
+          "y": 411,
+          "w": 103.5,
+          "h": 32
+        },
+        {
+          "label": "关闭",
+          "x": 126.5,
+          "y": 411,
+          "w": 103.5,
+          "h": 32
+        }
+      ],
+      "detailExpanded": "false"
+    },
+    {
+      "id": "device-fire-shield",
+      "y": 474.8,
+      "height": 90.8,
+      "buttons": [
+        {
+          "label": "展开",
+          "x": 17,
+          "y": 507.8,
+          "w": 67,
+          "h": 32
+        },
+        {
+          "label": "停止",
+          "x": 90,
+          "y": 507.8,
+          "w": 67,
+          "h": 32
+        },
+        {
+          "label": "回收",
+          "x": 163,
+          "y": 507.8,
+          "w": 67,
+          "h": 32
+        }
+      ],
+      "detailExpanded": "false"
+    },
+    {
+      "id": "device-mast",
+      "y": 571.7,
+      "height": 90.8,
+      "buttons": [
+        {
+          "label": "伸出",
+          "x": 17,
+          "y": 604.7,
+          "w": 67,
+          "h": 32
+        },
+        {
+          "label": "缩回",
+          "x": 90,
+          "y": 604.7,
+          "w": 67,
+          "h": 32
+        },
+        {
+          "label": "停止",
+          "x": 163,
+          "y": 604.7,
+          "w": 67,
+          "h": 32
+        }
+      ],
+      "detailExpanded": "false"
+    },
+    {
+      "id": "device-water_valve",
+      "y": 668.5,
+      "height": 90.8,
+      "buttons": [
+        {
+          "label": "打开",
+          "x": 17,
+          "y": 701.5,
+          "w": 103.5,
+          "h": 32
+        },
+        {
+          "label": "关闭",
+          "x": 126.5,
+          "y": 701.5,
+          "w": 103.5,
+          "h": 32
+        }
+      ],
+      "detailExpanded": "false"
+    },
+    {
+      "id": "device-front_lift",
+      "y": 765.4,
+      "height": 90.8,
+      "buttons": [
+        {
+          "label": "上升",
+          "x": 17,
+          "y": 798.4,
+          "w": 67,
+          "h": 32
+        },
+        {
+          "label": "下降",
+          "x": 90,
+          "y": 798.4,
+          "w": 67,
+          "h": 32
+        },
+        {
+          "label": "停止",
+          "x": 163,
+          "y": 798.4,
+          "w": 67,
+          "h": 32
+        }
+      ],
+      "detailExpanded": "false"
+    },
+    {
+      "id": "device-rear_lift",
+      "y": 862.2,
+      "height": 90.8,
+      "buttons": [
+        {
+          "label": "上升",
+          "x": 17,
+          "y": 895.2,
+          "w": 67,
+          "h": 32
+        },
+        {
+          "label": "下降",
+          "x": 90,
+          "y": 895.2,
+          "w": 67,
+          "h": 32
+        },
+        {
+          "label": "停止",
+          "x": 163,
+          "y": 895.2,
+          "w": 67,
+          "h": 32
+        }
+      ],
+      "detailExpanded": "false"
+    },
+    {
+      "id": "device-curtain",
+      "y": 959.1,
+      "height": 90.8,
+      "buttons": [
+        {
+          "label": "展开",
+          "x": 17,
+          "y": 992.1,
+          "w": 67,
+          "h": 32
+        },
+        {
+          "label": "收回",
+          "x": 90,
+          "y": 992.1,
+          "w": 67,
+          "h": 32
+        },
+        {
+          "label": "停止",
+          "x": 163,
+          "y": 992.1,
+          "w": 67,
+          "h": 32
+        }
+      ],
+      "detailExpanded": "false"
+    }
+  ],
+  "rows": [
+    {
+      "count": 2,
+      "singleLine": true
+    },
+    {
+      "count": 3,
+      "singleLine": true
+    },
+    {
+      "count": 3,
+      "singleLine": true
+    },
+    {
+      "count": 2,
+      "singleLine": true
+    },
+    {
+      "count": 3,
+      "singleLine": true
+    },
+    {
+      "count": 3,
+      "singleLine": true
+    },
+    {
+      "count": 3,
+      "singleLine": true
+    }
+  ],
+  "scrollWidth": 1675,
+  "innerWidth": 1675,
+  "scrollY": 0,
+  "pageErrors": []
+}

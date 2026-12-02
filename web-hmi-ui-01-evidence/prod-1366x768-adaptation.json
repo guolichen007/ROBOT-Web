@@ -1,0 +1,47 @@
+{
+  "panel": {
+    "y": 283,
+    "h": 485
+  },
+  "scroll": {
+    "clientHeight": 438,
+    "scrollHeight": 660
+  },
+  "rows": [
+    {
+      "singleLine": true,
+      "height": 28
+    },
+    {
+      "singleLine": true,
+      "height": 28
+    },
+    {
+      "singleLine": true,
+      "height": 28
+    },
+    {
+      "singleLine": true,
+      "height": 28
+    },
+    {
+      "singleLine": true,
+      "height": 28
+    },
+    {
+      "singleLine": true,
+      "height": 28
+    },
+    {
+      "singleLine": true,
+      "height": 28
+    }
+  ],
+  "scrollWidth": 1366,
+  "innerWidth": 1366,
+  "videoStates": [
+    "视频连接异常",
+    "视频未连接"
+  ],
+  "errors": []
+}
