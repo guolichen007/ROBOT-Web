@@ -92,8 +92,8 @@ build_images() { trace BUILD; }
 # Instrument the shared helper, retaining its actual implementation and effects.
 eval "$(declare -f rollback_to | sed '1s/rollback_to/actual_rollback_to/')"
 rollback_to() { trace SHARED_ROLLBACK_HELPER; actual_rollback_to "$@"; }
-if [ "$CALLER" = explicit ]; then do_rollback; \\
-elif [ "${WEB_RELEASE:-0}" = 1 ]; then deploy_scope web-release "${READ_ONLY_RELEASE[@]}"; \\
+if [ "$CALLER" = explicit ]; then do_rollback;
+elif [ "${WEB_RELEASE:-0}" = 1 ]; then deploy_scope web-release "${READ_ONLY_RELEASE[@]}";
 else deploy_scope all-app "${APP_ALL[@]}"; fi
 """
 
