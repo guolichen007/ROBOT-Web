@@ -1,0 +1,23 @@
+OLD_BACKUP
+971f8b8c846b35348e9e6614b70f0e89681fddf7e5590ebba894522cf73a0187  /dist-backup-pre-corpuat/index.html
+NEW
+07a34be22ad9dfffda74f45f79072faa20325403bff5319d2ade7df9cb11310c  /usr/share/nginx/html/index.html
+1355de6215e20247c047e8690de03f6a3577462f6a33d949629c2797e90d3e5a  /usr/share/nginx/html/assets/AlarmsView-BI6Ybq5z.js
+b7462b04a8d2dc4db9910393e5d93b17a2899a102e241ec1eaf1712e4bca837c  /usr/share/nginx/html/assets/AuditView-CvbQE8pW.js
+bb473fb540a7a7bfaca35c76308dc5bbead99dbf68a2b7b017e635d40bc2ee9d  /usr/share/nginx/html/assets/ChangePasswordView-CT9pvbCA.js
+ac7dc58e38d45867e0cdc749c86cbd5964619cd8222da8a6c77aea34fd497427  /usr/share/nginx/html/assets/DataTable.vue_vue_type_script_setup_true_lang-CTRloysJ.js
+9bc64fe29f9135637f2dccbea0ca46871cb8760f56745da8e7ba60b2870a402b  /usr/share/nginx/html/assets/HistoryView-CGd-9i_D.js
+d4b3b38816d1bd6c42df29bc30df8576dcf6c22f6d81c5a9761504003bd62ead  /usr/share/nginx/html/assets/LoginView-Bv4A1CQv.js
+606e10e668fce1fc93ea832005ba01cb602d703f6d259da75497619bc8f089e7  /usr/share/nginx/html/assets/MapCanvas.vue_vue_type_script_setup_true_lang-UKrYh1-x.js
+897f2cb23e0fe7afc5443444cae74897f6412dc0e02d955e77bb2f15199fa4ef  /usr/share/nginx/html/assets/MapsView-CXgNrMvq.js
+bce8abbfbc86c458cd2b64e16e23106300158806643cc52dd64bac19cfc9daeb  /usr/share/nginx/html/assets/MonitorView-BJQn5S6x.js
+c1aa0312ee2afcfc6a2e4f395164e6df8e9be4cd910aae14dd8ca910783afad1  /usr/share/nginx/html/assets/MonitorView-BWShZlJB.css
+690006268e026761ccbc3cec0d8479a8cc242c1c0ec82b1397c2442dc957e412  /usr/share/nginx/html/assets/PageHeader.vue_vue_type_script_setup_true_lang-nCVR0V_5.js
+ead1b918adc24b6a4a0dff7ed4747ea89784d595ad3c31de2c7a70473d7cca6a  /usr/share/nginx/html/assets/ParkingView-BxEIok9s.js
+2977870a4740b9abf9d9b13bbc3de3b6419cfd39b3ad2c8a8aa61816e5fb2baa  /usr/share/nginx/html/assets/PatrolView-BnpIwIKn.css
+a8b45576df6e4ba48aa1e12ce2a4be72cfbbf74da0b200a0d36477e212cf1414  /usr/share/nginx/html/assets/PatrolView-C77AIxM4.js
+8ba53e9f54d6fa1fa50491ebd2b8cf95b74520e681ca820a7420726a4739dcfb  /usr/share/nginx/html/assets/RobotsView-BPkP1GT3.js
+04be5a35249a0cef36d95e5954175211aec2d0a18b2de6263710f9a4f3da1d10  /usr/share/nginx/html/assets/SceneEditorView-BIRbrAEA.css
+6b92635b664a1d0055c4a7bb501325f74615e1065ca66f6a0303ea1210662c78  /usr/share/nginx/html/assets/SceneEditorView-CBeLdXs6.js
+d3796a1af65c177d6d6afd0426552afb5cca4cc2697a61518344dc78729bcca9  /usr/share/nginx/html/assets/SettingsView-B655e8OH.js
+6cec09d11b21875cd8c0b8981ccb5fc631153448dbd1c2108ff2be0afd939255  /usr/share/nginx/html/assets/StateChip.vue_vue_type_script_setup_true_lang-DkGssPYw.js
