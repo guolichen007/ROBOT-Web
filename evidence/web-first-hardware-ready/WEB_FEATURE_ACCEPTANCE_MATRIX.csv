@@ -1,0 +1,46 @@
+id,stage,feature,status,evidence,notes
+G0-01,G0,CI 002 媒体流登记测试 teardown 外键顺序修复,PASS,79b6d47; final-backend-ci-local.log,本地 CI 等价通过；GitHub CI 以推送后运行结果为准
+G0-02,G0,E2E baseline stop-patrol 前置条件修复,PASS,0caf0a1; final-e2e-full.log,
+G0-03,G0,DEMO_PARKING sites_code_key 日志调查,PASS,WEB_BASELINE_CI_REPAIR_REPORT.md §3,预期冲突测试的副产物，非失败；未改 seed 与约束
+G0-04,G0,全部门禁（ruff/mypy/迁移/pytest/前端/协议/gitleaks/trivy fs）,PASS,final-backend-ci-local.log; g6-frontend-gates.log; final-security.log,trivy image 扫描本地 NOT_RUN（CI 执行）
+G1-01,G1,C01 只读预检与隔离证明,PASS,WEB_MAP_EDITOR_UAT_REPORT.md §1,
+G1-02,G1,C01 独立 DRAFT corp-c01-webedit-01 创建,PASS,g1-c01-uat/api-create-draft.json,唯一一次 POST /drafts
+G1-03,G1,图层/坐标/点位/容差,PASS,1610664; scene-editor-g1.test.ts,
+G1-04,G1,路线新建/删除/复制/插入/预览,PASS,1610664; web-first-g1-editor.spec.ts,
+G1-05,G1,车位顶点插入/删除,PASS,1610664,
+G1-06,G1,走廊绘制/宽度/顶点/关联/反向/删除,PASS,1610664,
+G1-07,G1,编辑历史/离开确认/本地备份恢复,PASS,1610664,
+G1-08,G1,导入显式站点选择（SITE_REQUIRED）,PASS,1610664,
+G1-09,G1,版本比较（稳定 UID）,PASS,g1-c01-uat/10-version-compare.png,
+G1-10,G1,发布前分级检查（规划器/扫掠 NOT_VERIFIED，现场 NOT_RUN）,PASS,g1-c01-uat/09-publish-checks.png,几何 PASS ≠ 导航 PASS
+G1-11,G1,1 m 名义右侧作业包络（实测 null）,PASS,1610664,
+G1-12,G1,C01 DRAFT 浏览器 UAT,PASS,g1-c01-uat/01..10; writes.json,源场景 SHA 前后一致
+G1-13,G1,语义区域,HOLD,WEB_MAP_EDITOR_UAT_REPORT.md §6,车端 ROS1 move_base 无区域消费合同
+G1-14,G1,C01 场景发布,NOT_RUN,—,本轮禁止；见 OWNER_DECISIONS D1/D2
+G3-01,G3,ScenePatrolPlan 模型 + 迁移 0014（隔离库）,PASS,30490d3; migration matrix,未对 C01/生产执行
+G3-02,G3,CRUD/复制/暂停/恢复/归档 + 乐观锁 + 幂等,PASS,test_web_first_g3_scene_patrol_plans.py,
+G3-03,G3,PUBLISHED-only + 冻结身份 + 路线快照,PASS,同上,
+G3-04,G3,IANA 时区预演（DST/区间/冲突）,PASS,同上 TestScheduleMath,
+G3-05,G3,航点动作 + CAPABILITY_UNKNOWN + 禁止消防设备动作,PASS,同上,
+G3-06,G3,enable → 409 PLAN_EXECUTION_FORBIDDEN 零副作用,PASS,同上; web-first-g3-scene-plans.spec.ts,
+G3-07,G3,UI 场景巡检计划 V2,PASS,web-first-g3-scene-plans.spec.ts,
+G3-08,G3,C01 上 V2 计划验证,NOT_RUN,—,C01 无 PUBLISHED 场景
+G4-01,G4,统一 VehicleAdapter（无重复路由）,PASS,e1a3fe1,合同/mock 层
+G4-02,G4,RealVehicleAdapter → REAL_CONTROL_NOT_AUTHORIZED,PASS,test_web_first_g4_vehicle_adapter.py,
+G4-03,G4,能力分级 UNKNOWN/DECLARED/CONTRACT_VERIFIED/FIELD_VERIFIED,PASS,e1a3fe1; 1bc3a85; g4/capabilities-*.json,MOCK 源不升级合同级
+G4-04,G4,新鲜度/急停未知/准入/命令合法性/重发决策,PASS,同上,
+G4-05,G4,JSON Schema + 正反样例,PASS,packages/protocol-schemas/vehicle-adapter,
+G4-06,G4,车辆详情接入合同只读面板,PASS,web-first-g6-acceptance.spec.ts,
+G4-07,G4,真实车辆合同/现场验证,NOT_RUN,—,本轮禁止接触车辆
+G5-01,G5,任务进度只来自反馈,PASS,4648cdf; test_web_first_g5_tasks_reports.py,
+G5-02,G5,CANCEL_REQUESTED/TIMEOUT/NEEDS_REVIEW 语义区分,PASS,同上,
+G5-03,G5,异常分类 + 原始代码,PASS,同上,
+G5-04,G5,视频连接分级,PASS,video-card-stall.test.ts,真实画面 NOT_RUN
+G5-05,G5,报告分类 SIMULATED/REAL/PARTIAL/NO_DATA,PASS,同上,REAL/PARTIAL 仅单测覆盖
+G5-06,G5,报告追溯（场景/digest/航点/双时间/未采集）+ 详情 UI,PASS,同上; g6/g6-report-detail-*.png,
+G5-07,G5,告警关联任务/处理关闭时间,PASS,4648cdf,
+G5-08,G5,告警处理人独立字段,PARTIAL,—,仅确认人；处理人见审计；改表需授权（D10）
+G5-09,G5,真实反馈/真实传感器数据端到端,NOT_RUN,—,
+G6-01,G6,七页面三分辨率布局（无横向溢出/按钮不裁剪/抽屉不超屏/无运行时异常）,PASS,c61b3b9; g6/*.png,按 OWNER 指示不再扩展
+G6-02,G6,全量自动化测试（后端 1061/前端 430/E2E 40）,PASS,final-*.log; g6-frontend-gates.log,本地
+G6-03,G6,GitHub CI,NOT_RUN,—,已推送 feature/web-first-hardware-ready-01 触发；结果以 GitHub Actions 为准

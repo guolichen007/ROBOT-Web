@@ -1,0 +1,49 @@
+
+Running 41 tests using 1 worker
+
+  ok  1 [chromium] › e2e\baseline.spec.ts:37:1 › industrial operations home shows map, roof camera and current control dock (968ms)
+  ok  2 [chromium] › e2e\baseline.spec.ts:62:1 › media ticket is absent from URL and WHEP uses Authorization bearer (808ms)
+  ok  3 [chromium] › e2e\baseline.spec.ts:79:1 › manual leases remain mutually exclusive via API (637ms)
+  ok  4 [chromium] › e2e\baseline.spec.ts:104:1 › stop patrol waits for task cancellation, stop ACK and five fresh stationary frames (26.2s)
+  ok  5 [chromium] › e2e\baseline.spec.ts:222:1 › patrol report PDF and Excel use authenticated browser downloads (4.3s)
+  ok  6 [chromium] › e2e\baseline.spec.ts:264:1 › real estop cycle latches motion and reset recovers (5.7s)
+  -   7 [chromium] › e2e\console-layout-mutants.spec.ts:25:1 › R1C layout contract rejects every injected regression
+  -   8 [chromium] › e2e\console-states.spec.ts:90:1 › R1C console state matrix (real stack)
+  ok  9 [chromium] › e2e\current-monitor-layout.spec.ts:14:1 › current monitor layout is stable across common resolutions (1.3s)
+  ok 10 [chromium] › e2e\current-monitor-layout.spec.ts:44:1 › four KPI cards without temperature keep desktop and mobile layout (1.9s)
+  ok 11 [chromium] › e2e\current-monitor-layout.spec.ts:108:1 › R1C OWNER layout: left control panel, stacked videos, fixed task bar at 3 viewports (3.4s)
+  ok 12 [chromium] › e2e\current-monitor-layout.spec.ts:134:1 › WEB-HMI-UI-01 device control buttons all fit the first screen (4.4s)
+  ok 13 [chromium] › e2e\multi-vehicle.spec.ts:46:1 › snapshot lists R001 and R002 with robot-owned streams (348ms)
+  ok 14 [chromium] › e2e\multi-vehicle.spec.ts:59:1 › monitor device snapshot shows R002 as the active vehicle (1.0s)
+  ok 15 [chromium] › e2e\multi-vehicle.spec.ts:69:1 › R001 active task does not leak into the R002 monitor view (4.3s)
+  ok 16 [chromium] › e2e\multi-vehicle.spec.ts:104:1 › R001 live media does not leak into the R002 video panel (1.0s)
+  ok 17 [chromium] › e2e\multi-vehicle.spec.ts:113:1 › active R002 selection persists across reload (1.2s)
+  ok 18 [chromium] › e2e\multi-vehicle.spec.ts:139:1 › R001 keeps the legacy parking map (746ms)
+R1C_RACE enabled_after_stale_release=[]
+  ok 19 [chromium] › e2e\readiness-race.spec.ts:12:1 › A→B→A with a late permissive answer never enables controls; failure disables all (3.8s)
+  ok 20 [chromium] › e2e\scene-editor-geometry-blindspot-uat.spec.ts:346:1 › 盲区1：真实 RAW/OPERATIONAL/NAV 图层逐一启用且几何一致（无跳过） (5.8s)
+  ok 21 [chromium] › e2e\scene-editor-geometry-blindspot-uat.spec.ts:429:1 › 盲区2：可辨认占用地物图上像素与点位世界坐标对应 (3.7s)
+  ok 22 [chromium] › e2e\scene-editor-geometry-blindspot-uat.spec.ts:499:1 › 盲区3：点击后独立计算目标世界坐标并与输入框、保存API数据对比 (3.3s)
+  ok 23 [chromium] › e2e\scene-editor-geometry-blindspot-uat.spec.ts:554:1 › 盲区4：旋转前后 yaw 变化、撤销与重做分别核对 yaw (2.7s)
+  ok 24 [chromium] › e2e\scene-editor-geometry-blindspot-uat.spec.ts:584:1 › 盲区5：保存前冻结 x/y/yaw，刷新与重登后逐值比较 (4.8s)
+  ok 25 [chromium] › e2e\scene-editor-geometry-blindspot-uat.spec.ts:651:1 › 盲区6：路线所有端点与对应点位逐一比较 (2.3s)
+  ok 26 [chromium] › e2e\scene-editor-geometry-blindspot-uat.spec.ts:701:3 › 盲区7：UAT 分辨率补拍 1366x768（按钮/滚轮/拖拽/重置 + 底图一致性） (4.0s)
+  ok 27 [chromium] › e2e\scene-editor-geometry-blindspot-uat.spec.ts:701:3 › 盲区7：UAT 分辨率补拍 1680x900（按钮/滚轮/拖拽/重置 + 底图一致性） (4.1s)
+  ok 28 [chromium] › e2e\scene-editor-geometry-parity.spec.ts:259:3 › 几何对拍 1280x720：按钮/滚轮/拖拽/重置 + 底图一致性 (4.6s)
+  ok 29 [chromium] › e2e\scene-editor-geometry-parity.spec.ts:259:3 › 几何对拍 1920x1080：按钮/滚轮/拖拽/重置 + 底图一致性 (4.4s)
+  ok 30 [chromium] › e2e\scene-editor-geometry-parity.spec.ts:259:3 › 几何对拍 800x600：按钮/滚轮/拖拽/重置 + 底图一致性 (4.3s)
+  ok 31 [chromium] › e2e\scene-editor-geometry-parity.spec.ts:319:1 › 几何对拍：图层按钮重选后一致性保持 (2.8s)
+  ok 32 [chromium] › e2e\scene-editor-geometry-parity.spec.ts:334:1 › 几何对拍：高度单独变化（ResizeObserver）后一致性保持 (2.8s)
+  ok 33 [chromium] › e2e\scene-editor-geometry-parity.spec.ts:343:1 › 几何对拍：非零 origin yaw 地图全套（旋转不变量） (2.8s)
+  ok 34 [chromium] › e2e\scene-editor-geometry-parity.spec.ts:362:1 › 几何对拍：点击逆变换闭环（±1px） (2.9s)
+  ok 35 [chromium] › e2e\scene-editor-geometry-parity.spec.ts:395:1 › 几何对拍：拖动/旋转/撤销/重做后一致性保持 (3.4s)
+  ok 36 [chromium] › e2e\scene-editor-geometry-parity.spec.ts:439:1 › 几何对拍：保存/刷新/重登往返后一致性保持 (4.5s)
+  ok 37 [chromium] › e2e\scene-editor-op-a1.spec.ts:58:1 › A1 右侧1m作业点：建议/预览/确认/撤销重做/保存重载一致/G08 旧文案清除 (2.6s)
+  -  38 [chromium] › e2e\vehicle-agent-mock.spec.ts:6:1 › Browser → API → Outbox → adapter → mock → ACK/status → WS and industrial HMI
+  ok 39 [chromium] › e2e\w1-slot-editing.spec.ts:65:1 › W1 车位：绘制/编辑/保存/重载持久 + 点关联 + 发布门禁 (2.7s)
+  ok 40 [chromium] › e2e\web-first-g1-editor.spec.ts:57:1 › WEB-FIRST G1 地图编辑器补齐功能闭环 (5.6s)
+  ok 41 [chromium] › e2e\web-first-g3-scene-plans.spec.ts:85:1 › WEB-FIRST G3 V2 场景巡检计划闭环（仅预演） (2.8s)
+
+  3 skipped
+  38 passed (2.3m)
+EXIT 0

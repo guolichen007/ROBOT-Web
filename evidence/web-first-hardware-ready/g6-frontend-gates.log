@@ -1,0 +1,289 @@
+
+> @firebot/web@2.0.0-baseline lint
+> eslint . --max-warnings=0
+
+
+> @firebot/web@2.0.0-baseline format:check
+> prettier --check .
+
+Checking formatting...
+All matched files use Prettier code style!
+
+[1m[46m RUN [49m[22m [36mv3.2.7 [39m[90mC:/Users/13576/Desktop/web_robot_c02/apps/web[39m
+
+ [32m✓[39m src/app.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 36[2mms[22m[39m
+ [32m✓[39m src/components/monitor/scene-slot-bar.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 49[2mms[22m[39m
+ [32m✓[39m src/components/monitor/scene-point-bar.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 56[2mms[22m[39m
+ [32m✓[39m src/components/vehicle-integration-contract.test.ts [2m([22m[2m1 test[22m[2m)[22m[33m 583[2mms[22m[39m
+   [33m[2m✓[22m[39m VehicleIntegrationContract[2m > [22mshows NO-GO, stale freshness, unknown estop and capability levels without any control entry [33m 581[2mms[22m[39m
+ [32m✓[39m tests/operation-readiness-r1c.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 44[2mms[22m[39m
+ [32m✓[39m src/lib/scene-plans.test.ts [2m([22m[2m9 tests[22m[2m)[22m[33m 386[2mms[22m[39m
+ [32m✓[39m tests/console-v21.test.ts [2m([22m[2m16 tests[22m[2m)[22m[32m 266[2mms[22m[39m
+ [32m✓[39m src/components/monitor/vehicle-agent-kpis-simulated.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 90[2mms[22m[39m
+ [32m✓[39m tests/web-r1-min.test.ts [2m([22m[2m13 tests[22m[2m)[22m[33m 459[2mms[22m[39m
+ [32m✓[39m src/components/monitor/vehicle-diagnostics-panel.test.ts [2m([22m[2m13 tests[22m[2m)[22m[33m 915[2mms[22m[39m
+ [32m✓[39m src/lib/measurements-w3.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 40[2mms[22m[39m
+ [32m✓[39m tests/operation-readiness-r2.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 40[2mms[22m[39m
+ [32m✓[39m src/components/monitor/voice-status-chip.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 39[2mms[22m[39m
+ [32m✓[39m src/lib/scene-editor.test.ts [2m([22m[2m28 tests[22m[2m)[22m[32m 16[2mms[22m[39m
+ [32m✓[39m src/lib/scene-editor-g1.test.ts [2m([22m[2m20 tests[22m[2m)[22m[32m 25[2mms[22m[39m
+ [32m✓[39m src/lib/operation-geometry.test.ts [2m([22m[2m18 tests[22m[2m)[22m[32m 17[2mms[22m[39m
+ [32m✓[39m tests/multi-robot.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 25[2mms[22m[39m
+ [32m✓[39m tests/scene-editor.test.ts [2m([22m[2m15 tests[22m[2m)[22m[32m 17[2mms[22m[39m
+ [32m✓[39m src/stores/command-merge.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 12[2mms[22m[39m
+ [32m✓[39m tests/nav-map.test.ts [2m([22m[2m28 tests[22m[2m)[22m[32m 11[2mms[22m[39m
+ [32m✓[39m tests/hmi-composables.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m src/lib/voice-profile.test.ts [2m([22m[2m11 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m tests/id.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m src/stores/monitor.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m tests/monitor-store.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 11[2mms[22m[39m
+ [32m✓[39m tests/readiness-validity-r4.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m tests/scene-view.test.ts [2m([22m[2m28 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m tests/scene-arrival.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m src/lib/telemetry-health.test.ts [2m([22m[2m18 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m src/lib/vehicle-diagnostics.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/lib/detection-geometry.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m src/lib/body-frame.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m tests/operations.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m tests/measurements-r3.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m tests/map-adapter.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m tests/fail-closed-control.test.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 117[2mms[22m[39m
+ [32m✓[39m tests/vehicle-agent-hmi.test.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 123[2mms[22m[39m
+ [32m✓[39m src/components/monitor/slot-select-dropdown.test.ts [2m([22m[2m11 tests[22m[2m)[22m[32m 159[2mms[22m[39m
+ [32m✓[39m tests/console-scene-r2.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 239[2mms[22m[39m
+ [32m✓[39m tests/video-card-whep-session.test.ts [2m([22m[2m16 tests[22m[2m)[22m[32m 198[2mms[22m[39m
+ [32m✓[39m src/components/monitor/situation-banner.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 48[2mms[22m[39m
+ [32m✓[39m src/lib/device-presentation.test.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 181[2mms[22m[39m
+ [32m✓[39m src/components/video-card-stall.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 162[2mms[22m[39m
+[90mstderr[2m | tests/console-scene-tasks-r3.test.ts[2m > [22m[2mR3 scene task entry[2m > [22m[2mC: a DRAFT scene keeps 开始巡检/返航 disabled even when OperationReadiness says allowed
+[22m[39m[Vue warn]: injection "Symbol(router)" not found. 
+  at <MonitorView> 
+  at <Anonymous ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | tests/console-r1c-layout.test.ts[2m > [22m[2mWEB-R1C console layout[2m > [22m[2mteleports the control panel into the sidebar slot below the main nav, with 设备/手动/监测 tabs
+[22m[39m[Vue warn]: injection "Symbol(router)" not found. 
+  at <MonitorView> 
+  at <Anonymous ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/views/monitor-view.test.ts[2m > [22m[2mMonitorView renderer regression[2m > [22m[2mteleport target resolves in same mount tick and projects R001 without runtime error
+[22m[39m[Vue warn]: injection "Symbol(router)" not found. 
+  at <MonitorView> 
+  at <Anonymous ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+ [32m✓[39m src/views/monitor-view.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 136[2mms[22m[39m
+[90mstderr[2m | tests/console-r1c-layout.test.ts[2m > [22m[2mWEB-R1C console layout[2m > [22m[2mdevice tab shows server reasons for start/close and fire shield; feedback never claims a position
+[22m[39m[Vue warn]: injection "Symbol(router)" not found. 
+  at <MonitorView> 
+  at <Anonymous ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | tests/console-scene-r4.test.ts[2m > [22m[2mR4 P1-05 scene admission validity[2m > [22m[2man expired admission disables 开始巡检/返航 and names the reason
+[22m[39m[Vue warn]: injection "Symbol(router)" not found. 
+  at <MonitorView> 
+  at <Anonymous ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/views/v1-readonly-hmi.test.ts[2m > [22m[2mV1 只读设备 HMI 语义（G1-R1）[2m > [22m[2mAgent 在线但不显示"待命"（无底盘只读监测）；estop null 显示"未验证"
+[22m[39m[Vue warn]: injection "Symbol(router)" not found. 
+  at <MonitorView> 
+  at <Anonymous ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | tests/console-scene-tasks-r3.test.ts[2m > [22m[2mR3 scene task entry[2m > [22m[2mA: 开始巡检 opens a route dialog and creates a PATROL scene mission — never /patrol-plans
+[22m[39m[Vue warn]: injection "Symbol(router)" not found. 
+  at <MonitorView> 
+  at <Anonymous ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | tests/console-r1c-layout.test.ts[2m > [22m[2mWEB-R1C console layout[2m > [22m[2mbottom bar holds patrol / pause-resume / goal / return; stop + e-stop + protective stop always rendered
+[22m[39m[Vue warn]: injection "Symbol(router)" not found. 
+  at <MonitorView> 
+  at <Anonymous ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/views/v1-readonly-hmi.test.ts[2m > [22m[2mV1 只读设备 HMI 语义（G1-R1）[2m > [22m[2menabled=false：只读监测保留，控制不可用（后端 ROBOT_DISABLED + 前端只读门）
+[22m[39m[Vue warn]: injection "Symbol(router)" not found. 
+  at <MonitorView> 
+  at <Anonymous ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | tests/console-scene-tasks-r3.test.ts[2m > [22m[2mR3 scene task entry[2m > [22m[2mA: 返航 creates RETURN_HOME of the scene — never /tasks/return-dock
+[22m[39m[Vue warn]: injection "Symbol(router)" not found. 
+  at <MonitorView> 
+  at <Anonymous ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | tests/console-scene-r4.test.ts[2m > [22m[2mR4 P1-05 scene admission validity[2m > [22m[2man admission of a previous boot session is void
+[22m[39m[Vue warn]: injection "Symbol(router)" not found. 
+  at <MonitorView> 
+  at <Anonymous ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | tests/console-r1c-layout.test.ts[2m > [22m[2mWEB-R1C console layout[2m > [22m[2mfrozen server readiness keeps every task button disabled (moving the panel adds no bypass)
+[22m[39m[Vue warn]: injection "Symbol(router)" not found. 
+  at <MonitorView> 
+  at <Anonymous ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/views/v1-readonly-hmi.test.ts[2m > [22m[2mV1 只读设备 HMI 语义（G1-R1）[2m > [22m[2mR002 既有模式回归：真实急停 false 显示"未触发"，在线显示"待命"
+[22m[39m[Vue warn]: injection "Symbol(router)" not found. 
+  at <MonitorView> 
+  at <Anonymous ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | tests/console-scene-r4.test.ts[2m > [22m[2mR4 P1-05 scene admission validity[2m > [22m[2man admission of another vehicle is void
+[22m[39m[Vue warn]: injection "Symbol(router)" not found. 
+  at <MonitorView> 
+  at <Anonymous ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | tests/console-scene-tasks-r3.test.ts[2m > [22m[2mR3 scene task entry[2m > [22m[2mB: 前往该点 is enabled by the server admission and creates NAVIGATE_TO_POINT
+[22m[39m[Vue warn]: injection "Symbol(router)" not found. 
+  at <MonitorView> 
+  at <Anonymous ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/views/v1-readonly-hmi.test.ts[2m > [22m[2mRobotsView 急停文案语义（G1-R1）[2m > [22m[2mestop null → 未验证；estop false → 未触发
+[22m[39m[Vue warn]: injection "Symbol(router)" not found. 
+  at <RobotsView ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | tests/console-r1c-layout.test.ts[2m > [22m[2mWEB-R1C console layout[2m > [22m[2mV1 vehicle: start/close in the device tab and task buttons in the bar come from ONE command tracker
+[22m[39m[Vue warn]: injection "Symbol(router)" not found. 
+  at <MonitorView> 
+  at <Anonymous ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/views/v1-readonly-hmi.test.ts[2m > [22m[2mRobotsView 只读设备可监控（G1-P2）[2m > [22m[2menabled=false 的 V1 只读设备显示"切换监控"按钮
+[22m[39m[Vue warn]: injection "Symbol(router)" not found. 
+  at <RobotsView ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/views/v1-readonly-hmi.test.ts[2m > [22m[2mRobotsView 只读设备可监控（G1-P2）[2m > [22m[2menabled=false 的 CANONICAL_MQTT 设备不显示"切换监控"按钮
+[22m[39m[Vue warn]: injection "Symbol(router)" not found. 
+  at <RobotsView ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | tests/console-scene-r4.test.ts[2m > [22m[2mR4 P1-05 scene admission validity[2m > [22m[2ma failed poll voids the last answer immediately
+[22m[39m[Vue warn]: injection "Symbol(router)" not found. 
+  at <MonitorView> 
+  at <Anonymous ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | tests/console-scene-tasks-r3.test.ts[2m > [22m[2mR3 scene task entry[2m > [22m[2mB: without admission 前往该点 stays disabled and shows the server reason
+[22m[39m[Vue warn]: injection "Symbol(router)" not found. 
+  at <MonitorView> 
+  at <Anonymous ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+ [32m✓[39m tests/console-r1c-layout.test.ts [2m([22m[2m7 tests[22m[2m)[22m[33m 335[2mms[22m[39m
+[90mstderr[2m | src/views/v1-readonly-hmi.test.ts[2m > [22m[2mV1 链路与硬件新鲜度分离（G1-P2）[2m > [22m[2m链路新鲜（服务端确认时间）+ 遥测陈旧（30s）→ 显示"数据实时"，不误报数据离线
+[22m[39m[Vue warn]: injection "Symbol(router)" not found. 
+  at <MonitorView> 
+  at <Anonymous ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+ [32m✓[39m tests/console-scene-tasks-r3.test.ts [2m([22m[2m7 tests[22m[2m)[22m[33m 365[2mms[22m[39m
+[90mstderr[2m | src/views/v1-readonly-hmi.test.ts[2m > [22m[2mV1 链路与硬件新鲜度分离（G1-P2）[2m > [22m[2m链路停止确认（server_received_at 超过 offline 门限）→ 数据离线
+[22m[39m[Vue warn]: injection "Symbol(router)" not found. 
+  at <MonitorView> 
+  at <Anonymous ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | src/views/v1-readonly-hmi.test.ts[2m > [22m[2mR001 只读设备选择全链路（G1-P2-RC1 P0-1）[2m > [22m[2m真实点击：activeRobotId 变化 + 跳转 /monitor + localStorage 持久化
+[22m[39m[Vue Router warn]: No match found for location with path "/"
+
+ [32m✓[39m src/views/v1-readonly-hmi.test.ts [2m([22m[2m12 tests[22m[2m)[22m[33m 315[2mms[22m[39m
+[90mstderr[2m | tests/console-scene-r4.test.ts[2m > [22m[2mR4 P1-04 one Idempotency-Key per intent[2m > [22m[2ma retry after a lost response re-sends the SAME key; a definitive answer ends the intent
+[22m[39m[Vue warn]: injection "Symbol(router)" not found. 
+  at <MonitorView> 
+  at <Anonymous ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | tests/console-scene-r4.test.ts[2m > [22m[2mR4 P1-02 mission review state and permissions[2m > [22m[2mNEEDS_REVIEW is shown with its reason and the disposition entry, never as executing
+[22m[39m[Vue warn]: injection "Symbol(router)" not found. 
+  at <MonitorView> 
+  at <Anonymous ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | tests/console-scene-r4.test.ts[2m > [22m[2mR4 P1-02 mission review state and permissions[2m > [22m[2mwithout the task permission the disposition entry is disabled
+[22m[39m[Vue warn]: injection "Symbol(router)" not found. 
+  at <MonitorView> 
+  at <Anonymous ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | tests/console-scene-r4.test.ts[2m > [22m[2mR4 P1-02 mission review state and permissions[2m > [22m[2mcancel follows the stop permission (no longer hard-coded true)
+[22m[39m[Vue warn]: injection "Symbol(router)" not found. 
+  at <MonitorView> 
+  at <Anonymous ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+[90mstderr[2m | tests/console-scene-r4.test.ts[2m > [22m[2mR4 P0-01 SCENE_V2 vehicle without a scene[2m > [22m[2mshows 未配置业务场景, never the legacy demo map
+[22m[39m[Vue warn]: injection "Symbol(router)" not found. 
+  at <MonitorView> 
+  at <Anonymous ref="VTU_COMPONENT" > 
+  at <VTUROOT>
+
+ [32m✓[39m tests/console-scene-r4.test.ts [2m([22m[2m9 tests[22m[2m)[22m[33m 1561[2mms[22m[39m
+   [33m[2m✓[22m[39m R4 P1-05 scene admission validity[2m > [22ma failed poll voids the last answer immediately [33m 1142[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m48 passed[39m[22m[90m (48)[39m
+[2m      Tests [22m [1m[32m430 passed[39m[22m[90m (430)[39m
+[2m   Start at [22m 12:37:03
+[2m   Duration [22m 11.55s[2m (transform 7.39s, setup 0ms, collect 108.90s, tests 7.16s, environment 74.08s, prepare 7.75s)[22m
+
+
+> @firebot/web@2.0.0-baseline build
+> vue-tsc -b && vite build
+
+[36mvite v7.3.6 [32mbuilding client environment for production...[36m[39m
+transforming...
+[32m✓[39m 4629 modules transformed.
+rendering chunks...
+computing gzip size...
+[2mdist/[22m[32mindex.html                                                         [39m[1m[2m  0.72 kB[22m[1m[22m[2m │ gzip:   0.37 kB[22m
+[2mdist/[22m[32massets/fire_pin_v4_64-CE4cQWCY.png                                 [39m[1m[2m 10.48 kB[22m[1m[22m
+[2mdist/[22m[32massets/robot_state_online_art-CVWEeA6U.png                         [39m[1m[2m 11.57 kB[22m[1m[22m
+[2mdist/[22m[32massets/robot_state_idle_art-CH4dt-QO.png                           [39m[1m[2m 11.83 kB[22m[1m[22m
+[2mdist/[22m[32massets/robot_state_alarm_art-D4ELpEl6.png                          [39m[1m[2m 12.26 kB[22m[1m[22m
+[2mdist/[22m[32massets/youdao_brand_logo-Bwfvnwfv.png                              [39m[1m[2m 22.57 kB[22m[1m[22m
+[2mdist/[22m[32massets/login_lower_factory_robot_scene-Byq2hj0J.jpg                [39m[1m[2m 87.33 kB[22m[1m[22m
+[2mdist/[22m[32massets/robot_topdown_v4-7qYCgPtx.png                               [39m[1m[2m176.07 kB[22m[1m[22m
+[2mdist/[22m[35massets/TasksView-ClLV2XuX.css                                      [39m[1m[2m  0.13 kB[22m[1m[22m[2m │ gzip:   0.14 kB[22m
+[2mdist/[22m[35massets/RobotsView-BrlbEtDc.css                                     [39m[1m[2m  1.33 kB[22m[1m[22m[2m │ gzip:   0.52 kB[22m
+[2mdist/[22m[35massets/PatrolView-DPkB7bOe.css                                     [39m[1m[2m  2.65 kB[22m[1m[22m[2m │ gzip:   0.83 kB[22m
+[2mdist/[22m[35massets/MonitorView-BWShZlJB.css                                    [39m[1m[2m  9.88 kB[22m[1m[22m[2m │ gzip:   2.51 kB[22m
+[2mdist/[22m[35massets/SceneEditorView-B0VlZmR6.css                                [39m[1m[2m 14.37 kB[22m[1m[22m[2m │ gzip:   3.02 kB[22m
+[2mdist/[22m[35massets/index-BrlhbxDo.css                                          [39m[1m[2m 76.77 kB[22m[1m[22m[2m │ gzip:  15.22 kB[22m
+[2mdist/[22m[35massets/tdesign-vendor-BYFeiK5J.css                                 [39m[1m[2m448.08 kB[22m[1m[22m[2m │ gzip:  51.28 kB[22m
+[2mdist/[22m[36massets/_plugin-vue_export-helper-DlAUqK2U.js                       [39m[1m[2m  0.09 kB[22m[1m[22m[2m │ gzip:   0.10 kB[22m
+[2mdist/[22m[36massets/StateChip.vue_vue_type_script_setup_true_lang-C8AUT1He.js   [39m[1m[2m  0.34 kB[22m[1m[22m[2m │ gzip:   0.26 kB[22m
+[2mdist/[22m[36massets/PageHeader.vue_vue_type_script_setup_true_lang-nCVR0V_5.js  [39m[1m[2m  0.40 kB[22m[1m[22m[2m │ gzip:   0.28 kB[22m
+[2mdist/[22m[36massets/map-adapter-ZWUQas9W.js                                     [39m[1m[2m  1.26 kB[22m[1m[22m[2m │ gzip:   0.50 kB[22m
+[2mdist/[22m[36massets/ParkingView-B6ZoAIve.js                                     [39m[1m[2m  1.82 kB[22m[1m[22m[2m │ gzip:   0.98 kB[22m
+[2mdist/[22m[36massets/records-OpCfnWlQ.js                                         [39m[1m[2m  1.85 kB[22m[1m[22m[2m │ gzip:   1.14 kB[22m
+[2mdist/[22m[36massets/feature_safety-D63Ajx68.js                                  [39m[1m[2m  2.17 kB[22m[1m[22m[2m │ gzip:   0.66 kB[22m
+[2mdist/[22m[36massets/SettingsView-Dga6GiN2.js                                    [39m[1m[2m  2.25 kB[22m[1m[22m[2m │ gzip:   1.19 kB[22m
+[2mdist/[22m[36massets/DataTable.vue_vue_type_script_setup_true_lang-CTRloysJ.js   [39m[1m[2m  2.42 kB[22m[1m[22m[2m │ gzip:   1.21 kB[22m
+[2mdist/[22m[36massets/MapsView-CHnJTnBa.js                                        [39m[1m[2m  2.47 kB[22m[1m[22m[2m │ gzip:   1.31 kB[22m
+[2mdist/[22m[36massets/ChangePasswordView-DgaEmpC4.js                              [39m[1m[2m  4.47 kB[22m[1m[22m[2m │ gzip:   2.00 kB[22m
+[2mdist/[22m[36massets/LoginView-BIYwUaos.js                                       [39m[1m[2m  4.58 kB[22m[1m[22m[2m │ gzip:   2.29 kB[22m
+[2mdist/[22m[36massets/AuditView-CyfXId47.js                                       [39m[1m[2m  7.23 kB[22m[1m[22m[2m │ gzip:   2.96 kB[22m
+[2mdist/[22m[36massets/AlarmsView-CCQZPWQe.js                                      [39m[1m[2m  9.04 kB[22m[1m[22m[2m │ gzip:   3.74 kB[22m
+[2mdist/[22m[36massets/UsersView-DYKctQW-.js                                       [39m[1m[2m  9.12 kB[22m[1m[22m[2m │ gzip:   3.73 kB[22m
+[2mdist/[22m[36massets/MapCanvas.vue_vue_type_script_setup_true_lang-UKrYh1-x.js   [39m[1m[2m  9.81 kB[22m[1m[22m[2m │ gzip:   4.28 kB[22m
+[2mdist/[22m[36massets/TasksView-DE9yEh01.js                                       [39m[1m[2m 10.36 kB[22m[1m[22m[2m │ gzip:   4.01 kB[22m
+[2mdist/[22m[36massets/RobotsView-4KPDYpV1.js                                      [39m[1m[2m 12.60 kB[22m[1m[22m[2m │ gzip:   5.13 kB[22m
+[2mdist/[22m[36massets/operation-geometry-BH8e_y9L.js                              [39m[1m[2m 27.83 kB[22m[1m[22m[2m │ gzip:   9.51 kB[22m
+[2mdist/[22m[36massets/index-DCHi_2M4.js                                           [39m[1m[2m 39.26 kB[22m[1m[22m[2m │ gzip:  16.02 kB[22m
+[2mdist/[22m[36massets/PatrolView-DdghkMrU.js                                      [39m[1m[2m 47.21 kB[22m[1m[22m[2m │ gzip:  15.06 kB[22m
+[2mdist/[22m[36massets/SceneEditorView-BXW59Bcw.js                                 [39m[1m[2m 83.71 kB[22m[1m[22m[2m │ gzip:  27.78 kB[22m
+[2mdist/[22m[36massets/MonitorView-CidVURjO.js                                     [39m[1m[2m141.76 kB[22m[1m[22m[2m │ gzip:  48.85 kB[22m
+[2mdist/[22m[36massets/vue-vendor-C5kO3Cc7.js                                      [39m[1m[2m148.61 kB[22m[1m[22m[2m │ gzip:  57.63 kB[22m
+[2mdist/[22m[36massets/tdesign-vendor-hJDawjfw.js                                  [39m[1m[2m288.09 kB[22m[1m[22m[2m │ gzip:  68.45 kB[22m
+[2mdist/[22m[36massets/HistoryView-BO23-sid.js                                     [39m[1m[2m515.21 kB[22m[1m[22m[2m │ gzip: 176.04 kB[22m
+[32m✓ built in 15.45s[39m
+=== EXIT 0

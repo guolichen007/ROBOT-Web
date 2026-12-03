@@ -1,0 +1,296 @@
+=== STEP: ruff check apps/api services scripts
+I001 [*] Import block is un-sorted or un-formatted
+  --> apps/api/app/main.py:1:1
+   |
+ 1 | / from __future__ import annotations
+ 2 | |
+ 3 | | import logging
+ 4 | | import time
+ 5 | | from collections.abc import AsyncIterator
+ 6 | | from contextlib import asynccontextmanager
+ 7 | | from pathlib import Path
+ 8 | | from uuid import uuid4
+ 9 | |
+10 | | from fastapi import FastAPI, HTTPException, Request, WebSocket
+11 | | from fastapi.exceptions import RequestValidationError
+12 | | from fastapi.middleware.cors import CORSMiddleware
+13 | | from fastapi.responses import JSONResponse
+14 | | from fastapi.staticfiles import StaticFiles
+15 | |
+16 | | from app.core.config import get_settings
+17 | | from app.core.errors import (
+18 | |     PlatformError,
+19 | |     http_error_handler,
+20 | |     platform_error_handler,
+21 | |     validation_error_handler,
+22 | | )
+23 | | from app.core.logging import configure_logging
+24 | | from app.core.websocket import monitor_socket
+25 | | from app.modules.admin.router import router as admin_router
+26 | | from app.modules.alarms.router import router as alarms_router
+27 | | from app.modules.auth.router import router as auth_router
+28 | | from app.modules.commands.router import router as commands_router
+29 | | from app.modules.commands.vehicle_agent_router import router as vehicle_agent_router
+30 | | from app.modules.enrollment.router import router as enrollment_router
+31 | | from app.modules.history.router import router as history_router
+32 | | from app.modules.maps.router import router as maps_router
+33 | | from app.modules.media.router import router as media_router
+34 | | from app.modules.operations.router import router as operations_router
+35 | | from app.modules.plans.router import router as plans_router
+36 | | from app.modules.scene_plans.router import router as scene_plans_router
+37 | | from app.modules.reports.router import router as reports_router
+38 | | from app.modules.robots.router import router as robots_router
+39 | | from app.modules.scenes.console import router as scene_console_router
+40 | | from app.modules.scenes.missions import router as scene_missions_router
+41 | | from app.modules.scenes.operation import router as scene_operation_router
+42 | | from app.modules.scenes.router import router as scenes_router
+43 | | from app.modules.scenes.versions import router as scene_versions_router
+44 | | from app.modules.system.router import router as system_router
+45 | | from app.modules.tasks.router import router as tasks_router
+   | |___________________________________________________________^
+46 |
+47 |   settings = get_settings()
+   |
+help: Organize imports
+
+Found 1 error.
+[*] 1 fixable with the `--fix` option.
+=== EXIT 1 : ruff check apps/api services scripts
+=== STEP: ruff format --check apps/api services scripts
+257 files already formatted
+=== EXIT 0 : ruff format --check apps/api services scripts
+=== STEP: mypy apps/api/app services/protocol.py
+Success: no issues found in 90 source files
+=== EXIT 0 : mypy apps/api/app services/protocol.py
+=== STEP: python scripts/check_migration_manifest.py
+MIGRATION_MANIFEST=PASS revisions=14
+=== EXIT 0 : python scripts/check_migration_manifest.py
+=== STEP: python scripts/test_migration_matrix.py
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 20260810_0001, Frozen initial Firebot V2 baseline schema.
+INFO  [alembic.runtime.migration] Running upgrade 20260810_0001 -> 20260811_0002, integration-ready boot sessions and real monthly partitions
+INFO  [alembic.runtime.migration] Running upgrade 20260811_0002 -> 20260812_0003, Frozen industrial operations, patrol and compatibility schema.
+INFO  [alembic.runtime.migration] Running upgrade 20260812_0003 -> 20260813_0004, pre-real-vehicle readiness, deterministic stop and report assets
+INFO  [alembic.runtime.migration] Running upgrade 20260813_0004 -> 20260813_0005, ROS1 source truth and explicit parking-slot preset link
+INFO  [alembic.runtime.migration] Running upgrade 20260813_0005 -> 20260902_0006, Stop operation stationary observation dedup
+INFO  [alembic.runtime.migration] Running upgrade 20260902_0006 -> 20260902_0007, Enrollment token store
+INFO  [alembic.runtime.migration] Running upgrade 20260902_0007 -> 20260902_0008, Fleet assignment + stop evidence boot snapshot
+INFO  [alembic.runtime.migration] Running upgrade 20260902_0008 -> 20261021_0009, 每车唯一控制协议；旧车默认保持 CANONICAL_MQTT，不自动启用 v1。
+INFO  [alembic.runtime.migration] Running upgrade 20261021_0009 -> 20261122_0010, WEB-R1-MIN：账号会话版本、巡检计划草稿/右侧作业、未匹配位置火警。
+INFO  [alembic.runtime.migration] Running upgrade 20261122_0010 -> 20261127_0011, WEB-R1B 0011：V2.1 地图场景持久化第一批（只加不改）。
+INFO  [alembic.runtime.migration] Running upgrade 20261127_0011 -> 20261127_0012, WEB-R1C 0012：V2.1 场景第二批——车位/走廊、原子发布与不可变资产、加载请求与回执（只加不改）。
+INFO  [alembic.runtime.migration] Running upgrade 20261127_0012 -> 20261127_0013, WEB-R2 0013：真实 corp 底图展示层与车辆首页场景绑定（只加不改）。
+INFO  [alembic.runtime.migration] Running upgrade 20261127_0013 -> 20261203_0014, WEB-FIRST G3 0014：V2.1 场景巡检计划（scene_patrol_plans，只加不改）。
+MIGRATION_CASE=PASS database=firebot_empty_48ae2e80 from=empty
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 20260810_0001, Frozen initial Firebot V2 baseline schema.
+INFO  [alembic.runtime.migration] Running upgrade 20260810_0001 -> 20260811_0002, integration-ready boot sessions and real monthly partitions
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade 20260811_0002 -> 20260812_0003, Frozen industrial operations, patrol and compatibility schema.
+INFO  [alembic.runtime.migration] Running upgrade 20260812_0003 -> 20260813_0004, pre-real-vehicle readiness, deterministic stop and report assets
+INFO  [alembic.runtime.migration] Running upgrade 20260813_0004 -> 20260813_0005, ROS1 source truth and explicit parking-slot preset link
+INFO  [alembic.runtime.migration] Running upgrade 20260813_0005 -> 20260902_0006, Stop operation stationary observation dedup
+INFO  [alembic.runtime.migration] Running upgrade 20260902_0006 -> 20260902_0007, Enrollment token store
+INFO  [alembic.runtime.migration] Running upgrade 20260902_0007 -> 20260902_0008, Fleet assignment + stop evidence boot snapshot
+INFO  [alembic.runtime.migration] Running upgrade 20260902_0008 -> 20261021_0009, 每车唯一控制协议；旧车默认保持 CANONICAL_MQTT，不自动启用 v1。
+INFO  [alembic.runtime.migration] Running upgrade 20261021_0009 -> 20261122_0010, WEB-R1-MIN：账号会话版本、巡检计划草稿/右侧作业、未匹配位置火警。
+INFO  [alembic.runtime.migration] Running upgrade 20261122_0010 -> 20261127_0011, WEB-R1B 0011：V2.1 地图场景持久化第一批（只加不改）。
+INFO  [alembic.runtime.migration] Running upgrade 20261127_0011 -> 20261127_0012, WEB-R1C 0012：V2.1 场景第二批——车位/走廊、原子发布与不可变资产、加载请求与回执（只加不改）。
+INFO  [alembic.runtime.migration] Running upgrade 20261127_0012 -> 20261127_0013, WEB-R2 0013：真实 corp 底图展示层与车辆首页场景绑定（只加不改）。
+INFO  [alembic.runtime.migration] Running upgrade 20261127_0013 -> 20261203_0014, WEB-FIRST G3 0014：V2.1 场景巡检计划（scene_patrol_plans，只加不改）。
+MIGRATION_CASE=PASS database=firebot_rev2_48ae2e80 from=20260811_0002
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 20260810_0001, Frozen initial Firebot V2 baseline schema.
+INFO  [alembic.runtime.migration] Running upgrade 20260810_0001 -> 20260811_0002, integration-ready boot sessions and real monthly partitions
+INFO  [alembic.runtime.migration] Running upgrade 20260811_0002 -> 20260812_0003, Frozen industrial operations, patrol and compatibility schema.
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade 20260812_0003 -> 20260813_0004, pre-real-vehicle readiness, deterministic stop and report assets
+INFO  [alembic.runtime.migration] Running upgrade 20260813_0004 -> 20260813_0005, ROS1 source truth and explicit parking-slot preset link
+INFO  [alembic.runtime.migration] Running upgrade 20260813_0005 -> 20260902_0006, Stop operation stationary observation dedup
+INFO  [alembic.runtime.migration] Running upgrade 20260902_0006 -> 20260902_0007, Enrollment token store
+INFO  [alembic.runtime.migration] Running upgrade 20260902_0007 -> 20260902_0008, Fleet assignment + stop evidence boot snapshot
+INFO  [alembic.runtime.migration] Running upgrade 20260902_0008 -> 20261021_0009, 每车唯一控制协议；旧车默认保持 CANONICAL_MQTT，不自动启用 v1。
+INFO  [alembic.runtime.migration] Running upgrade 20261021_0009 -> 20261122_0010, WEB-R1-MIN：账号会话版本、巡检计划草稿/右侧作业、未匹配位置火警。
+INFO  [alembic.runtime.migration] Running upgrade 20261122_0010 -> 20261127_0011, WEB-R1B 0011：V2.1 地图场景持久化第一批（只加不改）。
+INFO  [alembic.runtime.migration] Running upgrade 20261127_0011 -> 20261127_0012, WEB-R1C 0012：V2.1 场景第二批——车位/走廊、原子发布与不可变资产、加载请求与回执（只加不改）。
+INFO  [alembic.runtime.migration] Running upgrade 20261127_0012 -> 20261127_0013, WEB-R2 0013：真实 corp 底图展示层与车辆首页场景绑定（只加不改）。
+INFO  [alembic.runtime.migration] Running upgrade 20261127_0013 -> 20261203_0014, WEB-FIRST G3 0014：V2.1 场景巡检计划（scene_patrol_plans，只加不改）。
+MIGRATION_CASE=PASS database=firebot_rev3_48ae2e80 from=20260812_0003
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 20260810_0001, Frozen initial Firebot V2 baseline schema.
+INFO  [alembic.runtime.migration] Running upgrade 20260810_0001 -> 20260811_0002, integration-ready boot sessions and real monthly partitions
+INFO  [alembic.runtime.migration] Running upgrade 20260811_0002 -> 20260812_0003, Frozen industrial operations, patrol and compatibility schema.
+INFO  [alembic.runtime.migration] Running upgrade 20260812_0003 -> 20260813_0004, pre-real-vehicle readiness, deterministic stop and report assets
+INFO  [alembic.runtime.migration] Running upgrade 20260813_0004 -> 20260813_0005, ROS1 source truth and explicit parking-slot preset link
+INFO  [alembic.runtime.migration] Running upgrade 20260813_0005 -> 20260902_0006, Stop operation stationary observation dedup
+INFO  [alembic.runtime.migration] Running upgrade 20260902_0006 -> 20260902_0007, Enrollment token store
+INFO  [alembic.runtime.migration] Running upgrade 20260902_0007 -> 20260902_0008, Fleet assignment + stop evidence boot snapshot
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade 20260902_0008 -> 20261021_0009, 每车唯一控制协议；旧车默认保持 CANONICAL_MQTT，不自动启用 v1。
+INFO  [alembic.runtime.migration] Running upgrade 20261021_0009 -> 20261122_0010, WEB-R1-MIN：账号会话版本、巡检计划草稿/右侧作业、未匹配位置火警。
+INFO  [alembic.runtime.migration] Running upgrade 20261122_0010 -> 20261127_0011, WEB-R1B 0011：V2.1 地图场景持久化第一批（只加不改）。
+INFO  [alembic.runtime.migration] Running upgrade 20261127_0011 -> 20261127_0012, WEB-R1C 0012：V2.1 场景第二批——车位/走廊、原子发布与不可变资产、加载请求与回执（只加不改）。
+INFO  [alembic.runtime.migration] Running upgrade 20261127_0012 -> 20261127_0013, WEB-R2 0013：真实 corp 底图展示层与车辆首页场景绑定（只加不改）。
+INFO  [alembic.runtime.migration] Running upgrade 20261127_0013 -> 20261203_0014, WEB-FIRST G3 0014：V2.1 场景巡检计划（scene_patrol_plans，只加不改）。
+MIGRATION_CASE=PASS database=firebot_rev8_48ae2e80 from=20260902_0008
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 20260810_0001, Frozen initial Firebot V2 baseline schema.
+INFO  [alembic.runtime.migration] Running upgrade 20260810_0001 -> 20260811_0002, integration-ready boot sessions and real monthly partitions
+INFO  [alembic.runtime.migration] Running upgrade 20260811_0002 -> 20260812_0003, Frozen industrial operations, patrol and compatibility schema.
+INFO  [alembic.runtime.migration] Running upgrade 20260812_0003 -> 20260813_0004, pre-real-vehicle readiness, deterministic stop and report assets
+INFO  [alembic.runtime.migration] Running upgrade 20260813_0004 -> 20260813_0005, ROS1 source truth and explicit parking-slot preset link
+INFO  [alembic.runtime.migration] Running upgrade 20260813_0005 -> 20260902_0006, Stop operation stationary observation dedup
+INFO  [alembic.runtime.migration] Running upgrade 20260902_0006 -> 20260902_0007, Enrollment token store
+INFO  [alembic.runtime.migration] Running upgrade 20260902_0007 -> 20260902_0008, Fleet assignment + stop evidence boot snapshot
+INFO  [alembic.runtime.migration] Running upgrade 20260902_0008 -> 20261021_0009, 每车唯一控制协议；旧车默认保持 CANONICAL_MQTT，不自动启用 v1。
+INFO  [alembic.runtime.migration] Running upgrade 20261021_0009 -> 20261122_0010, WEB-R1-MIN：账号会话版本、巡检计划草稿/右侧作业、未匹配位置火警。
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade 20261122_0010 -> 20261127_0011, WEB-R1B 0011：V2.1 地图场景持久化第一批（只加不改）。
+INFO  [alembic.runtime.migration] Running upgrade 20261127_0011 -> 20261127_0012, WEB-R1C 0012：V2.1 场景第二批——车位/走廊、原子发布与不可变资产、加载请求与回执（只加不改）。
+INFO  [alembic.runtime.migration] Running upgrade 20261127_0012 -> 20261127_0013, WEB-R2 0013：真实 corp 底图展示层与车辆首页场景绑定（只加不改）。
+INFO  [alembic.runtime.migration] Running upgrade 20261127_0013 -> 20261203_0014, WEB-FIRST G3 0014：V2.1 场景巡检计划（scene_patrol_plans，只加不改）。
+MIGRATION_CASE=PASS database=firebot_rev10_48ae2e80 from=20261122_0010
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 20260810_0001, Frozen initial Firebot V2 baseline schema.
+INFO  [alembic.runtime.migration] Running upgrade 20260810_0001 -> 20260811_0002, integration-ready boot sessions and real monthly partitions
+INFO  [alembic.runtime.migration] Running upgrade 20260811_0002 -> 20260812_0003, Frozen industrial operations, patrol and compatibility schema.
+INFO  [alembic.runtime.migration] Running upgrade 20260812_0003 -> 20260813_0004, pre-real-vehicle readiness, deterministic stop and report assets
+INFO  [alembic.runtime.migration] Running upgrade 20260813_0004 -> 20260813_0005, ROS1 source truth and explicit parking-slot preset link
+INFO  [alembic.runtime.migration] Running upgrade 20260813_0005 -> 20260902_0006, Stop operation stationary observation dedup
+INFO  [alembic.runtime.migration] Running upgrade 20260902_0006 -> 20260902_0007, Enrollment token store
+INFO  [alembic.runtime.migration] Running upgrade 20260902_0007 -> 20260902_0008, Fleet assignment + stop evidence boot snapshot
+INFO  [alembic.runtime.migration] Running upgrade 20260902_0008 -> 20261021_0009, 每车唯一控制协议；旧车默认保持 CANONICAL_MQTT，不自动启用 v1。
+INFO  [alembic.runtime.migration] Running upgrade 20261021_0009 -> 20261122_0010, WEB-R1-MIN：账号会话版本、巡检计划草稿/右侧作业、未匹配位置火警。
+INFO  [alembic.runtime.migration] Running upgrade 20261122_0010 -> 20261127_0011, WEB-R1B 0011：V2.1 地图场景持久化第一批（只加不改）。
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade 20261127_0011 -> 20261127_0012, WEB-R1C 0012：V2.1 场景第二批——车位/走廊、原子发布与不可变资产、加载请求与回执（只加不改）。
+INFO  [alembic.runtime.migration] Running upgrade 20261127_0012 -> 20261127_0013, WEB-R2 0013：真实 corp 底图展示层与车辆首页场景绑定（只加不改）。
+INFO  [alembic.runtime.migration] Running upgrade 20261127_0013 -> 20261203_0014, WEB-FIRST G3 0014：V2.1 场景巡检计划（scene_patrol_plans，只加不改）。
+MIGRATION_CASE=PASS database=firebot_rev11_48ae2e80 from=20261127_0011
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 20260810_0001, Frozen initial Firebot V2 baseline schema.
+INFO  [alembic.runtime.migration] Running upgrade 20260810_0001 -> 20260811_0002, integration-ready boot sessions and real monthly partitions
+INFO  [alembic.runtime.migration] Running upgrade 20260811_0002 -> 20260812_0003, Frozen industrial operations, patrol and compatibility schema.
+INFO  [alembic.runtime.migration] Running upgrade 20260812_0003 -> 20260813_0004, pre-real-vehicle readiness, deterministic stop and report assets
+INFO  [alembic.runtime.migration] Running upgrade 20260813_0004 -> 20260813_0005, ROS1 source truth and explicit parking-slot preset link
+INFO  [alembic.runtime.migration] Running upgrade 20260813_0005 -> 20260902_0006, Stop operation stationary observation dedup
+INFO  [alembic.runtime.migration] Running upgrade 20260902_0006 -> 20260902_0007, Enrollment token store
+INFO  [alembic.runtime.migration] Running upgrade 20260902_0007 -> 20260902_0008, Fleet assignment + stop evidence boot snapshot
+INFO  [alembic.runtime.migration] Running upgrade 20260902_0008 -> 20261021_0009, 每车唯一控制协议；旧车默认保持 CANONICAL_MQTT，不自动启用 v1。
+INFO  [alembic.runtime.migration] Running upgrade 20261021_0009 -> 20261122_0010, WEB-R1-MIN：账号会话版本、巡检计划草稿/右侧作业、未匹配位置火警。
+INFO  [alembic.runtime.migration] Running upgrade 20261122_0010 -> 20261127_0011, WEB-R1B 0011：V2.1 地图场景持久化第一批（只加不改）。
+INFO  [alembic.runtime.migration] Running upgrade 20261127_0011 -> 20261127_0012, WEB-R1C 0012：V2.1 场景第二批——车位/走廊、原子发布与不可变资产、加载请求与回执（只加不改）。
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade 20261127_0012 -> 20261127_0013, WEB-R2 0013：真实 corp 底图展示层与车辆首页场景绑定（只加不改）。
+INFO  [alembic.runtime.migration] Running upgrade 20261127_0013 -> 20261203_0014, WEB-FIRST G3 0014：V2.1 场景巡检计划（scene_patrol_plans，只加不改）。
+MIGRATION_CASE=PASS database=firebot_rev12_48ae2e80 from=20261127_0012
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 20260810_0001, Frozen initial Firebot V2 baseline schema.
+INFO  [alembic.runtime.migration] Running upgrade 20260810_0001 -> 20260811_0002, integration-ready boot sessions and real monthly partitions
+INFO  [alembic.runtime.migration] Running upgrade 20260811_0002 -> 20260812_0003, Frozen industrial operations, patrol and compatibility schema.
+INFO  [alembic.runtime.migration] Running upgrade 20260812_0003 -> 20260813_0004, pre-real-vehicle readiness, deterministic stop and report assets
+INFO  [alembic.runtime.migration] Running upgrade 20260813_0004 -> 20260813_0005, ROS1 source truth and explicit parking-slot preset link
+INFO  [alembic.runtime.migration] Running upgrade 20260813_0005 -> 20260902_0006, Stop operation stationary observation dedup
+INFO  [alembic.runtime.migration] Running upgrade 20260902_0006 -> 20260902_0007, Enrollment token store
+INFO  [alembic.runtime.migration] Running upgrade 20260902_0007 -> 20260902_0008, Fleet assignment + stop evidence boot snapshot
+INFO  [alembic.runtime.migration] Running upgrade 20260902_0008 -> 20261021_0009, 每车唯一控制协议；旧车默认保持 CANONICAL_MQTT，不自动启用 v1。
+INFO  [alembic.runtime.migration] Running upgrade 20261021_0009 -> 20261122_0010, WEB-R1-MIN：账号会话版本、巡检计划草稿/右侧作业、未匹配位置火警。
+INFO  [alembic.runtime.migration] Running upgrade 20261122_0010 -> 20261127_0011, WEB-R1B 0011：V2.1 地图场景持久化第一批（只加不改）。
+INFO  [alembic.runtime.migration] Running upgrade 20261127_0011 -> 20261127_0012, WEB-R1C 0012：V2.1 场景第二批——车位/走廊、原子发布与不可变资产、加载请求与回执（只加不改）。
+INFO  [alembic.runtime.migration] Running upgrade 20261127_0012 -> 20261127_0013, WEB-R2 0013：真实 corp 底图展示层与车辆首页场景绑定（只加不改）。
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade 20261127_0013 -> 20261203_0014, WEB-FIRST G3 0014：V2.1 场景巡检计划（scene_patrol_plans，只加不改）。
+MIGRATION_CASE=PASS database=firebot_rev13_48ae2e80 from=20261127_0013
+=== EXIT 0 : python scripts/test_migration_matrix.py
+=== STEP: alembic upgrade head
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 20260810_0001, Frozen initial Firebot V2 baseline schema.
+INFO  [alembic.runtime.migration] Running upgrade 20260810_0001 -> 20260811_0002, integration-ready boot sessions and real monthly partitions
+INFO  [alembic.runtime.migration] Running upgrade 20260811_0002 -> 20260812_0003, Frozen industrial operations, patrol and compatibility schema.
+INFO  [alembic.runtime.migration] Running upgrade 20260812_0003 -> 20260813_0004, pre-real-vehicle readiness, deterministic stop and report assets
+INFO  [alembic.runtime.migration] Running upgrade 20260813_0004 -> 20260813_0005, ROS1 source truth and explicit parking-slot preset link
+INFO  [alembic.runtime.migration] Running upgrade 20260813_0005 -> 20260902_0006, Stop operation stationary observation dedup
+INFO  [alembic.runtime.migration] Running upgrade 20260902_0006 -> 20260902_0007, Enrollment token store
+INFO  [alembic.runtime.migration] Running upgrade 20260902_0007 -> 20260902_0008, Fleet assignment + stop evidence boot snapshot
+INFO  [alembic.runtime.migration] Running upgrade 20260902_0008 -> 20261021_0009, 每车唯一控制协议；旧车默认保持 CANONICAL_MQTT，不自动启用 v1。
+INFO  [alembic.runtime.migration] Running upgrade 20261021_0009 -> 20261122_0010, WEB-R1-MIN：账号会话版本、巡检计划草稿/右侧作业、未匹配位置火警。
+INFO  [alembic.runtime.migration] Running upgrade 20261122_0010 -> 20261127_0011, WEB-R1B 0011：V2.1 地图场景持久化第一批（只加不改）。
+INFO  [alembic.runtime.migration] Running upgrade 20261127_0011 -> 20261127_0012, WEB-R1C 0012：V2.1 场景第二批——车位/走廊、原子发布与不可变资产、加载请求与回执（只加不改）。
+INFO  [alembic.runtime.migration] Running upgrade 20261127_0012 -> 20261127_0013, WEB-R2 0013：真实 corp 底图展示层与车辆首页场景绑定（只加不改）。
+INFO  [alembic.runtime.migration] Running upgrade 20261127_0013 -> 20261203_0014, WEB-FIRST G3 0014：V2.1 场景巡检计划（scene_patrol_plans，只加不改）。
+=== EXIT 0 : alembic upgrade head
+=== STEP: python -m app.db.seed
+seed completed: roles, bootstrap admin, DEMO_PARKING, parking_v1, R001, R002
+=== EXIT 0 : python -m app.db.seed
+=== STEP: python -m pytest apps/api/tests services/protocol-tester/tests scripts/test_secret_redaction.py deploy/u-dao/r001-independent/tests -p no:cacheprovider --maxfail=1000 -q
+........................................................................ [  7%]
+.s...................................................................... [ 14%]
+........................................................................ [ 21%]
+........................................................................ [ 28%]
+........................................................................ [ 35%]
+........................................................................ [ 42%]
+........................................................................ [ 49%]
+....s................................................................... [ 56%]
+........................................................................ [ 64%]
+........................................................................ [ 71%]
+........................................................................ [ 78%]
+........................................................................ [ 85%]
+........................................................................ [ 92%]
+........................................................................ [ 99%]
+...s                                                                     [100%]
+=== EXIT 0 : python -m pytest apps/api/tests services/protocol-tester/tests scripts/test_secret_redaction.py deploy/u-dao/r001-independent/tests -p no:cacheprovider --maxfail=1000 -q
+=== STEP: alembic downgrade base
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running downgrade 20261203_0014 -> 20261127_0013, WEB-FIRST G3 0014：V2.1 场景巡检计划（scene_patrol_plans，只加不改）。
+INFO  [alembic.runtime.migration] Running downgrade 20261127_0013 -> 20261127_0012, WEB-R2 0013：真实 corp 底图展示层与车辆首页场景绑定（只加不改）。
+INFO  [alembic.runtime.migration] Running downgrade 20261127_0012 -> 20261127_0011, WEB-R1C 0012：V2.1 场景第二批——车位/走廊、原子发布与不可变资产、加载请求与回执（只加不改）。
+INFO  [alembic.runtime.migration] Running downgrade 20261127_0011 -> 20261122_0010, WEB-R1B 0011：V2.1 地图场景持久化第一批（只加不改）。
+INFO  [alembic.runtime.migration] Running downgrade 20261122_0010 -> 20261021_0009, WEB-R1-MIN：账号会话版本、巡检计划草稿/右侧作业、未匹配位置火警。
+INFO  [alembic.runtime.migration] Running downgrade 20261021_0009 -> 20260902_0008, 每车唯一控制协议；旧车默认保持 CANONICAL_MQTT，不自动启用 v1。
+INFO  [alembic.runtime.migration] Running downgrade 20260902_0008 -> 20260902_0007, Fleet assignment + stop evidence boot snapshot
+INFO  [alembic.runtime.migration] Running downgrade 20260902_0007 -> 20260902_0006, Enrollment token store
+INFO  [alembic.runtime.migration] Running downgrade 20260902_0006 -> 20260813_0005, Stop operation stationary observation dedup
+INFO  [alembic.runtime.migration] Running downgrade 20260813_0005 -> 20260813_0004, ROS1 source truth and explicit parking-slot preset link
+INFO  [alembic.runtime.migration] Running downgrade 20260813_0004 -> 20260812_0003, pre-real-vehicle readiness, deterministic stop and report assets
+INFO  [alembic.runtime.migration] Running downgrade 20260812_0003 -> 20260811_0002, Frozen industrial operations, patrol and compatibility schema.
+INFO  [alembic.runtime.migration] Running downgrade 20260811_0002 -> 20260810_0001, integration-ready boot sessions and real monthly partitions
+INFO  [alembic.runtime.migration] Running downgrade 20260810_0001 -> , Frozen initial Firebot V2 baseline schema.
+=== EXIT 0 : alembic downgrade base
+=== STEP: alembic upgrade head
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 20260810_0001, Frozen initial Firebot V2 baseline schema.
+INFO  [alembic.runtime.migration] Running upgrade 20260810_0001 -> 20260811_0002, integration-ready boot sessions and real monthly partitions
+INFO  [alembic.runtime.migration] Running upgrade 20260811_0002 -> 20260812_0003, Frozen industrial operations, patrol and compatibility schema.
+INFO  [alembic.runtime.migration] Running upgrade 20260812_0003 -> 20260813_0004, pre-real-vehicle readiness, deterministic stop and report assets
+INFO  [alembic.runtime.migration] Running upgrade 20260813_0004 -> 20260813_0005, ROS1 source truth and explicit parking-slot preset link
+INFO  [alembic.runtime.migration] Running upgrade 20260813_0005 -> 20260902_0006, Stop operation stationary observation dedup
+INFO  [alembic.runtime.migration] Running upgrade 20260902_0006 -> 20260902_0007, Enrollment token store
+INFO  [alembic.runtime.migration] Running upgrade 20260902_0007 -> 20260902_0008, Fleet assignment + stop evidence boot snapshot
+INFO  [alembic.runtime.migration] Running upgrade 20260902_0008 -> 20261021_0009, 每车唯一控制协议；旧车默认保持 CANONICAL_MQTT，不自动启用 v1。
+INFO  [alembic.runtime.migration] Running upgrade 20261021_0009 -> 20261122_0010, WEB-R1-MIN：账号会话版本、巡检计划草稿/右侧作业、未匹配位置火警。
+INFO  [alembic.runtime.migration] Running upgrade 20261122_0010 -> 20261127_0011, WEB-R1B 0011：V2.1 地图场景持久化第一批（只加不改）。
+INFO  [alembic.runtime.migration] Running upgrade 20261127_0011 -> 20261127_0012, WEB-R1C 0012：V2.1 场景第二批——车位/走廊、原子发布与不可变资产、加载请求与回执（只加不改）。
+INFO  [alembic.runtime.migration] Running upgrade 20261127_0012 -> 20261127_0013, WEB-R2 0013：真实 corp 底图展示层与车辆首页场景绑定（只加不改）。
+INFO  [alembic.runtime.migration] Running upgrade 20261127_0013 -> 20261203_0014, WEB-FIRST G3 0014：V2.1 场景巡检计划（scene_patrol_plans，只加不改）。
+=== EXIT 0 : alembic upgrade head
+=== STEP: python -m app.db.seed
+seed completed: roles, bootstrap admin, DEMO_PARKING, parking_v1, R001, R002
+=== EXIT 0 : python -m app.db.seed
