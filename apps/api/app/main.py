@@ -35,6 +35,7 @@ from app.modules.operations.router import router as operations_router
 from app.modules.plans.router import router as plans_router
 from app.modules.reports.router import router as reports_router
 from app.modules.robots.router import router as robots_router
+from app.modules.scene_plans.router import router as scene_plans_router
 from app.modules.scenes.console import router as scene_console_router
 from app.modules.scenes.missions import router as scene_missions_router
 from app.modules.scenes.operation import router as scene_operation_router
@@ -144,6 +145,7 @@ for router in (
     reports_router,
     enrollment_router,
     plans_router,
+    scene_plans_router,
 ):
     app.include_router(router)
 

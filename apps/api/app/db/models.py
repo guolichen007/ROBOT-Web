@@ -812,6 +812,43 @@ class PatrolScheduleOccurrence(Base):
     )
 
 
+class ScenePatrolPlan(Base):
+    """WEB-FIRST G3（0014）：V2.1 场景巡检计划——独立于旧版 PatrolPlan。
+
+    只引用 PUBLISHED 场景并冻结身份（scene_digest / nav_map_checksum / 路线快照）；
+    execution_mode 恒 PREVIEW_ONLY（DB CHECK），没有执行状态、调度器或任务关联。
+    """
+
+    __tablename__ = "scene_patrol_plans"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_str)
+    plan_code: Mapped[str] = mapped_column(String(64), unique=True)
+    name: Mapped[str] = mapped_column(String(128))
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    site_id: Mapped[str] = mapped_column(String(36), ForeignKey("sites.id"), index=True)
+    robot_id: Mapped[str] = mapped_column(String(36), ForeignKey("robots.id"), index=True)
+    scene_id: Mapped[str] = mapped_column(String(36), ForeignKey("map_versions.id"), index=True)
+    scene_version: Mapped[int] = mapped_column(Integer)
+    scene_digest: Mapped[str] = mapped_column(String(64))
+    nav_map_code: Mapped[str] = mapped_column(String(64))
+    nav_map_checksum: Mapped[str] = mapped_column(String(128))
+    route_id: Mapped[str] = mapped_column(String(36))
+    route_code_snapshot: Mapped[str] = mapped_column(String(64))
+    route_snapshot_json: Mapped[dict[str, Any]] = mapped_column(JsonType)
+    waypoint_actions_json: Mapped[list[dict[str, Any]]] = mapped_column(JsonType)
+    schedule_json: Mapped[dict[str, Any]] = mapped_column(JsonType)
+    status: Mapped[str] = mapped_column(String(16), default="DRAFT", server_default="DRAFT")
+    execution_mode: Mapped[str] = mapped_column(
+        String(24), default="PREVIEW_ONLY", server_default="PREVIEW_ONLY"
+    )
+    revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    created_by: Mapped[str] = mapped_column(String(36), ForeignKey("users.id"))
+    updated_by: Mapped[str] = mapped_column(String(36), ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
 class Task(Base):
     __tablename__ = "tasks"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_str)
