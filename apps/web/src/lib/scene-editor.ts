@@ -269,6 +269,8 @@ function checkCode(code: string): void {
 }
 
 const MAX_HISTORY = 200
+/** 与服务端 PointIn 上限一致（xy ≤ 2 m，yaw ≤ π） */
+const TOLERANCE_LIMIT = { xy_tolerance_m: 2, yaw_tolerance_rad: Math.PI } as const
 
 export class SceneEditor {
   private state: SceneState
@@ -363,9 +365,14 @@ export class SceneEditor {
   /** Drag (x/y), rotate (yaw) or precise input — one undo step each call. */
   updatePoint(
     id: string,
-    patch: Partial<
-      Pick<ScenePoint, 'code' | 'kind' | 'parking_slot_code' | 'xy_tolerance_m' | 'yaw_tolerance_rad'>
-    > & { x?: number; y?: number; yaw?: number },
+    patch: Partial<Pick<ScenePoint, 'code' | 'kind' | 'parking_slot_code'>> & {
+      x?: number
+      y?: number
+      yaw?: number
+      /** null 清除容差（回到服务器默认）；数值须 >0 且不超过服务端上限 */
+      xy_tolerance_m?: number | null
+      yaw_tolerance_rad?: number | null
+    },
   ): void {
     if (patch.code !== undefined) checkCode(patch.code)
     this.mutate((s) => {
@@ -386,9 +393,33 @@ export class SceneEditor {
       for (const key of ['xy_tolerance_m', 'yaw_tolerance_rad'] as const) {
         const v = patch[key]
         if (v === undefined) continue
-        if (!Number.isFinite(v) || v <= 0) throw new SceneEditError('TOLERANCE_INVALID', key)
+        if (v === null) {
+          delete p[key]
+          continue
+        }
+        if (!Number.isFinite(v) || v <= 0 || v > TOLERANCE_LIMIT[key])
+          throw new SceneEditError('TOLERANCE_INVALID', key)
         p[key] = v
       }
+    })
+  }
+
+  /**
+   * WEB-FIRST G1：恢复本地未保存备份（刷新/保存失败后不丢修改）。只替换点位/车位/路线/走廊，
+   * 场景身份与导航地图身份必须与当前服务器版本一致，否则拒绝（不把旧地图上的编辑套到新地图）。
+   * 一次撤销可回到恢复前。
+   */
+  replaceContent(
+    next: Pick<SceneState, 'scene_id' | 'nav_map' | 'points' | 'parking_slots' | 'routes' | 'corridors'>,
+  ): void {
+    if (next.scene_id !== this.state.scene_id) throw new SceneEditError('SCENE_ID_MISMATCH', next.scene_id)
+    if (next.nav_map.image_sha256 !== this.state.nav_map.image_sha256)
+      throw new SceneEditError('NAV_MAP_IDENTITY_MISMATCH', next.nav_map.image_sha256)
+    this.mutate((s) => {
+      s.points = structuredClone(next.points)
+      s.parking_slots = structuredClone(next.parking_slots)
+      s.routes = structuredClone(next.routes)
+      s.corridors = structuredClone(next.corridors)
     })
   }
 
@@ -656,6 +687,66 @@ export class SceneEditor {
     })
   }
 
+  /** WEB-FIRST G1：解除路线与走廊的关联（走廊本身保留）。 */
+  unlinkCorridor(routeId: string, corridorId: string): void {
+    this.mutate((s) => {
+      const r = this.route(s, routeId)
+      if (!r.corridor_refs.includes(corridorId))
+        throw new SceneEditError('ROUTE_CORRIDOR_NOT_LINKED', corridorId)
+      r.corridor_refs = r.corridor_refs.filter((id) => id !== corridorId)
+    })
+  }
+
+  /**
+   * WEB-FIRST G1：删除整条路线（一次撤销可恢复）。路线点位保留（点位可能被其他路线引用）；
+   * 服务器写入以整份草稿 PUT 为准（DELETE /routes/{id} 同语义，均受 expected_revision 保护）。
+   */
+  deleteRoute(routeId: string): void {
+    this.mutate((s) => {
+      const before = s.routes.length
+      s.routes = s.routes.filter((r) => r.route_id !== routeId)
+      if (s.routes.length === before) throw new SceneEditError('ROUTE_NOT_FOUND', routeId)
+    })
+  }
+
+  /**
+   * WEB-FIRST G1：复制路线——新 route_id（稳定 UID 不复用）、指定新编号，
+   * 航点顺序 / 停靠属性 / 闭合 / 走廊关联原样复制。
+   */
+  copyRoute(routeId: string, code: string): string {
+    checkCode(code)
+    const id = newUuid()
+    this.mutate((s) => {
+      const src = this.route(s, routeId)
+      if (s.routes.some((r) => r.code === code)) throw new SceneEditError('DUPLICATE_ROUTE_CODE', code)
+      s.routes.push({
+        route_id: id,
+        code,
+        point_refs: [...src.point_refs],
+        arrivals: [...src.arrivals],
+        closed: src.closed,
+        corridor_refs: [...src.corridor_refs],
+      })
+    })
+    return id
+  }
+
+  /** WEB-FIRST G1：在路线指定位置插入航点（默认 PASS_THROUGH；末尾插入为 STOP）。 */
+  insertRouteRef(routeId: string, index: number, pointId: string): void {
+    this.mutate((s) => {
+      const r = this.route(s, routeId)
+      if (!s.points.some((p) => p.point_id === pointId))
+        throw new SceneEditError('ROUTE_POINT_REF_MISSING', pointId)
+      if (index < 0 || index > r.point_refs.length)
+        throw new SceneEditError('ROUTE_INDEX_OUT_OF_RANGE', String(index))
+      if (r.point_refs[index - 1] === pointId || r.point_refs[index] === pointId)
+        throw new SceneEditError('ROUTE_REPEATED_ADJACENT_POINT', pointId)
+      const atEnd = index === r.point_refs.length
+      r.point_refs.splice(index, 0, pointId)
+      r.arrivals.splice(index, 0, atEnd ? 'STOP' : 'PASS_THROUGH')
+    })
+  }
+
   private route(s: SceneState, id: string): Route {
     const r = s.routes.find((x) => x.route_id === id)
     if (!r) throw new SceneEditError('ROUTE_NOT_FOUND', id)
@@ -678,6 +769,79 @@ export class SceneEditor {
       s.corridors.push({ corridor_id: id, code, kind: 'RIGHT_LANE', centerline: line, width_m: widthM })
     })
     return id
+  }
+
+  /**
+   * WEB-FIRST G1：走廊编辑——编号 / 宽度 / 中心线（整体替换）一次撤销一步。
+   * 宽度范围与服务端一致（0.5–10 m）；中心线 ≥2 点、相邻点不重合、坐标合法。
+   * 中心线顺序即通行方向（右车道在行进方向右侧），反向需显式 reverseCorridor。
+   */
+  updateCorridor(id: string, patch: { code?: string; width_m?: number; centerline?: XY[] }): void {
+    if (patch.code !== undefined) checkCode(patch.code)
+    if (patch.width_m !== undefined && !(patch.width_m >= 0.5 && patch.width_m <= 10))
+      throw new SceneEditError('CORRIDOR_WIDTH_OUT_OF_RANGE', String(patch.width_m))
+    const line = patch.centerline?.map((v) => {
+      const p = makePose(v.x, v.y, 0)
+      return { x: p.x, y: p.y }
+    })
+    if (line) {
+      if (line.length < 2) throw new SceneEditError('CORRIDOR_TOO_SHORT')
+      for (let i = 1; i < line.length; i++) {
+        if (Math.hypot(line[i].x - line[i - 1].x, line[i].y - line[i - 1].y) <= 1e-6)
+          throw new SceneEditError('CORRIDOR_DUPLICATE_VERTEX', String(i))
+      }
+    }
+    this.mutate((s) => {
+      const c = s.corridors.find((x) => x.corridor_id === id)
+      if (!c) throw new SceneEditError('CORRIDOR_NOT_FOUND', id)
+      if (patch.code !== undefined && patch.code !== c.code && s.corridors.some((x) => x.code === patch.code))
+        throw new SceneEditError('DUPLICATE_CORRIDOR_CODE', patch.code)
+      if (patch.code !== undefined) c.code = patch.code
+      if (patch.width_m !== undefined) c.width_m = patch.width_m
+      if (line) c.centerline = line
+    })
+  }
+
+  /** WEB-FIRST G1：反转走廊通行方向（中心线顺序反转 → 右车道换到另一侧）。 */
+  reverseCorridor(id: string): void {
+    const c = this.state.corridors.find((x) => x.corridor_id === id)
+    if (!c) throw new SceneEditError('CORRIDOR_NOT_FOUND', id)
+    this.updateCorridor(id, { centerline: [...c.centerline].reverse() })
+  }
+
+  /** WEB-FIRST G1：删除走廊；仍被路线引用时拒绝（先解除关联，不静默断引用）。 */
+  deleteCorridor(id: string): void {
+    this.mutate((s) => {
+      const user = s.routes.find((r) => r.corridor_refs.includes(id))
+      if (user) throw new SceneEditError('CORRIDOR_REFERENCED_BY_ROUTE', user.code)
+      const before = s.corridors.length
+      s.corridors = s.corridors.filter((c) => c.corridor_id !== id)
+      if (s.corridors.length === before) throw new SceneEditError('CORRIDOR_NOT_FOUND', id)
+    })
+  }
+
+  // ------------------------------------------------------------------ slot vertices
+  /** WEB-FIRST G1：在 index 后插入顶点（边中点），几何重新严格校验。 */
+  insertSlotVertex(id: string, afterIndex: number): void {
+    const slot = this.state.parking_slots.find((x) => x.slot_id === id)
+    if (!slot) throw new SceneEditError('SLOT_NOT_FOUND', id)
+    if (afterIndex < 0 || afterIndex >= slot.polygon.length)
+      throw new SceneEditError('SLOT_VERTEX_INDEX_OUT_OF_RANGE', String(afterIndex))
+    const a = slot.polygon[afterIndex]
+    const b = slot.polygon[(afterIndex + 1) % slot.polygon.length]
+    const poly = slot.polygon.map((v) => ({ ...v }))
+    poly.splice(afterIndex + 1, 0, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })
+    this.updateSlot(id, { polygon: poly })
+  }
+
+  /** WEB-FIRST G1：删除顶点；少于 3 个顶点 / 产生自交时拒绝（不保存无效多边形）。 */
+  removeSlotVertex(id: string, index: number): void {
+    const slot = this.state.parking_slots.find((x) => x.slot_id === id)
+    if (!slot) throw new SceneEditError('SLOT_NOT_FOUND', id)
+    if (index < 0 || index >= slot.polygon.length)
+      throw new SceneEditError('SLOT_VERTEX_INDEX_OUT_OF_RANGE', String(index))
+    if (slot.polygon.length <= 3) throw new SceneEditError('POLYGON_TOO_FEW_VERTICES', `${slot.code}:3`)
+    this.updateSlot(id, { polygon: slot.polygon.filter((_, i) => i !== index) })
   }
 
   // ------------------------------------------------------------------ preview & validation

@@ -15,6 +15,13 @@
         >
       </div>
       <div class="se-actions">
+        <label class="se-meta se-site" data-testid="se-site-field"
+          >导入站点
+          <select v-model="importSiteId" data-testid="se-import-site" aria-label="导入站点">
+            <option value="">{{ sites.length > 1 ? '请选择站点（多站点必选）' : '请选择站点' }}</option>
+            <option v-for="s in sites" :key="s.id" :value="s.id">{{ s.code }} · {{ s.name }}</option>
+          </select>
+        </label>
         <label class="se-file">
           导入 YAML + PGM/PNG
           <input
@@ -50,13 +57,27 @@
           {{ saving ? '保存中…' : '保存草稿' }}
         </button>
         <button
-          v-if="editor && sceneId && editor.scene.status !== 'DRAFT'"
+          v-if="editor && sceneId"
           type="button"
-          :disabled="busy"
+          :disabled="busy || (editor.scene.status === 'DRAFT' && editor.dirty)"
+          :title="
+            editor.scene.status === 'DRAFT' && editor.dirty
+              ? '请先保存草稿：复制以服务器已保存版本为源'
+              : '复制为独立新草稿（源版本保持不变，点位/路线 UID 保留）'
+          "
           data-testid="se-new-draft"
           @click="copyToDraft"
         >
           复制为新草稿
+        </button>
+        <button
+          v-if="editor && sceneId"
+          type="button"
+          :class="{ active: compareOpen }"
+          data-testid="se-compare-toggle"
+          @click="toggleCompare"
+        >
+          版本比较
         </button>
         <button
           v-if="editor && sceneId && editor.scene.status === 'PUBLISHED'"
@@ -100,6 +121,15 @@
       >
         ×
       </button>
+    </p>
+
+    <p v-if="backupOffer" class="se-error level-warning" role="status" data-testid="se-backup-offer">
+      <span
+        >发现本机未保存修改备份（{{ new Date(backupOffer.saved_at).toLocaleString() }}，基于 rev
+        {{ backupOffer.base_revision }}）。</span
+      >
+      <button type="button" data-testid="se-backup-restore" @click="restoreBackup">恢复</button>
+      <button type="button" data-testid="se-backup-discard" @click="discardBackup">丢弃</button>
     </p>
 
     <section v-if="!editor" class="se-list" data-testid="se-scene-list">
@@ -183,13 +213,43 @@
             >
               由巡检点生成
             </button>
+            <button
+              type="button"
+              :class="{ active: routeBuild !== null }"
+              :disabled="editor.scene.status !== 'DRAFT'"
+              data-testid="se-route-build"
+              @click="toggleRouteBuild"
+            >
+              {{ routeBuild !== null ? '取消选点' : '选点新建' }}
+            </button>
           </div>
-          <div v-for="r in editor.scene.routes" :key="r.route_id" class="se-item static">
+          <div v-if="routeBuild !== null" class="se-route-build" data-testid="se-route-build-panel">
+            <p class="se-meta">依次点击地图上的点位加入新路线（≥2 点；末点自动停靠）：</p>
+            <p class="num" data-testid="se-route-build-list">
+              {{ routeBuild.map((id) => pointCode(id)).join(' → ') || '（尚未选点）' }}
+            </p>
+            <button
+              type="button"
+              :disabled="routeBuild.length < 2"
+              data-testid="se-route-build-done"
+              @click="finishRouteBuild"
+            >
+              完成新建
+            </button>
+          </div>
+          <div
+            v-for="r in editor.scene.routes"
+            :key="r.route_id"
+            class="se-item static"
+            :class="{ selected: r.route_id === selectedRouteId }"
+            :data-testid="`se-route-item-${r.code}`"
+          >
             <input
               class="se-route-code"
               :value="r.code"
               :data-testid="`se-route-name-${r.code}`"
               aria-label="路线名称"
+              @focus="selectedRouteId = r.route_id"
               @change="
                 act(() => editor!.renameRoute(r.route_id, ($event.target as HTMLInputElement).value.trim()))
               "
@@ -211,6 +271,15 @@
             <button
               type="button"
               class="link"
+              :data-testid="`se-route-preview-${r.code}`"
+              :aria-pressed="r.route_id === selectedRouteId"
+              @click="selectedRouteId = selectedRouteId === r.route_id ? null : r.route_id"
+            >
+              预览
+            </button>
+            <button
+              type="button"
+              class="link"
               :data-testid="`se-reverse-${r.code}`"
               @click="reverseWithNotice(r.route_id)"
             >
@@ -225,9 +294,61 @@
             >
               追加选中点
             </button>
+            <button
+              type="button"
+              class="link"
+              :data-testid="`se-route-copy-${r.code}`"
+              @click="copyRoute(r.route_id)"
+            >
+              复制
+            </button>
+            <button
+              type="button"
+              class="link danger-link"
+              :data-testid="`se-route-delete-${r.code}`"
+              @click="routeDeleteId = r.route_id"
+            >
+              删除路线
+            </button>
+            <div
+              v-if="routeDeleteId === r.route_id"
+              class="se-confirm"
+              role="alertdialog"
+              :aria-label="`确认删除路线 ${r.code}`"
+              :data-testid="`se-route-delete-confirm-${r.code}`"
+            >
+              <span
+                >确认删除整条路线 {{ r.code }}？（{{
+                  r.point_refs.length
+                }}
+                个航点；点位本身保留，可撤销）</span
+              >
+              <button
+                type="button"
+                class="danger"
+                data-testid="se-route-delete-yes"
+                @click="deleteRoute(r.route_id)"
+              >
+                确认删除
+              </button>
+              <button type="button" data-testid="se-route-delete-no" @click="routeDeleteId = null">
+                取消
+              </button>
+            </div>
             <ol class="se-waypoints" :data-testid="`se-route-${r.code}`">
               <li v-for="(ref, i) in r.point_refs" :key="i">
                 {{ pointCode(ref) }}
+                <button
+                  type="button"
+                  class="link"
+                  :disabled="!selected"
+                  :data-testid="`se-insert-${r.code}-${i}`"
+                  aria-label="在此前插入选中点"
+                  :title="selected ? `在此前插入 ${selected.code}` : '先选中一个点位'"
+                  @click="act(() => editor!.insertRouteRef(r.route_id, i, selected!.point_id))"
+                >
+                  ＋
+                </button>
                 <button
                   type="button"
                   class="link"
@@ -331,10 +452,32 @@
             >
               沿巡检点生成
             </button>
+            <button
+              type="button"
+              :class="{ active: corridorTool }"
+              :disabled="editor.scene.status !== 'DRAFT'"
+              data-testid="se-corridor-tool"
+              @click="toggleCorridorTool"
+            >
+              {{ corridorTool ? '取消绘制' : '绘制中心线' }}
+            </button>
           </div>
-          <div v-for="co in editor.scene.corridors" :key="co.corridor_id" class="se-item static">
-            {{ co.code }} · {{ co.width_m }} m
-          </div>
+          <p v-if="corridorTool" class="se-meta" data-testid="se-corridor-tool-hint">
+            单击画布依次添加中心线顶点（顺序即通行方向，右车道位于行进方向右侧），双击或回车完成（≥2 点），Esc
+            取消
+          </p>
+          <button
+            v-for="co in editor.scene.corridors"
+            :key="co.corridor_id"
+            type="button"
+            class="se-item"
+            :class="{ selected: co.corridor_id === selectedCorridorId }"
+            :data-testid="`se-corridor-item-${co.code}`"
+            @click="selectCorridor(co.corridor_id)"
+          >
+            <span>{{ co.code }}</span>
+            <span class="num">{{ co.width_m }} m · {{ co.centerline.length }} 点</span>
+          </button>
         </div>
         <div class="se-group" data-testid="se-teach">
           <div class="se-group-head"><span>当前位置示教</span></div>
@@ -409,16 +552,45 @@
           @wheel.prevent="onWheel"
         >
           <image
-            v-if="preview"
+            v-if="preview && baseVisible"
             :href="preview"
             :x="imgBox.x"
             :y="imgBox.y"
             :width="imgBox.w"
             :height="imgBox.h"
             :transform="imgBox.t"
+            :opacity="baseOpacity"
             preserveAspectRatio="none"
+            data-testid="se-base-image"
           />
-          <g v-for="r in editor.scene.routes" :key="r.route_id">
+          <g v-if="overlayVisible.corridors" class="se-corridors">
+            <g
+              v-for="co in editor.scene.corridors"
+              :key="co.corridor_id"
+              class="se-corridor-g"
+              :class="{ selected: co.corridor_id === selectedCorridorId }"
+            >
+              <polygon
+                :points="corridorScreenPoints(co.corridor_id)"
+                class="se-corridor"
+                :data-testid="`se-corridor-${co.code}`"
+                @click.stop="selectCorridor(co.corridor_id)"
+              />
+              <polyline :points="polylineScreen(co.centerline)" class="se-corridor-center" />
+            </g>
+            <polyline
+              v-if="corridorDraft.length"
+              :points="polylineScreen(corridorDraft)"
+              class="se-corridor-center draft"
+              data-testid="se-corridor-draft"
+            />
+          </g>
+          <g
+            v-for="r in overlayVisible.routes ? editor.scene.routes : []"
+            :key="r.route_id"
+            :class="{ 'se-route-selected': r.route_id === selectedRouteId }"
+            :data-testid="`se-route-line-${r.code}`"
+          >
             <line
               v-for="(s, i) in editor.routeSegments(r.route_id)"
               :key="i"
@@ -455,7 +627,7 @@
             />
           </g>
           <g
-            v-for="x in editor.scene.parking_slots"
+            v-for="x in overlayVisible.slots ? editor.scene.parking_slots : []"
             :key="x.slot_id"
             class="se-slot-g"
             :class="{ dragging: x.slot_id === slotDragId }"
@@ -508,14 +680,17 @@
             </text>
           </g>
           <g
-            v-for="p in editor.scene.points"
+            v-for="p in overlayVisible.points ? editor.scene.points : []"
             :key="p.point_id"
             :transform="`translate(${scr(posOf(p)).x},${scr(posOf(p)).y})`"
             class="se-point"
-            :class="[p.kind, { selected: p.point_id === selectedId }]"
+            :class="[
+              p.kind,
+              { selected: p.point_id === selectedId, 'in-route-build': routeBuild?.includes(p.point_id) },
+            ]"
             :data-testid="`se-point-${p.code}`"
-            @pointerdown.stop="startDrag(p.point_id)"
-            @click.stop="selectedId = p.point_id"
+            @pointerdown.stop="routeBuild === null && startDrag(p.point_id)"
+            @click.stop="onPointClick(p.point_id)"
           >
             <g :transform="`rotate(${headingDeg(p)})`">
               <circle r="8" />
@@ -548,11 +723,159 @@
           <button type="button" data-testid="se-zoom-in" aria-label="放大" @click="zoomBy(1.25)">＋</button>
           <button type="button" data-testid="se-zoom-out" aria-label="缩小" @click="zoomBy(0.8)">－</button>
           <button type="button" data-testid="se-zoom-reset" aria-label="全图" @click="zoomReset">全图</button>
+          <button
+            type="button"
+            :class="{ active: layerPanelOpen }"
+            :aria-expanded="layerPanelOpen"
+            aria-controls="se-layer-panel"
+            data-testid="se-layer-panel-toggle"
+            @click="layerPanelOpen = !layerPanelOpen"
+          >
+            图层
+          </button>
+        </div>
+        <div v-show="layerPanelOpen" id="se-layer-panel" class="se-layer-panel" data-testid="se-layer-panel">
+          <label class="se-meta"
+            ><input v-model="baseVisible" type="checkbox" data-testid="se-base-visible" />底图（{{
+              baseLabel
+            }}）</label
+          >
+          <label class="se-meta"
+            >透明度
+            <input
+              v-model.number="baseOpacity"
+              type="range"
+              min="0.1"
+              max="1"
+              step="0.05"
+              data-testid="se-base-opacity"
+              aria-label="底图透明度"
+            />
+            <span class="num">{{ Math.round(baseOpacity * 100) }}%</span></label
+          >
+          <label v-for="o in overlayOptions" :key="o.key" class="se-meta"
+            ><input v-model="overlayVisible[o.key]" type="checkbox" :data-testid="`se-overlay-${o.key}`" />{{
+              o.label
+            }}</label
+          >
+          <dl class="se-layer-identity num" data-testid="se-layer-identity">
+            <template v-for="row in layerIdentity" :key="row.kind">
+              <dt>{{ row.label }}</dt>
+              <dd :title="row.sha ?? undefined">{{ row.sha ? `${row.sha.slice(0, 16)}…` : '—' }}</dd>
+            </template>
+            <dt>坐标</dt>
+            <dd>
+              res {{ meta?.resolution }} m/px · origin ({{ meta?.origin.x }}, {{ meta?.origin.y }}, yaw
+              {{ meta?.origin.yaw }}) · 所有图层同一 map→屏幕变换
+            </dd>
+          </dl>
         </div>
       </div>
 
       <aside class="se-inspector" aria-label="属性检查器" data-testid="se-inspector">
-        <template v-if="selectedSlot">
+        <template v-if="selectedCorridor">
+          <h2>走廊 {{ selectedCorridor.code }}</h2>
+          <label
+            >编号<input
+              :value="selectedCorridor.code"
+              data-testid="se-corridor-code"
+              @change="
+                act(() =>
+                  editor!.updateCorridor(selectedCorridor!.corridor_id, {
+                    code: ($event.target as HTMLInputElement).value.trim(),
+                  }),
+                )
+              "
+          /></label>
+          <label
+            >宽度（米，0.5–10）<input
+              type="number"
+              step="0.1"
+              min="0.5"
+              max="10"
+              :value="selectedCorridor.width_m"
+              data-testid="se-corridor-width"
+              @change="commitCorridorWidth($event)"
+          /></label>
+          <p class="se-meta">中心线顺序 = 通行方向；右车道位于行进方向右侧。</p>
+          <div class="se-slot-vertices" data-testid="se-corridor-vertices">
+            <div v-for="(v, i) in selectedCorridor.centerline" :key="i" class="se-slot-vertex-row">
+              <span class="num">C{{ i + 1 }}</span>
+              <input
+                type="number"
+                step="0.01"
+                :value="v.x"
+                :aria-label="`中心线顶点${i + 1} X`"
+                :data-testid="`se-corridor-v${i}-x`"
+                @change="commitCorridorVertex($event, i, 'x')"
+              />
+              <input
+                type="number"
+                step="0.01"
+                :value="v.y"
+                :aria-label="`中心线顶点${i + 1} Y`"
+                :data-testid="`se-corridor-v${i}-y`"
+                @change="commitCorridorVertex($event, i, 'y')"
+              />
+              <button
+                type="button"
+                class="link"
+                :disabled="selectedCorridor.centerline.length <= 2"
+                :aria-label="`删除中心线顶点${i + 1}`"
+                @click="removeCorridorVertex(i)"
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+          <p class="se-meta" data-testid="se-corridor-routes">
+            关联路线：{{
+              editor.scene.routes
+                .filter((r) => r.corridor_refs.includes(selectedCorridor!.corridor_id))
+                .map((r) => r.code)
+                .join('、') || '无'
+            }}
+          </p>
+          <div class="se-tools-line">
+            <select v-model="corridorLinkRoute" data-testid="se-corridor-link-route" aria-label="选择路线">
+              <option value="">选择路线…</option>
+              <option v-for="r in editor.scene.routes" :key="r.route_id" :value="r.route_id">
+                {{ r.code }}
+              </option>
+            </select>
+            <button
+              type="button"
+              :disabled="!corridorLinkRoute"
+              data-testid="se-corridor-link"
+              @click="toggleCorridorLink"
+            >
+              {{ corridorLinked ? '解除关联' : '关联' }}
+            </button>
+          </div>
+          <div class="se-tools-line">
+            <button
+              type="button"
+              data-testid="se-corridor-reverse"
+              @click="act(() => editor!.reverseCorridor(selectedCorridor!.corridor_id))"
+            >
+              反转方向
+            </button>
+            <button
+              type="button"
+              class="danger"
+              data-testid="se-corridor-delete"
+              @click="
+                act(() => {
+                  editor!.deleteCorridor(selectedCorridor!.corridor_id)
+                  selectedCorridorId = null
+                })
+              "
+            >
+              删除走廊
+            </button>
+          </div>
+        </template>
+        <template v-else-if="selectedSlot">
           <h2>车位 {{ selectedSlot.code }}</h2>
           <label
             >编号<input
@@ -638,6 +961,7 @@
                 step="0.01"
                 :value="v.x"
                 :aria-label="`顶点${i + 1} X`"
+                :data-testid="`se-slot-v${i}-x`"
                 @change="
                   act(() => {
                     const poly = selectedSlot!.polygon.map((q, k) =>
@@ -652,6 +976,7 @@
                 step="0.01"
                 :value="v.y"
                 :aria-label="`顶点${i + 1} Y`"
+                :data-testid="`se-slot-v${i}-y`"
                 @change="
                   act(() => {
                     const poly = selectedSlot!.polygon.map((q, k) =>
@@ -661,6 +986,25 @@
                   })
                 "
               />
+              <button
+                type="button"
+                class="link"
+                :aria-label="`在顶点${i + 1}后插入顶点`"
+                :data-testid="`se-slot-v${i}-insert`"
+                @click="act(() => editor!.insertSlotVertex(selectedSlot!.slot_id, i))"
+              >
+                ＋
+              </button>
+              <button
+                type="button"
+                class="link"
+                :disabled="selectedSlot.polygon.length <= 3"
+                :aria-label="`删除顶点${i + 1}`"
+                :data-testid="`se-slot-v${i}-remove`"
+                @click="act(() => editor!.removeSlotVertex(selectedSlot!.slot_id, i))"
+              >
+                ✕
+              </button>
             </div>
           </div>
           <p class="se-meta">
@@ -839,6 +1183,39 @@
             </select></label
           >
           <p class="se-meta">来源：{{ taughtLabel[selected.taught_from ?? 'MANUAL_INPUT'] }} · frame=map</p>
+          <label
+            >位置容差（米，空=默认）<input
+              type="number"
+              step="0.01"
+              min="0.01"
+              max="2"
+              :value="selected.xy_tolerance_m ?? ''"
+              data-testid="se-xy-tol"
+              @change="commitTolerance($event, 'xy_tolerance_m', 1)"
+          /></label>
+          <label
+            >朝向容差（度，空=默认）<input
+              type="number"
+              step="1"
+              min="1"
+              max="180"
+              :value="
+                selected.yaw_tolerance_rad ? ((selected.yaw_tolerance_rad * 180) / Math.PI).toFixed(1) : ''
+              "
+              data-testid="se-yaw-tol"
+              @change="commitTolerance($event, 'yaw_tolerance_rad', Math.PI / 180)"
+          /></label>
+          <p class="se-meta" data-testid="se-point-uid">
+            稳定 UID：{{ selected.point_id }}（改名不改变引用身份）
+          </p>
+          <p class="se-meta" data-testid="se-point-routes">
+            被路线引用：{{
+              editor.scene.routes
+                .filter((r) => r.point_refs.includes(selected!.point_id))
+                .map((r) => r.code)
+                .join('、') || '无'
+            }}
+          </p>
           <p
             class="se-meta"
             data-testid="se-cell-line"
@@ -908,19 +1285,108 @@
           </dl>
           <p class="se-meta">可通行性：待验证（无真实规划证据，不默认通过）</p>
         </template>
-        <div v-if="issues.length" class="se-issues" data-testid="se-issues">
+        <div v-if="publishReport" class="se-issues" data-testid="se-publish-checks">
+          <h3>发布前分级检查</h3>
+          <p
+            v-for="l in publishReport.levels"
+            :key="l.level"
+            class="se-level"
+            :data-level="l.level"
+            :data-status="l.status"
+            :data-testid="`se-check-${l.level}`"
+          >
+            <b>{{ l.order }}. {{ l.label }}</b>
+            <span class="se-level-status">{{ l.status }}</span>
+            <small>{{ l.note }}</small>
+            <small v-for="(f, k) in l.findings" :key="k" class="warn"
+              >{{ issueText(f.code) }} · {{ f.ref }}</small
+            >
+          </p>
+          <p class="se-meta" data-testid="se-check-envelope">
+            右侧作业包络：名义净距 {{ publishReport.operation_envelope.nominal_gap_m.toFixed(1) }} m · 实测
+            null · 最小验证 null · {{ publishReport.operation_envelope.status }}
+          </p>
+          <p class="se-meta warn">几何/拓扑 PASS ≠ 导航 PASS：整车扫掠、规划器可达性与现场验证均未验证。</p>
+        </div>
+        <div v-if="issues.length && !publishReport" class="se-issues" data-testid="se-issues">
           <h3>校验结果</h3>
           <p v-for="(i, k) in issues" :key="k" :class="i.level">{{ issueText(i.code) }} · {{ i.ref }}</p>
         </div>
       </aside>
     </div>
+
+    <section v-if="editor && compareOpen" class="se-compare" data-testid="se-compare" aria-label="版本比较">
+      <header class="se-compare-head">
+        <h2>版本比较</h2>
+        <label class="se-meta"
+          >基准版本
+          <select v-model="compareBaseId" data-testid="se-compare-base" aria-label="基准版本">
+            <option value="">选择基准版本…</option>
+            <option v-for="s in compareCandidates" :key="s.scene_id" :value="s.scene_id">
+              {{ s.map_code }} · {{ s.version }} · {{ s.status }} rev {{ s.revision }}
+            </option>
+          </select></label
+        >
+        <span class="se-meta">→ 当前 {{ editor.scene.nav_map.map_version }}（服务器已保存版本）</span>
+        <button
+          type="button"
+          :disabled="!compareBaseId || comparing"
+          data-testid="se-compare-run"
+          @click="runCompare"
+        >
+          {{ comparing ? '比较中…' : '比较' }}
+        </button>
+      </header>
+      <template v-if="sceneDiff">
+        <p
+          class="se-meta"
+          :class="sceneDiff.same_map_identity ? 'ok' : 'warn'"
+          data-testid="se-compare-identity"
+        >
+          地图身份：{{
+            sceneDiff.same_map_identity ? '一致（导航图/YAML/校验和/展示层/几何参数）' : '不一致'
+          }}
+        </p>
+        <ul v-if="sceneDiff.identity.length" class="se-diff-list">
+          <li v-for="c in sceneDiff.identity" :key="c.field" data-kind="MODIFIED">
+            {{ c.field }}：{{ shortVal(c.before) }} → {{ shortVal(c.after) }}
+          </li>
+        </ul>
+        <p v-if="diffEmpty" class="se-meta ok" data-testid="se-compare-empty">两个版本内容一致</p>
+        <div class="se-diff-grid">
+          <section v-for="g in diffGroups" :key="g.key" :data-testid="`se-diff-${g.key}`">
+            <h3>
+              {{ g.label }}
+              <span class="num"
+                >+{{ sceneDiff.summary[g.key].ADDED }} ~{{ sceneDiff.summary[g.key].MODIFIED }} −{{
+                  sceneDiff.summary[g.key].REMOVED
+                }}</span
+              >
+            </h3>
+            <ul class="se-diff-list">
+              <li
+                v-for="d in sceneDiff[g.key]"
+                :key="d.uid"
+                :data-kind="d.kind"
+                :data-testid="`se-diff-${g.key}-${d.code}`"
+              >
+                <b>{{ diffKindLabel[d.kind] }}</b> {{ d.code }}
+                <small v-for="c in d.changes" :key="c.field">{{ c.field }}</small>
+              </li>
+            </ul>
+          </section>
+        </div>
+      </template>
+    </section>
   </section>
 </template>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, triggerRef, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { api } from '@/lib/api'
+import { compareScenes, isEmptyDiff, type SceneDiff, type DiffKind } from '@/lib/scene-diff'
+import { buildPublishChecks, type PublishCheckReport } from '@/lib/publish-checks'
 import {
   apiErrorCode,
   apiErrorText,
@@ -965,6 +1431,7 @@ import {
   type PointKind,
   type Pose,
   type ScenePoint,
+  type SceneState,
   type XY,
 } from '@/lib/scene-editor'
 import {
@@ -1021,13 +1488,14 @@ function reverseWithNotice(routeId: string): void {
 }
 async function copyToDraft(): Promise<void> {
   if (!sceneId.value || !editor.value) return
+  const sourceStatus = editor.value.scene.status
   const version = `${editor.value.scene.nav_map.map_version}-d${Date.now().toString(36)}`.slice(0, 32)
   busy.value = true
   try {
     const created = await newDraftFrom(sceneId.value, version)
     await openServerScene(created.scene_id)
     await router.replace({ query: { ...route.query, scene: created.scene_id } })
-    error.value = `已复制为新草稿 ${created.version}；原发布版本保持不变`
+    error.value = `已复制为新草稿 ${created.version}；源${sourceStatus === 'DRAFT' ? '草稿' : '发布版本'}保持不变`
   } catch (err) {
     error.value = `复制新草稿被拒绝：${apiErrorText(err)}`
   } finally {
@@ -1062,6 +1530,360 @@ const layerOptions = computed(() => {
 })
 const checksumInput = ref('')
 
+// ---------------------------------------------------------------- WEB-FIRST G1：站点 / 图层 / 路线 / 走廊 / 比较
+interface SiteRow {
+  id: string
+  code: string
+  name: string
+}
+const sites = ref<SiteRow[]>([])
+/** 导入站点：唯一站点时可预选；多站点必须显式选择（绝不默认 sites[0]） */
+const importSiteId = ref('')
+async function loadSites(): Promise<void> {
+  try {
+    sites.value = (await api.get('/sites')).data as SiteRow[]
+  } catch {
+    sites.value = []
+  }
+  if (sites.value.length === 1) importSiteId.value = sites.value[0].id
+  else if (!sites.value.some((s) => s.id === importSiteId.value)) importSiteId.value = ''
+}
+
+// 图层：底图显隐 + 透明度；覆盖层分组显隐。所有图层共用同一 map→屏幕变换（scr）。
+const layerPanelOpen = ref(false)
+const baseVisible = ref(true)
+const baseOpacity = ref(1)
+const overlayVisible = reactive({ points: true, routes: true, slots: true, corridors: true })
+const overlayOptions = [
+  { key: 'points', label: '点位' },
+  { key: 'routes', label: '路线' },
+  { key: 'slots', label: '车位' },
+  { key: 'corridors', label: '走廊' },
+] as const
+const baseLabel = computed(
+  () => layerOptions.value.find((l) => l.kind === baseKind.value)?.label ?? '导航栅格',
+)
+const layerIdentity = computed(() => {
+  const s = currentScene.value
+  const nav = editor.value?.scene.nav_map
+  const layer = (k: 'OPERATIONAL' | 'RAW') => s?.display_layers?.find((l) => l.kind === k)?.sha256 ?? null
+  return [
+    { kind: 'NAV', label: 'NAV 导航图', sha: nav?.image_sha256 ?? null },
+    { kind: 'YAML', label: 'NAV YAML', sha: nav?.yaml_sha256 ?? null },
+    { kind: 'OPERATIONAL', label: 'OPERATIONAL', sha: layer('OPERATIONAL') },
+    { kind: 'RAW', label: 'RAW', sha: layer('RAW') },
+    { kind: 'CHECKSUM', label: '地图校验和', sha: nav?.map_checksum || null },
+  ]
+})
+
+// 路线：选中高亮预览、二次确认删除、复制、选点新建
+const selectedRouteId = ref<string | null>(null)
+const routeDeleteId = ref<string | null>(null)
+const routeBuild = ref<string[] | null>(null)
+function deleteRoute(routeId: string): void {
+  const code = editor.value?.scene.routes.find((r) => r.route_id === routeId)?.code
+  if (
+    act(() => {
+      editor.value!.deleteRoute(routeId)
+      if (selectedRouteId.value === routeId) selectedRouteId.value = null
+    })
+  )
+    error.value = `已删除路线 ${code}（本地草稿；点位保留，可撤销；保存后生效）`
+  routeDeleteId.value = null
+}
+function copyRoute(routeId: string): void {
+  const src = editor.value?.scene.routes.find((r) => r.route_id === routeId)
+  if (!src) return
+  const code = nextFreeCodeFor(
+    editor.value!.scene.routes.map((r) => r.code),
+    `${src.code}-C`.slice(0, 58),
+  )
+  act(() => {
+    selectedRouteId.value = editor.value!.copyRoute(routeId, code)
+  })
+}
+function clearTools(): void {
+  slotTool.value = null
+  drawSlot.value = null
+  polySlotPoints.value = []
+  addKind.value = null
+  corridorTool.value = false
+  corridorDraft.value = []
+  routeBuild.value = null
+}
+function toggleRouteBuild(): void {
+  const on = routeBuild.value === null
+  clearTools()
+  if (on) routeBuild.value = []
+}
+function onPointClick(id: string): void {
+  if (routeBuild.value !== null) {
+    const list = routeBuild.value
+    if (list[list.length - 1] !== id) routeBuild.value = [...list, id]
+    return
+  }
+  selectedId.value = id
+}
+function finishRouteBuild(): void {
+  const refs = routeBuild.value ?? []
+  if (refs.length < 2) return
+  act(() => {
+    selectedRouteId.value = editor.value!.addRoute(
+      nextFreeCodeFor(
+        editor.value!.scene.routes.map((r) => r.code),
+        'R',
+      ),
+      refs,
+    )
+  })
+  routeBuild.value = null
+}
+
+// 走廊：选中编辑、绘制中心线、宽度/顶点/方向/关联
+const selectedCorridorId = ref<string | null>(null)
+const corridorTool = ref(false)
+const corridorDraft = ref<Point[]>([])
+const corridorLinkRoute = ref('')
+let lastCorridorClick = 0
+const selectedCorridor = computed(() =>
+  editor.value?.scene.corridors.find((c) => c.corridor_id === selectedCorridorId.value),
+)
+const corridorLinked = computed(() => {
+  const r = editor.value?.scene.routes.find((x) => x.route_id === corridorLinkRoute.value)
+  return Boolean(r && selectedCorridorId.value && r.corridor_refs.includes(selectedCorridorId.value))
+})
+function selectCorridor(id: string): void {
+  selectedId.value = null
+  selectedSlotId.value = null
+  selectedCorridorId.value = id
+}
+function toggleCorridorTool(): void {
+  const on = !corridorTool.value
+  clearTools()
+  corridorTool.value = on
+}
+function finishCorridor(): void {
+  const pts = corridorDraft.value
+  if (pts.length >= 2) {
+    act(() => {
+      const id = editor.value!.addCorridor(
+        nextFreeCodeFor(
+          editor.value!.scene.corridors.map((c) => c.code),
+          'LANE',
+        ),
+        pts,
+        1.2,
+      )
+      selectCorridor(id)
+    })
+  } else {
+    error.value = `操作被拒绝：CORRIDOR_TOO_SHORT: 中心线至少 2 个点（当前 ${pts.length}），未创建`
+  }
+  corridorTool.value = false
+  corridorDraft.value = []
+}
+function polylineScreen(pts: readonly XY[]): string {
+  return pts.map((v) => `${scr(v).x},${scr(v).y}`).join(' ')
+}
+function corridorScreenPoints(id: string): string {
+  try {
+    return polylineScreen(editor.value!.corridorPolygon(id))
+  } catch {
+    return ''
+  }
+}
+function commitCorridorWidth(e: Event): void {
+  const el = e.target as HTMLInputElement
+  const c = selectedCorridor.value
+  if (!c) return
+  const v = Number(el.value.trim())
+  if (el.value.trim() === '' || !Number.isFinite(v)) {
+    error.value = '操作被拒绝：NON_FINITE_NUMBER: 宽度非法，未修改'
+    el.value = String(c.width_m)
+    return
+  }
+  if (Math.abs(v - c.width_m) < 1e-9) return // 未变化（含拒绝回滚后的失焦 change）：不产生空撤销步、不清提示
+  if (!act(() => editor.value!.updateCorridor(c.corridor_id, { width_m: v }))) el.value = String(c.width_m)
+}
+function commitCorridorVertex(e: Event, index: number, axis: 'x' | 'y'): void {
+  const el = e.target as HTMLInputElement
+  const c = selectedCorridor.value
+  if (!c) return
+  const v = Number(el.value.trim())
+  if (el.value.trim() === '' || !Number.isFinite(v)) {
+    error.value = '操作被拒绝：NON_FINITE_NUMBER: 坐标非法，未修改'
+    el.value = String(c.centerline[index][axis])
+    return
+  }
+  if (Math.abs(v - c.centerline[index][axis]) < 1e-9) return
+  const line = c.centerline.map((p, i) => (i === index ? { ...p, [axis]: v } : { ...p }))
+  if (!act(() => editor.value!.updateCorridor(c.corridor_id, { centerline: line })))
+    el.value = String(c.centerline[index][axis])
+}
+function removeCorridorVertex(index: number): void {
+  const c = selectedCorridor.value
+  if (!c) return
+  act(() =>
+    editor.value!.updateCorridor(c.corridor_id, { centerline: c.centerline.filter((_, i) => i !== index) }),
+  )
+}
+function toggleCorridorLink(): void {
+  const c = selectedCorridor.value
+  const routeId = corridorLinkRoute.value
+  if (!c || !routeId) return
+  act(() =>
+    corridorLinked.value
+      ? editor.value!.unlinkCorridor(routeId, c.corridor_id)
+      : editor.value!.linkCorridor(routeId, c.corridor_id),
+  )
+}
+
+// 点位容差：空 = 清除（服务器默认）；超出服务端上限拒绝
+function commitTolerance(e: Event, key: 'xy_tolerance_m' | 'yaw_tolerance_rad', scale: number): void {
+  const el = e.target as HTMLInputElement
+  const raw = el.value.trim()
+  const p = selected.value
+  if (!p) return
+  const restore = () => {
+    const v = p[key]
+    el.value = v ? (key === 'yaw_tolerance_rad' ? ((v * 180) / Math.PI).toFixed(1) : String(v)) : ''
+  }
+  if (raw === '') {
+    if (p[key] === undefined) return // 无变化：不产生空撤销步、不清除提示
+    if (!act(() => editor.value!.updatePoint(p.point_id, { [key]: null }))) restore()
+    return
+  }
+  const v = Number(raw)
+  if (!Number.isFinite(v)) {
+    error.value = '操作被拒绝：NON_FINITE_NUMBER: 容差非法，未修改'
+    restore()
+    return
+  }
+  // 拒绝后输入框已回滚为模型值；失焦时浏览器会再发一次 change——值未变则忽略
+  if (p[key] !== undefined && Math.abs(v * scale - (p[key] as number)) < 1e-9) return
+  if (!act(() => editor.value!.updatePoint(p.point_id, { [key]: v * scale }))) restore()
+}
+
+// 发布前分级检查结果（runValidate 生成）
+const publishReport = ref<PublishCheckReport | null>(null)
+
+// 版本比较：以稳定 UID 对比两个服务器已保存版本
+const compareOpen = ref(false)
+const compareBaseId = ref('')
+const comparing = ref(false)
+const sceneDiff = shallowRef<SceneDiff | null>(null)
+const diffKindLabel: Record<DiffKind, string> = { ADDED: '新增', MODIFIED: '修改', REMOVED: '删除' }
+const diffGroups = [
+  { key: 'points', label: '点位' },
+  { key: 'routes', label: '路线' },
+  { key: 'parking_slots', label: '车位' },
+  { key: 'corridors', label: '走廊' },
+] as const
+const compareCandidates = computed(() =>
+  scenes.value.filter(
+    (s) => s.scene_id !== sceneId.value && s.map_code === (currentScene.value?.map_code ?? s.map_code),
+  ),
+)
+const diffEmpty = computed(() => (sceneDiff.value ? isEmptyDiff(sceneDiff.value) : false))
+function shortVal(v: unknown): string {
+  if (v == null) return 'null'
+  const text = typeof v === 'string' ? v : JSON.stringify(v)
+  return text.length > 20 ? `${text.slice(0, 16)}…` : text
+}
+async function toggleCompare(): Promise<void> {
+  compareOpen.value = !compareOpen.value
+  if (!compareOpen.value) return
+  try {
+    scenes.value = await listScenes()
+  } catch {
+    /* 列表刷新失败时沿用已有列表 */
+  }
+}
+async function runCompare(): Promise<void> {
+  if (!sceneId.value || !compareBaseId.value) return
+  comparing.value = true
+  try {
+    const [base, target] = await Promise.all([loadScene(compareBaseId.value), loadScene(sceneId.value)])
+    sceneDiff.value = compareScenes(base, target)
+    if (editor.value?.dirty) error.value = '注意：比较的是服务器已保存版本，当前有未保存修改未计入'
+  } catch (err) {
+    error.value = `版本比较失败：${apiErrorText(err)}`
+  } finally {
+    comparing.value = false
+  }
+}
+
+// 本地未保存备份：刷新 / 保存失败后不丢失修改（仅同一服务器 revision 上可恢复）
+interface DraftBackup {
+  scene_id: string
+  base_revision: number
+  saved_at: string
+  nav_image_sha256: string
+  points: ScenePoint[]
+  parking_slots: ParkingSlot[]
+  routes: SceneState['routes']
+  corridors: SceneState['corridors']
+}
+// shallowRef：备份是 localStorage 解析出的普通对象；深 ref 会把数组包成 Proxy，structuredClone 拒绝
+const backupOffer = shallowRef<DraftBackup | null>(null)
+const backupKey = (id: string) => `firebot.scene-editor.backup.${id}`
+function writeBackup(): void {
+  const e = editor.value
+  const id = sceneId.value
+  if (!e || !id || e.scene.status !== 'DRAFT') return
+  try {
+    if (!e.dirty) {
+      localStorage.removeItem(backupKey(id))
+      return
+    }
+    const s = e.scene
+    const data: DraftBackup = {
+      scene_id: id,
+      base_revision: serverRevision.value,
+      saved_at: new Date().toISOString(),
+      nav_image_sha256: s.nav_map.image_sha256,
+      points: structuredClone(s.points) as ScenePoint[],
+      parking_slots: structuredClone(s.parking_slots) as ParkingSlot[],
+      routes: structuredClone(s.routes) as SceneState['routes'],
+      corridors: structuredClone(s.corridors) as SceneState['corridors'],
+    }
+    localStorage.setItem(backupKey(id), JSON.stringify(data))
+  } catch {
+    /* 存储不可用（隐私模式/配额）时不阻断编辑 */
+  }
+}
+function readBackup(id: string): DraftBackup | null {
+  try {
+    const raw = localStorage.getItem(backupKey(id))
+    return raw ? (JSON.parse(raw) as DraftBackup) : null
+  } catch {
+    return null
+  }
+}
+function restoreBackup(): void {
+  const b = backupOffer.value
+  if (!b || !editor.value) return
+  const s = editor.value.scene
+  if (
+    act(() =>
+      editor.value!.replaceContent({
+        scene_id: s.scene_id,
+        nav_map: { ...s.nav_map, image_sha256: b.nav_image_sha256 },
+        points: b.points,
+        parking_slots: b.parking_slots,
+        routes: b.routes,
+        corridors: b.corridors,
+      }),
+    )
+  )
+    error.value = `已恢复本地未保存修改（${new Date(b.saved_at).toLocaleString()}）；请确认后保存草稿`
+  backupOffer.value = null
+}
+function discardBackup(): void {
+  if (sceneId.value) localStorage.removeItem(backupKey(sceneId.value))
+  backupOffer.value = null
+}
+
 const kindLabel: Record<PointKind, string> = {
   INSPECTION: '巡检点',
   FIRE_OPERATION: '消防作业点',
@@ -1072,9 +1894,26 @@ const kindLabel: Record<PointKind, string> = {
 const taughtLabel = { MANUAL_INPUT: '精确输入', MAP_CLICK: '地图放置', VEHICLE_POSE: '当前位置示教' }
 const issueLabel: Record<string, string> = {
   RETURN_HOME_POINT_MISSING: '缺少返航点',
+  RETURN_HOME_POINT_AMBIGUOUS: '返航点不唯一',
   POINT_OUTSIDE_NAV_MAP: '点位超出导航地图范围',
+  POINT_SLOT_REF_MISSING: '点位引用的车位不存在',
   ROUTE_TOO_SHORT: '路线点数不足',
   ROUTE_POINT_REF_MISSING: '路线引用了不存在的点位',
+  ROUTE_FINAL_WAYPOINT_NOT_STOP: '路线末点必须停靠',
+  ROUTE_REPEATED_ADJACENT_POINT: '路线相邻航点重复',
+  ROUTE_CORRIDOR_REF_MISSING: '路线引用了不存在的走廊',
+  ROUTE_ARRIVALS_MISALIGNED: '停靠属性与航点不对齐',
+  CORRIDOR_TOO_SHORT: '走廊中心线点数不足',
+  CORRIDOR_DUPLICATE_VERTEX: '走廊中心线相邻点重合',
+  CORRIDOR_WIDTH_OUT_OF_RANGE: '走廊宽度超出范围',
+  POLYGON_SELF_INTERSECTION: '车位多边形自交',
+  POLYGON_DUPLICATE_VERTEX: '车位多边形顶点重复',
+  POLYGON_ZERO_AREA: '车位面积为零',
+  POLYGON_TOO_FEW_VERTICES: '车位顶点不足',
+  GRID_CENTER_OCCUPIED: '点位中心为占用栅格',
+  GRID_CENTER_OUTSIDE: '点位中心在地图外',
+  GRID_CENTER_UNKNOWN: '点位中心为未知栅格',
+  GRID_CHECK_MISSING: '点位栅格未检查',
   TRAVERSABILITY_PENDING_VERIFICATION: '可通行性待真实规划验证',
   NAV_MAP_IDENTITY_INCOMPLETE: '导航地图身份不完整',
 }
@@ -1558,6 +2397,9 @@ function setSlotTool(tool: 'rect' | 'poly'): void {
   polySlotPoints.value = []
   addKind.value = null
   selectedId.value = null
+  corridorTool.value = false
+  corridorDraft.value = []
+  routeBuild.value = null
 }
 function startSlotDrag(id: string): void {
   if (editor.value?.scene.status !== 'DRAFT') return
@@ -1610,6 +2452,18 @@ function onCanvasClick(e: MouseEvent): void {
     return
   }
   if (!editor.value) return
+  // WEB-FIRST G1：走廊中心线绘制——单击加点，双击完成
+  if (corridorTool.value) {
+    const w = eventWorld(e)
+    const now = Date.now()
+    if (corridorDraft.value.length && now - lastCorridorClick < 400) {
+      finishCorridor()
+      return
+    }
+    lastCorridorClick = now
+    corridorDraft.value = [...corridorDraft.value, { x: round(w.x), y: round(w.y) }]
+    return
+  }
   // W1: polygon slot tool collects vertices on click (finish: double-click / Enter / button)
   if (slotTool.value === 'poly') {
     const w = eventWorld(e)
@@ -1732,6 +2586,14 @@ function addRoute(): void {
 }
 function runValidate(): void {
   issues.value = editor.value?.validate() ?? []
+  publishReport.value = editor.value
+    ? buildPublishChecks(
+        editor.value.scene,
+        issues.value,
+        // 服务器栅格检查只对应「已保存」的版本：有未保存修改时不复用旧结果
+        sceneId.value && !editor.value.dirty && Object.keys(checks.value).length ? checks.value : null,
+      )
+    : null
 }
 function issueText(code: string): string {
   return issueLabel[code] ?? code
@@ -1759,6 +2621,14 @@ async function onImport(e: Event): Promise<void> {
   const files = Array.from((e.target as HTMLInputElement).files ?? [])
   const yamlFile = files.find((f) => /\.ya?ml$/i.test(f.name))
   const imageFile = files.find((f) => /\.(pgm|png)$/i.test(f.name))
+  // WEB-FIRST G1：导入站点必须显式选择（多站点环境绝不默认 sites[0]）
+  if (!sites.value.length) await loadSites()
+  const siteId = importSiteId.value
+  if (!siteId || !sites.value.some((s) => s.id === siteId)) {
+    error.value = '导入被拒绝：SITE_REQUIRED · 请先在「导入站点」中明确选择目标站点'
+    ;(e.target as HTMLInputElement).value = ''
+    return
+  }
   try {
     if (!yamlFile || !imageFile) throw new Error('需同时选择 YAML 与 PGM/PNG 两个文件')
     const yamlBytes = new Uint8Array(await yamlFile.arrayBuffer())
@@ -1810,10 +2680,8 @@ async function onImport(e: Event): Promise<void> {
     selectedId.value = null
     issues.value = []
     // local preview passed -> server validates again and becomes the authority
-    const sites = (await api.get('/sites')).data as { id: string }[]
-    if (!sites.length) throw new Error('没有可用站点')
     const created = await importScene(
-      sites[0].id,
+      siteId,
       mapCode.slice(0, 64) || 'NAV_MAP',
       `d${Date.now().toString(36)}`,
       yamlFile,
@@ -1865,6 +2733,19 @@ async function openServerScene(id: string, localImage?: File): Promise<void> {
   sceneId.value = s.scene_id
   selectedId.value = null
   void refreshChecks()
+  // 本地未保存备份：仅当备份基于当前服务器 revision 且地图身份一致时才提供恢复
+  const b = readBackup(s.scene_id)
+  if (
+    b &&
+    s.status === 'DRAFT' &&
+    b.base_revision === s.revision &&
+    b.nav_image_sha256 === s.nav_map.image_sha256
+  ) {
+    backupOffer.value = b
+  } else {
+    backupOffer.value = null
+    if (b) localStorage.removeItem(backupKey(s.scene_id))
+  }
 }
 
 async function save(): Promise<void> {
@@ -1874,16 +2755,20 @@ async function save(): Promise<void> {
     const saved = await saveScene(sceneId.value, serverRevision.value, editor.value.scene)
     serverRevision.value = saved.revision
     editor.value.markSaved()
+    localStorage.removeItem(backupKey(sceneId.value))
+    publishReport.value = null
     void refreshChecks()
     digest.value = saved.scene_digest ?? null
     error.value = ''
     triggerRef(editor)
   } catch (err) {
     const code = apiErrorCode(err)
+    // 保存失败不丢修改：编辑器状态原样保留 + 本地备份（刷新后可恢复）
+    writeBackup()
     error.value =
       code === 'REVISION_CONFLICT'
-        ? '保存被拒绝：REVISION_CONFLICT · 场景已被他人修改，本地修改未覆盖服务器；请重新加载后再编辑'
-        : `保存被拒绝：${code || (err as Error).message}`
+        ? '保存被拒绝：REVISION_CONFLICT · 场景已被他人修改，本地修改未覆盖服务器（已在本机保留备份）；请重新加载后再编辑'
+        : `保存被拒绝：${code || (err as Error).message}（本地修改仍保留，可重试保存）`
   } finally {
     saving.value = false
   }
@@ -1902,7 +2787,14 @@ function applyServer(s: ServerScene): void {
   // W1: a fresh server snapshot never keeps stale local selections
   selectedId.value = null
   selectedSlotId.value = null
+  selectedCorridorId.value = null
+  selectedRouteId.value = null
+  routeDeleteId.value = null
+  publishReport.value = null
   cancelSlotTool()
+  corridorTool.value = false
+  corridorDraft.value = []
+  routeBuild.value = null
 }
 async function guarded(label: string, fn: () => Promise<ServerScene>): Promise<void> {
   busy.value = true
@@ -1979,25 +2871,44 @@ function onKey(e: KeyboardEvent): void {
   if (e.key === 'Escape') {
     cancelSlotTool()
     drawSlot.value = null
+    corridorTool.value = false
+    corridorDraft.value = []
+    routeBuild.value = null
+    routeDeleteId.value = null
     return
   }
   if ((e.target as HTMLElement)?.tagName === 'INPUT') return
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z')
     act(() => (e.shiftKey ? editor.value!.redo() : editor.value!.undo()))
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') act(() => editor.value!.redo())
   if (e.key === 'Enter' && slotTool.value === 'poly') finishPolySlot()
+  if (e.key === 'Enter' && corridorTool.value) finishCorridor()
 }
+
+watch([selectedId, selectedSlotId], ([p, s]) => {
+  if (p || s) selectedCorridorId.value = null
+})
+watch(editor, () => writeBackup(), { flush: 'post' })
 
 // W1 §5.2: leaving with an unsaved draft asks the browser to confirm (never a silent discard)
 function beforeUnload(e: BeforeUnloadEvent): void {
   if (editor.value?.dirty) {
+    writeBackup()
     e.preventDefault()
     e.returnValue = ''
   }
 }
+// WEB-FIRST G1：应用内路由离开同样确认（beforeunload 只覆盖刷新/关闭标签页）
+onBeforeRouteLeave(() => {
+  if (!editor.value?.dirty) return true
+  writeBackup()
+  return window.confirm('场景草稿有未保存修改（已在本机保留备份）。确定离开编辑器吗？')
+})
 
 onMounted(() => {
   window.addEventListener('keydown', onKey)
   window.addEventListener('beforeunload', beforeUnload)
+  void loadSites()
   const id = typeof route.query.scene === 'string' ? route.query.scene : ''
   listScenes()
     .then((items) => (scenes.value = items))
@@ -2225,11 +3136,17 @@ input:focus-visible {
 .se-tools {
   position: absolute;
   right: 10px;
+  left: 10px;
   top: 10px;
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 4px;
+  /* 工具条限制在画布宽度内换行（窄视口不再溢出覆盖左侧资产树）；空隙不拦截画布平移 */
+  pointer-events: none;
 }
 .se-tools button {
+  pointer-events: auto;
   padding: 3px 8px;
   border: 1px solid var(--yd-border-strong);
   border-radius: 6px;
@@ -2430,11 +3347,18 @@ input:focus-visible {
 }
 .se-slot-vertex-row {
   display: grid;
-  grid-template-columns: 30px 1fr 1fr;
+  /* 编号 | X | Y | 插入 | 删除：数值列可收缩（minmax 0），按钮列固定，不撑破检查器宽度 */
+  grid-template-columns: 26px minmax(0, 1fr) minmax(0, 1fr) repeat(2, 22px);
   gap: 4px;
   align-items: center;
 }
+.se-slot-vertex-row button {
+  min-width: 0;
+  padding: 0;
+}
 .se-slot-vertex-row input {
+  min-width: 0;
+  width: 100%;
   min-height: 30px;
   padding: 0 6px;
   border: 1px solid var(--yd-border-strong);
@@ -2603,5 +3527,178 @@ input:focus-visible {
 .se-op-actions button:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+/* WEB-FIRST G1：图层面板 / 走廊 / 路线高亮 / 二次确认 / 分级检查 / 版本比较 */
+.se-site select {
+  margin-left: 4px;
+  max-width: 200px;
+}
+.se-layer-panel {
+  position: absolute;
+  right: 10px;
+  top: 44px;
+  z-index: 3;
+  display: grid;
+  gap: 6px;
+  width: 280px;
+  padding: 10px;
+  border: 1px solid var(--yd-border-strong);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.97);
+  box-shadow: 0 6px 18px rgba(15, 30, 60, 0.12);
+}
+.se-layer-panel label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.se-layer-identity {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 8px;
+  margin: 4px 0 0;
+  font-size: 11px;
+  color: var(--yd-text-muted, #5b6b82);
+}
+.se-layer-identity dd {
+  margin: 0;
+  word-break: break-all;
+}
+.se-corridor {
+  fill: rgba(0, 150, 110, 0.12);
+  stroke: rgba(0, 120, 90, 0.7);
+  stroke-width: 1.5;
+  cursor: pointer;
+}
+.se-corridor-g.selected .se-corridor {
+  fill: rgba(0, 150, 110, 0.26);
+  stroke-width: 2.5;
+}
+.se-corridor-center {
+  fill: none;
+  stroke: #00785a;
+  stroke-width: 1.5;
+  stroke-dasharray: 3 3;
+  pointer-events: none;
+}
+.se-corridor-center.draft {
+  stroke: #b77900;
+  stroke-width: 2.5;
+}
+.se-route-selected .se-route {
+  stroke: #b77900;
+  stroke-width: 4;
+  stroke-dasharray: none;
+}
+.se-point.in-route-build circle {
+  stroke: #b77900;
+  stroke-width: 3;
+}
+.se-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  margin: 4px 0;
+  padding: 6px 8px;
+  border: 1px solid #d64545;
+  border-radius: 6px;
+  background: #fff4f4;
+  font-size: 12px;
+}
+.danger-link {
+  color: #c62828;
+}
+.se-route-build {
+  padding: 6px 8px;
+  border: 1px dashed var(--yd-border-strong);
+  border-radius: 6px;
+}
+.se-level {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 8px;
+  margin: 4px 0;
+  padding: 4px 6px;
+  border-left: 3px solid #9aa7ba;
+  background: #f7f9fc;
+}
+.se-level small {
+  grid-column: 1 / -1;
+  color: var(--yd-text-muted, #5b6b82);
+}
+.se-level-status {
+  font-family: var(--yd-font-mono, monospace);
+  font-size: 12px;
+}
+.se-level[data-status='PASS'] {
+  border-left-color: #2e9d57;
+}
+.se-level[data-status='WARN'] {
+  border-left-color: #c98a00;
+}
+.se-level[data-status='FAIL'] {
+  border-left-color: #d64545;
+}
+.se-level[data-status='NOT_VERIFIED'],
+.se-level[data-status='NOT_RUN'] {
+  border-left-color: #7d8aa0;
+  background: #f2f4f8;
+}
+.se-compare {
+  padding: 10px 12px;
+  border: 1px solid var(--yd-border-strong);
+  border-radius: 8px;
+  background: #fff;
+  max-height: 38vh;
+  overflow: auto;
+}
+.se-compare-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.se-compare-head h2 {
+  margin: 0;
+  font-size: 16px;
+}
+.se-diff-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+.se-diff-grid h3 {
+  margin: 6px 0;
+  font-size: 13px;
+}
+.se-diff-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+.se-diff-list li {
+  margin: 2px 0;
+  padding: 2px 6px;
+  border-left: 3px solid #9aa7ba;
+}
+.se-diff-list li small {
+  margin-left: 4px;
+  color: var(--yd-text-muted, #5b6b82);
+}
+.se-diff-list li[data-kind='ADDED'] {
+  border-left-color: #2e9d57;
+  background: #f0faf3;
+}
+.se-diff-list li[data-kind='REMOVED'] {
+  border-left-color: #d64545;
+  background: #fff4f4;
+  text-decoration: line-through;
+}
+.se-diff-list li[data-kind='MODIFIED'] {
+  border-left-color: #c98a00;
+  background: #fff9ec;
 }
 </style>

@@ -239,134 +239,132 @@ function onUserMenuClick(data: { value?: unknown }): void {
 </script>
 
 <template>
-  <RouterView v-slot="{ Component }">
-    <component :is="Component" v-if="isLogin" :key="route.path" />
-    <div v-else class="app-shell">
-      <aside class="sidebar" :class="{ 'sidebar--console': isMonitor }">
-        <div class="brand">
-          <img class="brand-logo" :src="brandLogo" alt="友道智造" />
-        </div>
-        <nav aria-label="主导航">
-          <template v-for="item in visibleNav" :key="item.label">
-            <RouterLink
-              v-if="!item.children"
-              :to="item.path || '#'"
+  <!-- WEB-FIRST G1：页面经无插槽 RouterView 渲染。App 模板读取高频监控状态（时钟/遥测），
+       若用 <RouterView v-slot> 包裹，App 每次重渲染都会连带重渲染当前页面，页面中未提交的
+       :value 输入（坐标/容差等）会被模型值覆盖——用户输入在提交前被抹掉。无插槽 RouterView
+       不随 App 重渲染（props 不变即跳过），页面只随自身依赖更新。key 语义不变（按 path 重建）。 -->
+  <RouterView v-if="isLogin" :key="route.path" />
+  <div v-else class="app-shell">
+    <aside class="sidebar" :class="{ 'sidebar--console': isMonitor }">
+      <div class="brand">
+        <img class="brand-logo" :src="brandLogo" alt="友道智造" />
+      </div>
+      <nav aria-label="主导航">
+        <template v-for="item in visibleNav" :key="item.label">
+          <RouterLink
+            v-if="!item.children"
+            :to="item.path || '#'"
+            class="nav-item"
+            :class="{ active: route.path === item.path }"
+            :title="item.label"
+          >
+            <component :is="item.icon" class="nav-icon" />
+            <span>{{ item.label }}</span>
+          </RouterLink>
+          <div v-else class="nav-group">
+            <button
               class="nav-item"
-              :class="{ active: route.path === item.path }"
-              :title="item.label"
+              :class="{ active: groupActive(item), open: openGroup === item.label || groupActive(item) }"
+              type="button"
+              @click="toggleGroup(item)"
             >
               <component :is="item.icon" class="nav-icon" />
               <span>{{ item.label }}</span>
-            </RouterLink>
-            <div v-else class="nav-group">
-              <button
-                class="nav-item"
-                :class="{ active: groupActive(item), open: openGroup === item.label || groupActive(item) }"
-                type="button"
-                @click="toggleGroup(item)"
+              <i class="nav-arrow" />
+            </button>
+            <div v-show="openGroup === item.label || groupActive(item)" class="nav-sub">
+              <RouterLink
+                v-for="child in item.children"
+                :key="child.path"
+                :to="child.path"
+                class="nav-sub-item"
+                :class="{ active: route.path === child.path }"
               >
-                <component :is="item.icon" class="nav-icon" />
-                <span>{{ item.label }}</span>
-                <i class="nav-arrow" />
-              </button>
-              <div v-show="openGroup === item.label || groupActive(item)" class="nav-sub">
-                <RouterLink
-                  v-for="child in item.children"
-                  :key="child.path"
-                  :to="child.path"
-                  class="nav-sub-item"
-                  :class="{ active: route.path === child.path }"
-                >
-                  <span>{{ child.label }}</span>
-                </RouterLink>
-              </div>
+                <span>{{ child.label }}</span>
+              </RouterLink>
             </div>
-          </template>
-        </nav>
-        <!-- WEB-R1C：系统设置下方的车辆控制面板插槽。宿主常驻（v-show），只有综合控制台
+          </div>
+        </template>
+      </nav>
+      <!-- WEB-R1C：系统设置下方的车辆控制面板插槽。宿主常驻（v-show），只有综合控制台
              （MonitorView）通过 Teleport 填充；其他页面为空且隐藏，导航保持原样。 -->
-        <div v-show="isMonitor" id="sidebar-console-slot" class="sidebar-console-slot"></div>
-        <img class="sidebar-wave" :src="techWave" alt="" aria-hidden="true" />
-        <div class="sidebar-foot">科技赋能&nbsp;&nbsp;领航未来</div>
-      </aside>
-      <main class="workspace">
-        <div id="workspace-alert" class="workspace-alert"></div>
-        <header class="topbar">
-          <div v-if="isMonitor" class="hmi-title"><h1>智能灭火机器人监控系统</h1></div>
-          <div v-else class="status-area">
-            <div class="status-primary">
-              <span class="status-cell"
-                ><LinkIcon class="status-icon" :class="sevLabel(sevClass.link)" /><span>链路状态</span
-                ><b :class="sevLabel(sevClass.link)">{{ monitor.connected ? '正常' : '正在重连' }}</b></span
-              >
-              <span class="status-cell"
-                ><RobotIcon class="status-icon" :class="sevLabel(sevClass.robot)" /><span>机器人</span
-                ><b :class="sevLabel(sevClass.robot)">{{
-                  robot?.online_state === 'ONLINE'
-                    ? '在线'
-                    : robot?.online_state === 'STALE'
-                      ? '陈旧'
-                      : '离线'
-                }}</b></span
-              >
-              <span class="status-cell"
-                ><BatteryIcon class="status-icon" /><span>电量</span
-                ><b :class="sevLabel(sevClass.battery)">{{ batteryText() }}</b>
-                <span class="battery-bars"
-                  ><i v-for="(on, index) in batteryBars" :key="index" :class="{ full: on }"></i
-                ></span>
-              </span>
-              <span class="status-cell"
-                ><TaskIcon class="status-icon" /><span>当前任务</span
-                ><b :class="sevLabel(sevClass.task)">{{
-                  activeTask ? taskTypeLabel(activeTask.type) : '空闲'
-                }}</b></span
-              >
-              <span class="status-cell"
-                ><LocationIcon class="status-icon" /><span>定位状态</span
-                ><b :class="sevLabel(sevClass.localization)">{{
-                  localizationLabel(robot?.localization_status)
-                }}</b></span
-              >
-            </div>
-            <div class="status-telemetry-row">
-              <!-- G3-R2：不配置独立红外测温传感器，顶栏不展示顶部/底部红外温度数值（API 字段保留兼容） -->
-              <span class="status-cell status-telemetry"
-                ><span>{{ smokeLabel(robot) }}</span
-                ><b :class="sevLabel(sevClass.smoke)" data-testid="shell-smoke">{{
-                  telemetryValueLabel(robot?.smoke, effectiveChannelState('smoke'), (v) =>
-                    formatSmoke(v, robot),
-                  )
-                }}</b></span
-              >
-              <span class="status-cell status-telemetry"
-                ><span>数据更新</span><b :class="sevLabel(sevClass.freshness)">{{ freshness }}</b></span
-              >
-            </div>
-          </div>
-          <div class="user-side">
-            <span v-if="isMonitor" class="hmi-link-state" :data-connected="monitor.connected"
-              >● {{ monitor.connected ? '已连接' : '未连接' }}</span
+      <div v-show="isMonitor" id="sidebar-console-slot" class="sidebar-console-slot"></div>
+      <img class="sidebar-wave" :src="techWave" alt="" aria-hidden="true" />
+      <div class="sidebar-foot">科技赋能&nbsp;&nbsp;领航未来</div>
+    </aside>
+    <main class="workspace">
+      <div id="workspace-alert" class="workspace-alert"></div>
+      <header class="topbar">
+        <div v-if="isMonitor" class="hmi-title"><h1>智能灭火机器人监控系统</h1></div>
+        <div v-else class="status-area">
+          <div class="status-primary">
+            <span class="status-cell"
+              ><LinkIcon class="status-icon" :class="sevLabel(sevClass.link)" /><span>链路状态</span
+              ><b :class="sevLabel(sevClass.link)">{{ monitor.connected ? '正常' : '正在重连' }}</b></span
             >
-            <AlarmCenter />
-            <time>{{ clock }}</time>
-            <t-dropdown
-              :options="[{ content: '退出登录', value: 'logout' }]"
-              trigger="click"
-              @click="onUserMenuClick"
+            <span class="status-cell"
+              ><RobotIcon class="status-icon" :class="sevLabel(sevClass.robot)" /><span>机器人</span
+              ><b :class="sevLabel(sevClass.robot)">{{
+                robot?.online_state === 'ONLINE' ? '在线' : robot?.online_state === 'STALE' ? '陈旧' : '离线'
+              }}</b></span
             >
-              <button class="user-trigger" type="button">
-                <span class="avatar">{{ userInitial }}</span>
-                <b>{{ auth.user?.display_name || auth.user?.username }}</b>
-                <ChevronDownIcon class="user-chevron" />
-              </button>
-            </t-dropdown>
+            <span class="status-cell"
+              ><BatteryIcon class="status-icon" /><span>电量</span
+              ><b :class="sevLabel(sevClass.battery)">{{ batteryText() }}</b>
+              <span class="battery-bars"
+                ><i v-for="(on, index) in batteryBars" :key="index" :class="{ full: on }"></i
+              ></span>
+            </span>
+            <span class="status-cell"
+              ><TaskIcon class="status-icon" /><span>当前任务</span
+              ><b :class="sevLabel(sevClass.task)">{{
+                activeTask ? taskTypeLabel(activeTask.type) : '空闲'
+              }}</b></span
+            >
+            <span class="status-cell"
+              ><LocationIcon class="status-icon" /><span>定位状态</span
+              ><b :class="sevLabel(sevClass.localization)">{{
+                localizationLabel(robot?.localization_status)
+              }}</b></span
+            >
           </div>
-        </header>
-        <section class="page" :class="{ 'page--monitor': isMonitor }">
-          <component :is="Component" :key="route.path" />
-        </section>
-      </main>
-    </div>
-  </RouterView>
+          <div class="status-telemetry-row">
+            <!-- G3-R2：不配置独立红外测温传感器，顶栏不展示顶部/底部红外温度数值（API 字段保留兼容） -->
+            <span class="status-cell status-telemetry"
+              ><span>{{ smokeLabel(robot) }}</span
+              ><b :class="sevLabel(sevClass.smoke)" data-testid="shell-smoke">{{
+                telemetryValueLabel(robot?.smoke, effectiveChannelState('smoke'), (v) =>
+                  formatSmoke(v, robot),
+                )
+              }}</b></span
+            >
+            <span class="status-cell status-telemetry"
+              ><span>数据更新</span><b :class="sevLabel(sevClass.freshness)">{{ freshness }}</b></span
+            >
+          </div>
+        </div>
+        <div class="user-side">
+          <span v-if="isMonitor" class="hmi-link-state" :data-connected="monitor.connected"
+            >● {{ monitor.connected ? '已连接' : '未连接' }}</span
+          >
+          <AlarmCenter />
+          <time>{{ clock }}</time>
+          <t-dropdown
+            :options="[{ content: '退出登录', value: 'logout' }]"
+            trigger="click"
+            @click="onUserMenuClick"
+          >
+            <button class="user-trigger" type="button">
+              <span class="avatar">{{ userInitial }}</span>
+              <b>{{ auth.user?.display_name || auth.user?.username }}</b>
+              <ChevronDownIcon class="user-chevron" />
+            </button>
+          </t-dropdown>
+        </div>
+      </header>
+      <section class="page" :class="{ 'page--monitor': isMonitor }">
+        <RouterView :key="route.path" />
+      </section>
+    </main>
+  </div>
 </template>
