@@ -167,6 +167,7 @@ export interface Alarm {
   confirmed_at?: string | null
   assigned_task_id?: string | null
   resolved_at?: string | null
+  closed_at?: string | null
   source_position_json?: Record<string, unknown>
   sensor_snapshot_json?: Record<string, unknown>
   media_snapshot_json?: Record<string, unknown>

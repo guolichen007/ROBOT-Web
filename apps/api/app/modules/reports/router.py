@@ -14,7 +14,15 @@ from app.core.dependencies import AuthContext, DbSession, require_permission
 from app.core.errors import PlatformError
 from app.core.scope import scoped_robot_ids
 from app.core.serialization import serialize_model
-from app.db.models import Asset, InspectionObservation, PatrolReport, Robot, Task, TaskEvent
+from app.db.models import (
+    Asset,
+    InspectionObservation,
+    MediaRecord,
+    PatrolReport,
+    Robot,
+    Task,
+    TaskEvent,
+)
 
 router = APIRouter(prefix="/api/v1/patrol-reports", tags=["patrol-reports"])
 
@@ -99,6 +107,9 @@ def generate_report(
             "scene_id": params.get("scene_id"),
             "data_source": params.get("v21", {}).get("environment", "SIM"),
         }
+    # WEB-FIRST G5：报告分类与可追溯结构（只记录事实；无数据显示未采集，不填正常值）
+    report_class = _report_class(task, robot, observations)
+    traceability = _traceability(db, task, params, observations, events)
     summary = {
         "report_code": row.report_code,
         "task_code": task.task_code,
@@ -111,6 +122,8 @@ def generate_report(
         "abnormal_total": sum(item.result != "NORMAL" for item in observations),
         "generated_at": datetime.now(UTC).isoformat(),
         **mission_meta,
+        "report_class": report_class,
+        "traceability": traceability,
     }
     prefix = row.report_code.lower()
     html_name, pdf_name, xlsx_name = f"{prefix}.html", f"{prefix}.pdf", f"{prefix}.xlsx"
@@ -144,19 +157,22 @@ def generate_report(
     table{{border-collapse:collapse;width:100%;margin-top:20px}}
     th,td{{border:1px solid #cbd2d9;padding:8px}}
     th{{background:#edf1f4;text-align:left}}</style>
-    <h1>智能灭火机器人巡检报告</h1><div class='meta'>
+    <h1>智能灭火机器人巡检报告</h1>
+    <p><b>报告分类：{report_class}</b>（{REPORT_CLASS_LABEL[report_class]}）</p><div class='meta'>
     <div>报告编号：{row.report_code}</div><div>任务编号：{task.task_code}</div>
     <div>车辆：{summary["vehicle_id"]}</div><div>地图版本：{task.map_version_snapshot}</div>
     <div>任务状态：{task.status}</div><div>异常数：{summary["abnormal_total"]}</div>
     {v2_meta_html}</div>
     <table><thead><tr><th>观测项</th><th>结果</th><th>数据状态</th><th>值</th></tr></thead>
-    <tbody>{lines}</tbody></table>{terminal_note}<p>生成时间（UTC）：{summary["generated_at"]}</p></html>"""
+    <tbody>{lines}</tbody></table>{_trace_html(traceability)}{terminal_note}<p>生成时间（UTC）：{summary["generated_at"]}</p></html>"""
     safe_file(html_name).write_text(document, encoding="utf-8")
     pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
     styles = getSampleStyleSheet()
     for style_name in ("Title", "Normal"):
         styles[style_name].fontName = "STSong-Light"
     pdf_rows = [
+        ["报告分类", f"{report_class}（{REPORT_CLASS_LABEL[report_class]}）"],
+        ["场景摘要", str(traceability["scene_digest"] or "未冻结")],
         ["报告编号", row.report_code],
         ["任务编号", task.task_code],
         ["车辆", str(summary["vehicle_id"] or "--")],
@@ -209,6 +225,8 @@ def generate_report(
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = "巡检汇总"
+    sheet.append(["报告分类", f"{report_class}（{REPORT_CLASS_LABEL[report_class]}）"])
+    sheet.append(["场景摘要", traceability["scene_digest"] or "未冻结"])
     sheet.append(["报告编号", row.report_code])
     sheet.append(["任务编号", task.task_code])
     sheet.append(["车辆", summary["vehicle_id"]])
@@ -231,9 +249,23 @@ def generate_report(
             ]
         )
     timeline = workbook.create_sheet("任务时间线")
-    timeline.append(["状态", "阶段", "进度", "时间"])
+    timeline.append(["状态", "阶段", "进度", "服务端接收时间", "源时间"])
     for event in events:
-        timeline.append([event.status, event.phase, event.progress, event.created_at.isoformat()])
+        timeline.append(
+            [
+                event.status,
+                event.phase,
+                event.progress,
+                event.created_at.isoformat(),
+                (event.payload_json or {}).get("source_timestamp") or "未提供",
+            ]
+        )
+    wp_sheet = workbook.create_sheet("航点结果")
+    wp_sheet.append(["序号", "点位", "停靠", "结果"])
+    for wp in traceability["waypoints"]:
+        wp_sheet.append([wp["index"], wp["point_id"], wp["arrival"], wp["result"]])
+    if not traceability["waypoints"]:
+        wp_sheet.append(["--", "无路线快照", "--", "NOT_COLLECTED"])
     workbook.save(safe_file(xlsx_name))
     for format_name, object_name, mime_type in (
         ("html", html_name, "text/html; charset=utf-8"),
@@ -291,3 +323,136 @@ def download_report(
     if not name or not safe_file(name).exists():
         raise PlatformError("RESOURCE_NOT_FOUND", "报告文件不存在", status_code=404)
     return FileResponse(safe_file(name), media_type=media_type, filename=name)
+
+
+REPORT_CLASS_LABEL = {
+    "SIMULATED_REPORT": "模拟报告，非真实巡检",
+    "REAL_REPORT": "真实车辆报告",
+    "PARTIAL_REPORT": "部分数据，未完整采集",
+    "NO_DATA": "无采集数据",
+}
+
+
+def _report_class(task, robot, observations) -> str:
+    """SIM 报告绝不冒充真实报告：模拟执行器 / 合成命名空间 / MOCK 数据源 → SIMULATED_REPORT。"""
+    from app.core.config import is_synthetic_namespace
+
+    params = task.parameters_json or {}
+    environment = (params.get("v21") or {}).get("environment")
+    simulated = (
+        task.type == "SIM_V21_MISSION"
+        or environment == "SIM"
+        or params.get("executor") == "SIM_EXECUTOR"
+        or (robot is not None and is_synthetic_namespace(robot.vehicle_id))
+        or get_settings().mock_enabled
+    )
+    if simulated:
+        return "SIMULATED_REPORT"
+    if not observations:
+        return "NO_DATA"
+    if task.status != "SUCCEEDED" or any(o.source_timestamp is None for o in observations):
+        return "PARTIAL_REPORT"
+    return "REAL_REPORT"
+
+
+def _obs_rows(observations, needles: tuple[str, ...]) -> list[dict]:
+    rows = [
+        {
+            "type": o.observation_type,
+            "result": o.result,
+            "data_state": o.data_state,
+            "value": o.value_json,
+            "source_timestamp": o.source_timestamp.isoformat() if o.source_timestamp else None,
+            "server_received_at": o.server_received_at.isoformat(),
+        }
+        for o in observations
+        if any(n in o.observation_type.lower() for n in needles)
+    ]
+    return rows or [{"type": needles[0], "result": "NOT_COLLECTED"}]
+
+
+def _traceability(db, task, params, observations, events) -> dict:
+    req = params.get("request") or {}
+    snap = req.get("route_snapshot") or {}
+    v21 = params.get("v21") or {}
+    reached = v21.get("waypoint_index")
+    return {
+        "scene_id": req.get("scene_id") or params.get("scene_id"),
+        "scene_version": req.get("scene_version"),
+        "scene_digest": req.get("scene_digest"),
+        "nav_map_code": req.get("nav_map_code"),
+        "nav_map_checksum": req.get("nav_map_checksum"),
+        "route_id": snap.get("route_id"),
+        "route_closed": snap.get("closed"),
+        "waypoints": [
+            {
+                "index": w.get("index"),
+                "point_id": w.get("point_id"),
+                "arrival": w.get("arrival"),
+                "result": (
+                    "REACHED"
+                    if reached is not None and int(w.get("index", 0)) < int(reached)
+                    else "NOT_COLLECTED"
+                ),
+            }
+            for w in snap.get("waypoints") or []
+        ],
+        "thermal_observations": _obs_rows(observations, ("top_ir", "thermal", "temperature")),
+        "smoke_observations": _obs_rows(observations, ("smoke",)),
+        "image_refs": [
+            {
+                "media_type": m.media_type,
+                "source": m.source,
+                "captured_at": m.captured_at.isoformat(),
+            }
+            for m in db.scalars(select(MediaRecord).where(MediaRecord.task_id == task.id)).all()
+        ],
+        "timeline": [
+            {
+                "status": e.status,
+                "phase": e.phase,
+                "server_received_at": e.created_at.isoformat(),
+                "source_timestamp": (e.payload_json or {}).get("source_timestamp"),
+            }
+            for e in events
+        ],
+        "operator_review": params.get("review"),
+        "data_quality": {
+            "observations": len(observations),
+            "observations_with_source_timestamp": sum(
+                1 for o in observations if o.source_timestamp is not None
+            ),
+            "note": "无数据项显示「未采集」，不以正常值填充",
+        },
+    }
+
+
+def _trace_html(t: dict) -> str:
+    wps = (
+        "".join(
+            f"<tr><td>{w['index']}</td><td>{html.escape(str(w['point_id']))}</td>"
+            f"<td>{w['arrival']}</td><td>{w['result']}</td></tr>"
+            for w in t["waypoints"]
+        )
+        or "<tr><td colspan='4'>无路线快照（未采集）</td></tr>"
+    )
+    tl = (
+        "".join(
+            f"<tr><td>{html.escape(e['status'])}</td><td>{html.escape(e['phase'])}</td>"
+            f"<td>{e['server_received_at']}</td><td>{e['source_timestamp'] or '未提供'}</td></tr>"
+            for e in t["timeline"]
+        )
+        or "<tr><td colspan='4'>无时间线记录</td></tr>"
+    )
+    return (
+        "<h2>追溯信息</h2>"
+        f"<div>场景：{html.escape(str(t['scene_id'] or '未冻结'))} · rev {t['scene_version']} · "
+        f"摘要 {html.escape(str(t['scene_digest'] or '未冻结'))}</div>"
+        f"<div>导航地图：{html.escape(str(t['nav_map_code'] or '—'))} · "
+        f"{html.escape(str(t['nav_map_checksum'] or '—'))}</div>"
+        "<h3>航点结果</h3><table><thead><tr><th>序号</th><th>点位</th><th>停靠</th><th>结果</th>"
+        f"</tr></thead><tbody>{wps}</tbody></table>"
+        "<h3>时间线（服务端接收 / 源时间）</h3><table><thead><tr><th>状态</th><th>阶段</th>"
+        f"<th>接收时间</th><th>源时间</th></tr></thead><tbody>{tl}</tbody></table>"
+        f"<p>图片引用：{len(t['image_refs'])} 条 · 数据质量：{t['data_quality']['note']}</p>"
+    )

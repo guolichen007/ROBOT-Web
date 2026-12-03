@@ -625,6 +625,24 @@
   border-radius: 3px;
   font-size: 11px;
 }
+/* WEB-FIRST G5：连接分级（已登记/源可达/传输中/已收到画面/画面过期/离线），重试 ≠ 已恢复 */
+.video-frame-meta {
+  position: absolute;
+  left: 12px;
+  bottom: 10px;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.45);
+  padding: 2px 8px;
+  border-radius: 3px;
+  font-size: 11px;
+  z-index: 2;
+}
+.video-frame-meta[data-level='STALE'] {
+  background: rgba(180, 35, 24, 0.75);
+}
+.video-conn-level {
+  opacity: 0.8;
+}
 .video-fullscreen {
   position: absolute;
   right: 10px;

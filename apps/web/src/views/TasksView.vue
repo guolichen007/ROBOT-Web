@@ -170,6 +170,63 @@ onMounted(async () => {
         <dt>完成时间</dt>
         <dd>{{ fmt(detail.completed_at) }}</dd>
       </dl>
+      <!-- WEB-FIRST G5：进度只来自车端反馈；状态语义与异常分类（只读投影） -->
+      <dl v-if="detail.progress_view" class="detail-grid" data-testid="task-progress-view">
+        <dt>任务进度</dt>
+        <dd data-testid="task-progress">
+          <template v-if="detail.progress_view.progress_source === 'VEHICLE_FEEDBACK'">
+            {{
+              detail.progress_view.waypoint_total
+                ? `航点 ${detail.progress_view.completed_waypoints}/${detail.progress_view.waypoint_total}`
+                : ''
+            }}
+            {{ detail.progress_view.percent != null ? `· ${detail.progress_view.percent}%` : '' }}
+            <small class="form-hint">（车端反馈）</small>
+          </template>
+          <template v-else-if="detail.progress_view.progress_source === 'TERMINAL'"
+            >已终态（无航点反馈明细）</template
+          >
+          <template v-else>无车端反馈（不显示伪造进度）</template>
+        </dd>
+        <template v-if="detail.exception_view">
+          <dt>状态语义</dt>
+          <dd data-testid="task-status-semantics">
+            <StateChip :value="String(detail.exception_view.effective_status)" />
+            <small v-if="detail.exception_view.status_semantics" class="form-hint">
+              {{ detail.exception_view.status_semantics }}</small
+            >
+          </dd>
+          <dt>异常分类</dt>
+          <dd data-testid="task-exceptions">
+            <span v-for="label in detail.exception_view.exception_labels" :key="label" class="exc-tag">{{
+              label
+            }}</span>
+            <span v-if="!detail.exception_view.exception_labels.length">无</span>
+            <small v-if="detail.exception_view.raw_codes.length" class="form-hint">
+              原始代码：{{ detail.exception_view.raw_codes.join('、') }}</small
+            >
+          </dd>
+          <dt>人工处理</dt>
+          <dd data-testid="task-operator">
+            {{
+              detail.exception_view.operator_review
+                ? `${detail.exception_view.operator_review.phase || ''} ${detail.exception_view.operator_review.note || ''}`
+                : detail.exception_view.requires_operator
+                  ? '等待人工核实'
+                  : '—'
+            }}
+          </dd>
+        </template>
+        <template v-if="detail.route_snapshot">
+          <dt>路线快照</dt>
+          <dd data-testid="task-route-snapshot">
+            {{ detail.route_snapshot.waypoints.length }} 航点{{
+              detail.route_snapshot.closed ? ' · 闭合' : ''
+            }}
+            · {{ detail.route_snapshot.waypoints.filter((w: any) => w.arrival === 'STOP').length }} 停靠
+          </dd>
+        </template>
+      </dl>
       <template v-if="detail.scene_mission">
         <h3>场景任务追溯</h3>
         <dl class="detail-grid" data-testid="scene-mission-trace">
@@ -243,3 +300,14 @@ onMounted(async () => {
     </div>
   </div>
 </template>
+
+<style scoped>
+.exc-tag {
+  display: inline-block;
+  margin: 0 6px 2px 0;
+  padding: 0 8px;
+  border-radius: 4px;
+  color: #b54708;
+  background: #fff4e5;
+}
+</style>

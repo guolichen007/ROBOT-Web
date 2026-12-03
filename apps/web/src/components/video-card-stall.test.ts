@@ -125,6 +125,22 @@ describe('VideoCard 首帧门控 / 停滞看门狗 / 回调隔离', () => {
     expect(wrapper.find('video').attributes('data-first-frame')).toBe('yes')
   })
 
+  it('WEB-FIRST G5 连接分级：已登记 → 传输中(未见画面) → 已收到画面 → 画面过期；重试不等于恢复', async () => {
+    const wrapper = mountCard()
+    const frames = fakeFrames(wrapper.find('video').element)
+    expect(wrapper.find('[data-testid="video-conn-level"]').attributes('data-level')).toBe('REGISTERED')
+    await connectAndTrack(wrapper)
+    expect(wrapper.find('[data-testid="video-conn-level"]').attributes('data-level')).toBe('STREAMING')
+    frames.frame()
+    await nextTick()
+    const meta = wrapper.find('[data-testid="video-frame-meta"]')
+    expect(meta.attributes('data-level')).toBe('FRAME_RECEIVED')
+    expect(meta.text()).toContain('最后帧')
+    vi.advanceTimersByTime(4_000)
+    await nextTick()
+    expect(wrapper.find('[data-testid="video-frame-meta"]').attributes('data-level')).toBe('STALE')
+  })
+
   it('connected 后 10s 仍无首帧 → ERROR（不停留在连接中、不伪装实时）', async () => {
     const wrapper = mountCard()
     fakeFrames(wrapper.find('video').element)

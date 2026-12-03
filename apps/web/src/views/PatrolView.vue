@@ -250,6 +250,27 @@ async function download(report: Record<string, any>, format: 'pdf' | 'xlsx'): Pr
   }
 }
 
+const REPORT_CLASS_TEXT: Record<string, string> = {
+  SIMULATED_REPORT: '模拟报告（非真实巡检）',
+  REAL_REPORT: '真实车辆报告',
+  PARTIAL_REPORT: '部分数据报告',
+  NO_DATA: '无采集数据',
+}
+const reportDetail = ref<Record<string, any> | null>(null)
+const trace = computed(() => reportDetail.value?.summary_json?.traceability || null)
+function reportClassText(report: Record<string, any>): string {
+  const cls = report.summary_json?.report_class
+  return cls ? REPORT_CLASS_TEXT[cls] || cls : '未分类（不得视为真实报告）'
+}
+function reportClassTone(report: Record<string, any>): string {
+  return report.summary_json?.report_class === 'REAL_REPORT' ? 'ok' : 'warn'
+}
+function obsText(rows: Array<Record<string, any>>): string {
+  return rows
+    .map((row) => (row.result === 'NOT_COLLECTED' ? '未采集' : `${row.type} ${row.result}`))
+    .join('、')
+}
+
 const fmt = (value?: string | null): string => (value ? new Date(value).toLocaleString('zh-CN') : '—')
 const lateral = (row: { target_lateral_min_m: number | null; target_lateral_max_m: number | null }) =>
   row.target_lateral_min_m == null
@@ -348,12 +369,16 @@ onMounted(() => Promise.all([load(), loadOptions(), loadReports()]))
       <h3>巡检报告</h3>
       <span>PDF / Excel</span>
     </div>
-    <div v-for="report in reports" :key="report.id" class="business-list-row">
+    <div v-for="report in reports" :key="report.id" class="business-list-row" data-testid="report-row">
       <div>
         <strong>{{ report.report_code }}</strong
-        ><small>{{ report.status }} · {{ report.generated_at || '等待生成' }}</small>
+        ><small
+          >{{ report.status }} · {{ report.generated_at || '等待生成' }} ·
+          <b :class="reportClassTone(report)">{{ reportClassText(report) }}</b></small
+        >
       </div>
       <div v-if="report.status === 'READY'" class="inline-actions">
+        <button type="button" data-testid="report-detail-open" @click="reportDetail = report">详情</button>
         <button type="button" @click="download(report, 'pdf')">PDF</button>
         <button type="button" @click="download(report, 'xlsx')">Excel</button>
       </div>
@@ -499,6 +524,72 @@ onMounted(() => Promise.all([load(), loadOptions(), loadReports()]))
       <p v-else class="form-hint">正在加载…</p>
     </div>
   </div>
+  <!-- WEB-FIRST G5：报告详情（只读；分类 / 场景追溯 / 航点结果 / 时间线；无数据显示未采集） -->
+  <div v-if="reportDetail" class="drawer-shade" @click.self="reportDetail = null">
+    <div class="drawer-card" data-testid="report-detail">
+      <button type="button" class="modal-close" aria-label="关闭" @click="reportDetail = null">×</button>
+      <span class="eyebrow">{{ reportDetail.report_code }}</span>
+      <h2>巡检报告详情</h2>
+      <p class="safety-note" data-testid="report-class">
+        <strong>{{ reportClassText(reportDetail) }}</strong>
+        {{
+          reportDetail.summary_json?.report_class === 'SIMULATED_REPORT'
+            ? '模拟数据生成，不代表真实车辆巡检结果。'
+            : reportDetail.summary_json?.report_class
+              ? ''
+              : '该报告生成于分类功能之前，未标注分类，不得视为真实巡检报告。'
+        }}
+      </p>
+      <dl class="detail-grid">
+        <dt>任务 / 车辆</dt>
+        <dd>
+          {{ reportDetail.summary_json?.task_code }} · {{ reportDetail.summary_json?.vehicle_id || '—' }}
+        </dd>
+        <dt>任务状态</dt>
+        <dd><StateChip :value="String(reportDetail.summary_json?.status || '')" /></dd>
+        <template v-if="trace">
+          <dt>场景版本</dt>
+          <dd data-testid="report-scene">
+            {{ trace.scene_id || '未冻结' }} · rev {{ trace.scene_version ?? '—' }} ·
+            {{ trace.scene_digest ? String(trace.scene_digest).slice(0, 16) : '未冻结' }}
+          </dd>
+          <dt>导航地图</dt>
+          <dd>{{ trace.nav_map_code || '—' }} · {{ trace.nav_map_checksum || '—' }}</dd>
+          <dt>观测</dt>
+          <dd>
+            {{ trace.data_quality.observations }} 条 · 含源时间
+            {{ trace.data_quality.observations_with_source_timestamp }} 条 · 图片引用
+            {{ trace.image_refs.length }} 条
+          </dd>
+          <dt>热成像</dt>
+          <dd>{{ obsText(trace.thermal_observations) }}</dd>
+          <dt>烟雾</dt>
+          <dd>{{ obsText(trace.smoke_observations) }}</dd>
+        </template>
+      </dl>
+      <template v-if="trace">
+        <h3>航点结果</h3>
+        <ul v-if="trace.waypoints.length" class="timeline-list" data-testid="report-waypoints">
+          <li v-for="wp in trace.waypoints" :key="wp.index">
+            <time>#{{ wp.index }} {{ wp.point_id }}</time
+            ><span>{{ wp.arrival }} · {{ wp.result === 'REACHED' ? '已到达' : '未采集' }}</span>
+          </li>
+        </ul>
+        <p v-else class="form-hint">无路线快照（未采集）</p>
+        <h3>时间线（服务端接收 / 源时间）</h3>
+        <ul class="timeline-list" data-testid="report-timeline">
+          <li v-for="(event, i) in trace.timeline" :key="i">
+            <time>{{ fmt(event.server_received_at) }}</time
+            ><span
+              >{{ event.status }} · 源时间
+              {{ event.source_timestamp ? fmt(event.source_timestamp) : '未提供' }}</span
+            >
+          </li>
+        </ul>
+      </template>
+      <p v-else class="form-hint">该报告无追溯结构（生成于 G5 之前），请重新生成后查看。</p>
+    </div>
+  </div>
   <!-- WEB-FIRST G3：V2.1 场景巡检计划（持久化草稿 + 时间预演；与上方旧版计划分区） -->
   <ScenePlanV2Panel :can-edit="canEdit" />
 </template>
@@ -522,6 +613,9 @@ onMounted(() => Promise.all([load(), loadOptions(), loadReports()]))
 }
 .ok {
   color: #0f7a4b;
+}
+.warn {
+  color: #b54708;
 }
 .form-hint.error {
   color: var(--yd-danger);

@@ -148,6 +148,35 @@ function stopFrameWatch(): void {
 }
 
 const canPlay = computed(() => Boolean(props.stream?.stream_id && props.stream.state !== 'DISABLED'))
+// WEB-FIRST G5：视频连接分级（只由真实事实推进；重试 ≠ 已恢复，传输建立 ≠ 已收到画面）
+// REGISTERED 已登记流 → SOURCE_REACHABLE WHEP 会话已建立 → STREAMING 收到媒体轨 →
+// FRAME_RECEIVED 首个真实解码帧 → STALE 超过阈值无新帧；OFFLINE 未登记/停用/连接失败
+const transportUp = ref(false)
+const trackReceived = ref(false)
+const connectionLevel = computed<
+  'REGISTERED' | 'SOURCE_REACHABLE' | 'STREAMING' | 'FRAME_RECEIVED' | 'STALE' | 'OFFLINE'
+>(() => {
+  if (!props.stream?.stream_id || props.stream.state === 'DISABLED' || state.value === 'ERROR')
+    return 'OFFLINE'
+  if (firstFrameAt.value !== null) return stalled.value ? 'STALE' : 'FRAME_RECEIVED'
+  if (trackReceived.value) return 'STREAMING'
+  if (transportUp.value) return 'SOURCE_REACHABLE'
+  return 'REGISTERED'
+})
+const CONNECTION_LABEL: Record<string, string> = {
+  REGISTERED: '已登记',
+  SOURCE_REACHABLE: '源可达',
+  STREAMING: '传输中（未见画面）',
+  FRAME_RECEIVED: '已收到画面',
+  STALE: '画面过期',
+  OFFLINE: '离线',
+}
+const lastFrameText = computed(() => {
+  void now.value
+  if (firstFrameAt.value === null) return '未收到'
+  const age = Math.max(0, (performance.now() - lastFrameAt) / 1000)
+  return `${age.toFixed(1)}s 前`
+})
 const stateText = computed(() => {
   if (state.value === 'DISABLED') return '通道已停用'
   if (state.value === 'CONNECTING') return '正在连接视频'
@@ -222,6 +251,8 @@ async function disconnect(): Promise<void> {
   }
   old?.close()
   stopFrameWatch()
+  transportUp.value = false
+  trackReceived.value = false
   if (video.value) video.value.srcObject = null
   // 播放器回到空闲态，而不是回落到「媒体源状态」。
   state.value = idlePlayerState()
@@ -263,6 +294,7 @@ async function startSession(isReconnect: boolean): Promise<void> {
     pc.addTransceiver('video', { direction: 'recvonly' })
     pc.ontrack = (event) => {
       if (!valid()) return
+      trackReceived.value = true
       if (video.value) {
         video.value.srcObject = event.streams[0]
         watchFrames(video.value, epoch) // 首帧到达前不置 LIVE
@@ -271,6 +303,7 @@ async function startSession(isReconnect: boolean): Promise<void> {
     }
     pc.onconnectionstatechange = () => {
       if (!valid()) return
+      transportUp.value = pc.connectionState === 'connected'
       if (pc.connectionState === 'connected' && video.value?.srcObject) {
         if (firstFrameAt.value === null) detail.value = '已连接，等待首帧…'
         watchFrames(video.value, epoch)
@@ -382,6 +415,15 @@ onUnmounted(() => {
           )
         }}
       </div>
+      <div
+        v-if="state === 'LIVE'"
+        class="video-frame-meta"
+        data-testid="video-frame-meta"
+        :data-level="connectionLevel"
+        :title="`stream ${stream?.stream_id} · ${stream?.camera_type} · WebRTC/WHEP`"
+      >
+        {{ CONNECTION_LABEL[connectionLevel] }} · 最后帧 {{ lastFrameText }}
+      </div>
       <div v-if="state === 'LIVE' && !stalled" class="video-live-tag">{{ streamStateLabel(state) }}</div>
       <div v-if="state === 'LIVE' && stalled" class="video-stalled" data-video-stalled role="status">
         画面中断（{{ STALL_MS / 1000 }}s 无新帧），等待恢复…
@@ -402,6 +444,9 @@ onUnmounted(() => {
       >
         <span class="video-glyph"><VideoCameraIcon /></span>
         <strong>{{ stateText }}</strong>
+        <small class="video-conn-level" data-testid="video-conn-level" :data-level="connectionLevel">{{
+          CONNECTION_LABEL[connectionLevel]
+        }}</small>
         <small v-if="detail">{{ detail }}</small>
         <t-button v-if="canPlay && state !== 'CONNECTING'" size="small" variant="outline" @click="connect"
           >连接视频</t-button

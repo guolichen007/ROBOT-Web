@@ -324,6 +324,27 @@ def task_detail(
     ]
     if row.type == "SIM_V21_MISSION":
         result["scene_mission"] = scene_mission_trace(row, result["events"])
+    # WEB-FIRST G5：真实反馈进度（无反馈不伪造百分比）+ 异常分类 + 状态语义（只读投影）
+    from app.modules.tasks.progress import exception_view, progress_view
+
+    event_rows = db.scalars(
+        select(TaskEvent).where(TaskEvent.task_id == row.id).order_by(TaskEvent.created_at)
+    ).all()
+    result["progress_view"] = progress_view(row, list(event_rows))
+    result["exception_view"] = exception_view(row, result["commands"])
+    snap = ((row.parameters_json or {}).get("request") or {}).get("route_snapshot") or {}
+    result["route_snapshot"] = (
+        {
+            "route_id": snap.get("route_id"),
+            "closed": snap.get("closed"),
+            "waypoints": [
+                {k: w.get(k) for k in ("index", "point_id", "arrival")}
+                for w in snap.get("waypoints") or []
+            ],
+        }
+        if snap
+        else None
+    )
     plan_id = (row.parameters_json or {}).get("patrol_plan_id")
     plan = db.get(PatrolPlan, plan_id) if plan_id else None
     result["plan"] = (

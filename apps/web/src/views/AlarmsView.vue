@@ -205,6 +205,14 @@ onMounted(async () => {
         <dd>{{ detail.ack_at ? `${detail.ack_by_name || ''} · ${fmt(detail.ack_at)}` : '未确认' }}</dd>
         <dt>备注</dt>
         <dd style="white-space: pre-wrap">{{ detail.note || '—' }}</dd>
+        <!-- WEB-FIRST G5：关联任务 / 处理结果时间（来自服务端，无数据显示「无」） -->
+        <dt>关联任务</dt>
+        <dd class="mono" data-testid="alarm-linked-task">{{ detail.assigned_task_id || '无' }}</dd>
+        <dt>处理 / 关闭</dt>
+        <dd data-testid="alarm-resolution">
+          {{ detail.resolved_at ? `处理 ${fmt(detail.resolved_at)}` : '未处理' }}
+          {{ detail.closed_at ? ` · 关闭 ${fmt(detail.closed_at)}` : '' }}
+        </dd>
       </dl>
       <label v-if="isActiveAlarm(detail)" class="user-form"
         >处置备注<input v-model="note" maxlength="2000" placeholder="选填，写入审计" data-testid="alarm-note"
