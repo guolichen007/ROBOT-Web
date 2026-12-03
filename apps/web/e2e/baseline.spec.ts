@@ -107,6 +107,10 @@ test('stop patrol waits for task cancellation, stop ACK and five fresh stationar
 }) => {
   await forceReleaseManualLease(request, 'R001')
   await ensureRobotIdle(request, 'R001')
+  // 前置条件在 setup 建立（不只在 finally）：上一轮全量 E2E 可能把 SIM 机器人留在巡检路线终点
+  // （patrol report 用例会跑完整巡检），服务端 PATROL_START_REQUIRES_WAITING_AREA 门禁不放宽，
+  // 由真实 return-dock 任务送回等待区——与 patrol report 用例同一 DAY06-A2 fixture。
+  await returnRobotToWaiting(request, 'R001')
   await assertPatrolReady(request)
   const getRuntimeErrors = collectRuntimeErrors(page)
   await login(page, request)
