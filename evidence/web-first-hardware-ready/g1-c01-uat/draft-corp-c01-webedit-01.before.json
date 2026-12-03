@@ -1,0 +1,235 @@
+{
+ "corridors": [],
+ "display_layers": [
+  {
+   "class_counts": {
+    "free": 1135174,
+    "occupied": 17500,
+    "unknown": 2898224
+   },
+   "height_px": 1909,
+   "kind": "OPERATIONAL",
+   "nav_image_sha256": "b2790e0844a3529db7b99307f74176f9cb22bf7bedc7865d1ba7912ae9580e5f",
+   "palette": {
+    "free": [
+     248,
+     250,
+     252
+    ],
+    "occupied": [
+     45,
+     61,
+     78
+    ],
+    "unknown": [
+     207,
+     216,
+     226
+    ]
+   },
+   "sha256": "024fbe34e1dd9452829f0875243304897ee85fbb9c43e1da88c25eaee5cc8aaa",
+   "source_note": "Firebot_MAP_SIM_R2 base/corp_operational.png sha256=024fbe34e1dd9452829f0875243304897ee85fbb9c43e1da88c25eaee5cc8aaa",
+   "url": "/api/v1/scenes/6554ecd0-ed41-426e-b665-d25f829cf121/display-layers/OPERATIONAL?sha256=024fbe34e1dd9452829f0875243304897ee85fbb9c43e1da88c25eaee5cc8aaa",
+   "width_px": 2122
+  },
+  {
+   "class_counts": {
+    "free": 1135174,
+    "occupied": 17500,
+    "unknown": 2898224
+   },
+   "height_px": 1909,
+   "kind": "RAW",
+   "nav_image_sha256": "b2790e0844a3529db7b99307f74176f9cb22bf7bedc7865d1ba7912ae9580e5f",
+   "palette": {
+    "maxval": 255,
+    "mode": "L"
+   },
+   "sha256": "f8f295cf5d58652c2c2b83f45eaaee4f4111dc2cfa35124534514cc1643db525",
+   "source_note": "Firebot_MAP_SIM_R2 base/corp_raw.png sha256=f8f295cf5d58652c2c2b83f45eaaee4f4111dc2cfa35124534514cc1643db525",
+   "url": "/api/v1/scenes/6554ecd0-ed41-426e-b665-d25f829cf121/display-layers/RAW?sha256=f8f295cf5d58652c2c2b83f45eaaee4f4111dc2cfa35124534514cc1643db525",
+   "width_px": 2122
+  }
+ ],
+ "manifest_url": null,
+ "map_code": "corp",
+ "map_id": "99a2c003-9ae1-473f-9fb4-36ef4fefec7c",
+ "nav_map": {
+  "free_thresh": 0.196,
+  "height_px": 1909,
+  "image_sha256": "b2790e0844a3529db7b99307f74176f9cb22bf7bedc7865d1ba7912ae9580e5f",
+  "image_url": "/api/v1/scenes/6554ecd0-ed41-426e-b665-d25f829cf121/nav-image",
+  "map_checksum": null,
+  "negate": 0,
+  "occupied_thresh": 0.65,
+  "origin": {
+   "x": -6.3019,
+   "y": -9.95464,
+   "yaw": 0.0
+  },
+  "resolution_m_per_px": 0.05,
+  "width_px": 2122,
+  "yaml_sha256": "c04015458f6dcafc2676cdd22034661fe43419cfc5312f1f87a4e5acda2a5208"
+ },
+ "parking_slots": [],
+ "points": [
+  {
+   "code": "HOME",
+   "kind": "RETURN_HOME",
+   "point_id": "4a21fce1-eb33-44a0-962d-0de950334725",
+   "slot_id": null,
+   "taught_from": "MANUAL_INPUT",
+   "x": 1.446079,
+   "xy_tolerance_m": null,
+   "y": -0.58667,
+   "yaw": 3.123677,
+   "yaw_tolerance_rad": null
+  },
+  {
+   "code": "WP01",
+   "kind": "INSPECTION",
+   "point_id": "35e53474-80f1-4771-a1e1-3b62b5203687",
+   "slot_id": null,
+   "taught_from": "MANUAL_INPUT",
+   "x": 28.854,
+   "xy_tolerance_m": null,
+   "y": -0.197483,
+   "yaw": -0.045088,
+   "yaw_tolerance_rad": null
+  },
+  {
+   "code": "WP02",
+   "kind": "INSPECTION",
+   "point_id": "5a91bb86-961f-4af9-aba1-9288341a54a9",
+   "slot_id": null,
+   "taught_from": "MANUAL_INPUT",
+   "x": 64.2714,
+   "xy_tolerance_m": null,
+   "y": -0.407279,
+   "yaw": -0.033311,
+   "yaw_tolerance_rad": null
+  },
+  {
+   "code": "WP03",
+   "kind": "INSPECTION",
+   "point_id": "25ae264d-12e3-4928-ac08-73f243179b3e",
+   "slot_id": null,
+   "taught_from": "MANUAL_INPUT",
+   "x": 70.0619,
+   "xy_tolerance_m": null,
+   "y": 6.07655,
+   "yaw": 1.555427,
+   "yaw_tolerance_rad": null
+  },
+  {
+   "code": "WP04",
+   "kind": "INSPECTION",
+   "point_id": "afb43b34-d8a5-4c38-bcb5-7f25e37e922c",
+   "slot_id": null,
+   "taught_from": "MANUAL_INPUT",
+   "x": 68.5593,
+   "xy_tolerance_m": null,
+   "y": 49.2414,
+   "yaw": 1.505143,
+   "yaw_tolerance_rad": null
+  },
+  {
+   "code": "WP05",
+   "kind": "INSPECTION",
+   "point_id": "ee4a3bac-26ab-4021-8883-d71af96c43f8",
+   "slot_id": null,
+   "taught_from": "MANUAL_INPUT",
+   "x": 68.8552,
+   "xy_tolerance_m": null,
+   "y": 46.4806,
+   "yaw": -1.522055,
+   "yaw_tolerance_rad": null
+  },
+  {
+   "code": "WP06",
+   "kind": "INSPECTION",
+   "point_id": "ebfce93f-1f3b-4bf0-acab-6a35f372799b",
+   "slot_id": null,
+   "taught_from": "MANUAL_INPUT",
+   "x": 69.2181,
+   "xy_tolerance_m": null,
+   "y": 0.756526,
+   "yaw": -1.62535,
+   "yaw_tolerance_rad": null
+  },
+  {
+   "code": "WP07",
+   "kind": "INSPECTION",
+   "point_id": "492ff88c-8465-4519-9b20-0f3256e38243",
+   "slot_id": null,
+   "taught_from": "MANUAL_INPUT",
+   "x": 59.8768,
+   "xy_tolerance_m": null,
+   "y": 0.866358,
+   "yaw": -3.067653,
+   "yaw_tolerance_rad": null
+  },
+  {
+   "code": "WP08",
+   "kind": "INSPECTION",
+   "point_id": "a978d0a9-e100-41b9-8483-daab2b91bb2a",
+   "slot_id": null,
+   "taught_from": "MANUAL_INPUT",
+   "x": 1.29511,
+   "xy_tolerance_m": null,
+   "y": 0.830575,
+   "yaw": 3.062689,
+   "yaw_tolerance_rad": null
+  }
+ ],
+ "published_at": null,
+ "revision": 1,
+ "routes": [
+  {
+   "closed": false,
+   "code": "CORP-REF",
+   "corridor_ids": [],
+   "points": [
+    {
+     "arrival": "STOP",
+     "point_id": "35e53474-80f1-4771-a1e1-3b62b5203687"
+    },
+    {
+     "arrival": "STOP",
+     "point_id": "5a91bb86-961f-4af9-aba1-9288341a54a9"
+    },
+    {
+     "arrival": "STOP",
+     "point_id": "25ae264d-12e3-4928-ac08-73f243179b3e"
+    },
+    {
+     "arrival": "STOP",
+     "point_id": "afb43b34-d8a5-4c38-bcb5-7f25e37e922c"
+    },
+    {
+     "arrival": "STOP",
+     "point_id": "ee4a3bac-26ab-4021-8883-d71af96c43f8"
+    },
+    {
+     "arrival": "STOP",
+     "point_id": "ebfce93f-1f3b-4bf0-acab-6a35f372799b"
+    },
+    {
+     "arrival": "STOP",
+     "point_id": "492ff88c-8465-4519-9b20-0f3256e38243"
+    },
+    {
+     "arrival": "STOP",
+     "point_id": "a978d0a9-e100-41b9-8483-daab2b91bb2a"
+    }
+   ],
+   "route_id": "a8242990-858d-45e0-80d4-4eb5c766d067"
+  }
+ ],
+ "scene_digest": null,
+ "scene_id": "6554ecd0-ed41-426e-b665-d25f829cf121",
+ "status": "DRAFT",
+ "storage_version": 2,
+ "traversability": "PENDING_VERIFICATION",
+ "version": "corp-c01-webedit-01"
+}

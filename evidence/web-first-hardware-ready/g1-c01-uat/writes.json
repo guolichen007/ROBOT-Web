@@ -1,0 +1,566 @@
+{
+ "blocked": [],
+ "writes": [
+  {
+   "method": "PUT",
+   "url": "/api/v1/scenes/6554ecd0-ed41-426e-b665-d25f829cf121",
+   "status": 200,
+   "body": {
+    "expected_revision": 1,
+    "points": [
+     {
+      "point_id": "4a21fce1-eb33-44a0-962d-0de950334725",
+      "code": "HOME",
+      "kind": "RETURN_HOME",
+      "x": 1.446079,
+      "y": -0.58667,
+      "yaw": 3.123677,
+      "xy_tolerance_m": null,
+      "yaw_tolerance_rad": null,
+      "taught_from": "MANUAL_INPUT",
+      "slot_id": null
+     },
+     {
+      "point_id": "35e53474-80f1-4771-a1e1-3b62b5203687",
+      "code": "WP01",
+      "kind": "INSPECTION",
+      "x": 29.104,
+      "y": -0.197483,
+      "yaw": -0.045088,
+      "xy_tolerance_m": null,
+      "yaw_tolerance_rad": null,
+      "taught_from": "MANUAL_INPUT",
+      "slot_id": null
+     },
+     {
+      "point_id": "5a91bb86-961f-4af9-aba1-9288341a54a9",
+      "code": "WP02",
+      "kind": "INSPECTION",
+      "x": 64.2714,
+      "y": -0.407279,
+      "yaw": 0.17453292519943295,
+      "xy_tolerance_m": null,
+      "yaw_tolerance_rad": null,
+      "taught_from": "MANUAL_INPUT",
+      "slot_id": null
+     },
+     {
+      "point_id": "25ae264d-12e3-4928-ac08-73f243179b3e",
+      "code": "WP03",
+      "kind": "INSPECTION",
+      "x": 70.0619,
+      "y": 6.07655,
+      "yaw": 1.555427,
+      "xy_tolerance_m": null,
+      "yaw_tolerance_rad": null,
+      "taught_from": "MANUAL_INPUT",
+      "slot_id": null
+     },
+     {
+      "point_id": "afb43b34-d8a5-4c38-bcb5-7f25e37e922c",
+      "code": "WP04",
+      "kind": "INSPECTION",
+      "x": 68.5593,
+      "y": 49.2414,
+      "yaw": 1.505143,
+      "xy_tolerance_m": null,
+      "yaw_tolerance_rad": null,
+      "taught_from": "MANUAL_INPUT",
+      "slot_id": null
+     },
+     {
+      "point_id": "ee4a3bac-26ab-4021-8883-d71af96c43f8",
+      "code": "WP05",
+      "kind": "INSPECTION",
+      "x": 68.8552,
+      "y": 46.4806,
+      "yaw": -1.522055,
+      "xy_tolerance_m": null,
+      "yaw_tolerance_rad": null,
+      "taught_from": "MANUAL_INPUT",
+      "slot_id": null
+     },
+     {
+      "point_id": "ebfce93f-1f3b-4bf0-acab-6a35f372799b",
+      "code": "WP06",
+      "kind": "INSPECTION",
+      "x": 69.2181,
+      "y": 0.756526,
+      "yaw": -1.62535,
+      "xy_tolerance_m": null,
+      "yaw_tolerance_rad": null,
+      "taught_from": "MANUAL_INPUT",
+      "slot_id": null
+     },
+     {
+      "point_id": "492ff88c-8465-4519-9b20-0f3256e38243",
+      "code": "WP07",
+      "kind": "INSPECTION",
+      "x": 59.8768,
+      "y": 0.866358,
+      "yaw": -3.067653,
+      "xy_tolerance_m": null,
+      "yaw_tolerance_rad": null,
+      "taught_from": "MANUAL_INPUT",
+      "slot_id": null
+     },
+     {
+      "point_id": "a978d0a9-e100-41b9-8483-daab2b91bb2a",
+      "code": "WP08",
+      "kind": "INSPECTION",
+      "x": 1.29511,
+      "y": 0.830575,
+      "yaw": 3.062689,
+      "xy_tolerance_m": null,
+      "yaw_tolerance_rad": null,
+      "taught_from": "MANUAL_INPUT",
+      "slot_id": null
+     },
+     {
+      "point_id": "6e93d6f1-35d8-4754-9a54-20b46f716ba7",
+      "code": "UAT-TEST-01",
+      "kind": "INSPECTION",
+      "x": 30.5,
+      "y": -0.2,
+      "yaw": 0,
+      "xy_tolerance_m": null,
+      "yaw_tolerance_rad": null,
+      "taught_from": "MAP_CLICK",
+      "slot_id": null
+     }
+    ],
+    "parking_slots": [
+     {
+      "slot_id": "c1eb6911-ff7a-4229-ab19-914b8c8ad6f9",
+      "code": "S-01",
+      "polygon": [
+       {
+        "x": 40.765,
+        "y": 6.793860066665699
+       },
+       {
+        "x": 46.74810000000001,
+        "y": 6.793860066665699
+       },
+       {
+        "x": 46.74810000000001,
+        "y": 9.375235061110223
+       },
+       {
+        "x": 46.74810000000001,
+        "y": 11.956610055554746
+       },
+       {
+        "x": 41.06463910844529,
+        "y": 11.956610055554746
+       }
+      ],
+      "center_x": 43.90636955422265,
+      "center_y": 9.375235061110223,
+      "center_yaw": 0,
+      "enabled": true
+     }
+    ],
+    "corridors": [
+     {
+      "corridor_id": "e97e3041-3579-4cfd-8a68-d5f6e20fd6ae",
+      "code": "LANE-01",
+      "kind": "RIGHT_LANE",
+      "centerline": [
+       {
+        "x": 23.975,
+        "y": 30.984
+       },
+       {
+        "x": 58.037,
+        "y": 30.984
+       }
+      ],
+      "width_m": 2
+     }
+    ],
+    "routes": [
+     {
+      "route_id": "a8242990-858d-45e0-80d4-4eb5c766d067",
+      "code": "CORP-REF",
+      "closed": false,
+      "points": [
+       {
+        "point_id": "35e53474-80f1-4771-a1e1-3b62b5203687",
+        "arrival": "STOP"
+       },
+       {
+        "point_id": "5a91bb86-961f-4af9-aba1-9288341a54a9",
+        "arrival": "STOP"
+       },
+       {
+        "point_id": "25ae264d-12e3-4928-ac08-73f243179b3e",
+        "arrival": "STOP"
+       },
+       {
+        "point_id": "afb43b34-d8a5-4c38-bcb5-7f25e37e922c",
+        "arrival": "STOP"
+       },
+       {
+        "point_id": "ee4a3bac-26ab-4021-8883-d71af96c43f8",
+        "arrival": "STOP"
+       },
+       {
+        "point_id": "ebfce93f-1f3b-4bf0-acab-6a35f372799b",
+        "arrival": "STOP"
+       },
+       {
+        "point_id": "492ff88c-8465-4519-9b20-0f3256e38243",
+        "arrival": "STOP"
+       },
+       {
+        "point_id": "a978d0a9-e100-41b9-8483-daab2b91bb2a",
+        "arrival": "STOP"
+       }
+      ],
+      "corridor_ids": []
+     },
+     {
+      "route_id": "14db4cc6-e49a-4fc7-8dc3-7e2385879d0d",
+      "code": "R-01",
+      "closed": false,
+      "points": [
+       {
+        "point_id": "6e93d6f1-35d8-4754-9a54-20b46f716ba7",
+        "arrival": "PASS_THROUGH"
+       },
+       {
+        "point_id": "4a21fce1-eb33-44a0-962d-0de950334725",
+        "arrival": "PASS_THROUGH"
+       },
+       {
+        "point_id": "5a91bb86-961f-4af9-aba1-9288341a54a9",
+        "arrival": "STOP"
+       }
+      ],
+      "corridor_ids": [
+       "e97e3041-3579-4cfd-8a68-d5f6e20fd6ae"
+      ]
+     }
+    ]
+   },
+   "response": {
+    "scene_id": "6554ecd0-ed41-426e-b665-d25f829cf121",
+    "map_id": "99a2c003-9ae1-473f-9fb4-36ef4fefec7c",
+    "map_code": "corp",
+    "version": "corp-c01-webedit-01",
+    "status": "DRAFT",
+    "storage_version": 2,
+    "revision": 2,
+    "traversability": "PENDING_VERIFICATION",
+    "scene_digest": null,
+    "published_at": null,
+    "manifest_url": null,
+    "parking_slots": [
+     {
+      "slot_id": "c1eb6911-ff7a-4229-ab19-914b8c8ad6f9",
+      "code": "S-01",
+      "polygon": [
+       {
+        "x": 40.765,
+        "y": 6.793860066665699
+       },
+       {
+        "x": 46.74810000000001,
+        "y": 6.793860066665699
+       },
+       {
+        "x": 46.74810000000001,
+        "y": 9.375235061110223
+       },
+       {
+        "x": 46.74810000000001,
+        "y": 11.956610055554746
+       },
+       {
+        "x": 41.06463910844529,
+        "y": 11.956610055554746
+       }
+      ],
+      "center_x": 43.90636955422265,
+      "center_y": 9.375235061110223,
+      "center_yaw": 0,
+      "enabled": true
+     }
+    ],
+    "corridors": [
+     {
+      "corridor_id": "e97e3041-3579-4cfd-8a68-d5f6e20fd6ae",
+      "code": "LANE-01",
+      "kind": "RIGHT_LANE",
+      "centerline": [
+       {
+        "x": 23.975,
+        "y": 30.984
+       },
+       {
+        "x": 58.037,
+        "y": 30.984
+       }
+      ],
+      "width_m": 2
+     }
+    ],
+    "nav_map": {
+     "resolution_m_per_px": 0.05,
+     "origin": {
+      "x": -6.3019,
+      "y": -9.95464,
+      "yaw": 0
+     },
+     "width_px": 2122,
+     "height_px": 1909,
+     "occupied_thresh": 0.65,
+     "free_thresh": 0.196,
+     "negate": 0,
+     "image_sha256": "b2790e0844a3529db7b99307f74176f9cb22bf7bedc7865d1ba7912ae9580e5f",
+     "yaml_sha256": "c04015458f6dcafc2676cdd22034661fe43419cfc5312f1f87a4e5acda2a5208",
+     "map_checksum": null,
+     "image_url": "/api/v1/scenes/6554ecd0-ed41-426e-b665-d25f829cf121/nav-image"
+    },
+    "points": [
+     {
+      "point_id": "4a21fce1-eb33-44a0-962d-0de950334725",
+      "code": "HOME",
+      "kind": "RETURN_HOME",
+      "x": 1.446079,
+      "y": -0.58667,
+      "yaw": 3.123677,
+      "xy_tolerance_m": null,
+      "yaw_tolerance_rad": null,
+      "taught_from": "MANUAL_INPUT",
+      "slot_id": null
+     },
+     {
+      "point_id": "6e93d6f1-35d8-4754-9a54-20b46f716ba7",
+      "code": "UAT-TEST-01",
+      "kind": "INSPECTION",
+      "x": 30.5,
+      "y": -0.2,
+      "yaw": 0,
+      "xy_tolerance_m": null,
+      "yaw_tolerance_rad": null,
+      "taught_from": "MAP_CLICK",
+      "slot_id": null
+     },
+     {
+      "point_id": "35e53474-80f1-4771-a1e1-3b62b5203687",
+      "code": "WP01",
+      "kind": "INSPECTION",
+      "x": 29.104,
+      "y": -0.197483,
+      "yaw": -0.045088,
+      "xy_tolerance_m": null,
+      "yaw_tolerance_rad": null,
+      "taught_from": "MANUAL_INPUT",
+      "slot_id": null
+     },
+     {
+      "point_id": "5a91bb86-961f-4af9-aba1-9288341a54a9",
+      "code": "WP02",
+      "kind": "INSPECTION",
+      "x": 64.2714,
+      "y": -0.407279,
+      "yaw": 0.17453292519943295,
+      "xy_tolerance_m": null,
+      "yaw_tolerance_rad": null,
+      "taught_from": "MANUAL_INPUT",
+      "slot_id": null
+     },
+     {
+      "point_id": "25ae264d-12e3-4928-ac08-73f243179b3e",
+      "code": "WP03",
+      "kind": "INSPECTION",
+      "x": 70.0619,
+      "y": 6.07655,
+      "yaw": 1.555427,
+      "xy_tolerance_m": null,
+      "yaw_tolerance_rad": null,
+      "taught_from": "MANUAL_INPUT",
+      "slot_id": null
+     },
+     {
+      "point_id": "afb43b34-d8a5-4c38-bcb5-7f25e37e922c",
+      "code": "WP04",
+      "kind": "INSPECTION",
+      "x": 68.5593,
+      "y": 49.2414,
+      "yaw": 1.505143,
+      "xy_tolerance_m": null,
+      "yaw_tolerance_rad": null,
+      "taught_from": "MANUAL_INPUT",
+      "slot_id": null
+     },
+     {
+      "point_id": "ee4a3bac-26ab-4021-8883-d71af96c43f8",
+      "code": "WP05",
+      "kind": "INSPECTION",
+      "x": 68.8552,
+      "y": 46.4806,
+      "yaw": -1.522055,
+      "xy_tolerance_m": null,
+      "yaw_tolerance_rad": null,
+      "taught_from": "MANUAL_INPUT",
+      "slot_id": null
+     },
+     {
+      "point_id": "ebfce93f-1f3b-4bf0-acab-6a35f372799b",
+      "code": "WP06",
+      "kind": "INSPECTION",
+      "x": 69.2181,
+      "y": 0.756526,
+      "yaw": -1.62535,
+      "xy_tolerance_m": null,
+      "yaw_tolerance_rad": null,
+      "taught_from": "MANUAL_INPUT",
+      "slot_id": null
+     },
+     {
+      "point_id": "492ff88c-8465-4519-9b20-0f3256e38243",
+      "code": "WP07",
+      "kind": "INSPECTION",
+      "x": 59.8768,
+      "y": 0.866358,
+      "yaw": -3.067653,
+      "xy_tolerance_m": null,
+      "yaw_tolerance_rad": null,
+      "taught_from": "MANUAL_INPUT",
+      "slot_id": null
+     },
+     {
+      "point_id": "a978d0a9-e100-41b9-8483-daab2b91bb2a",
+      "code": "WP08",
+      "kind": "INSPECTION",
+      "x": 1.29511,
+      "y": 0.830575,
+      "yaw": 3.062689,
+      "xy_tolerance_m": null,
+      "yaw_tolerance_rad": null,
+      "taught_from": "MANUAL_INPUT",
+      "slot_id": null
+     }
+    ],
+    "routes": [
+     {
+      "route_id": "a8242990-858d-45e0-80d4-4eb5c766d067",
+      "code": "CORP-REF",
+      "closed": false,
+      "points": [
+       {
+        "point_id": "35e53474-80f1-4771-a1e1-3b62b5203687",
+        "arrival": "STOP"
+       },
+       {
+        "point_id": "5a91bb86-961f-4af9-aba1-9288341a54a9",
+        "arrival": "STOP"
+       },
+       {
+        "point_id": "25ae264d-12e3-4928-ac08-73f243179b3e",
+        "arrival": "STOP"
+       },
+       {
+        "point_id": "afb43b34-d8a5-4c38-bcb5-7f25e37e922c",
+        "arrival": "STOP"
+       },
+       {
+        "point_id": "ee4a3bac-26ab-4021-8883-d71af96c43f8",
+        "arrival": "STOP"
+       },
+       {
+        "point_id": "ebfce93f-1f3b-4bf0-acab-6a35f372799b",
+        "arrival": "STOP"
+       },
+       {
+        "point_id": "492ff88c-8465-4519-9b20-0f3256e38243",
+        "arrival": "STOP"
+       },
+       {
+        "point_id": "a978d0a9-e100-41b9-8483-daab2b91bb2a",
+        "arrival": "STOP"
+       }
+      ],
+      "corridor_ids": []
+     },
+     {
+      "route_id": "14db4cc6-e49a-4fc7-8dc3-7e2385879d0d",
+      "code": "R-01",
+      "closed": false,
+      "points": [
+       {
+        "point_id": "6e93d6f1-35d8-4754-9a54-20b46f716ba7",
+        "arrival": "PASS_THROUGH"
+       },
+       {
+        "point_id": "4a21fce1-eb33-44a0-962d-0de950334725",
+        "arrival": "PASS_THROUGH"
+       },
+       {
+        "point_id": "5a91bb86-961f-4af9-aba1-9288341a54a9",
+        "arrival": "STOP"
+       }
+      ],
+      "corridor_ids": [
+       "e97e3041-3579-4cfd-8a68-d5f6e20fd6ae"
+      ]
+     }
+    ],
+    "display_layers": [
+     {
+      "kind": "OPERATIONAL",
+      "sha256": "024fbe34e1dd9452829f0875243304897ee85fbb9c43e1da88c25eaee5cc8aaa",
+      "width_px": 2122,
+      "height_px": 1909,
+      "nav_image_sha256": "b2790e0844a3529db7b99307f74176f9cb22bf7bedc7865d1ba7912ae9580e5f",
+      "palette": {
+       "free": [
+        248,
+        250,
+        252
+       ],
+       "unknown": [
+        207,
+        216,
+        226
+       ],
+       "occupied": [
+        45,
+        61,
+        78
+       ]
+      },
+      "class_counts": {
+       "free": 1135174,
+       "unknown": 2898224,
+       "occupied": 17500
+      },
+      "source_note": "Firebot_MAP_SIM_R2 base/corp_operational.png sha256=024fbe34e1dd9452829f0875243304897ee85fbb9c43e1da88c25eaee5cc8aaa",
+      "url": "/api/v1/scenes/6554ecd0-ed41-426e-b665-d25f829cf121/display-layers/OPERATIONAL?sha256=024fbe34e1dd9452829f0875243304897ee85fbb9c43e1da88c25eaee5cc8aaa"
+     },
+     {
+      "kind": "RAW",
+      "sha256": "f8f295cf5d58652c2c2b83f45eaaee4f4111dc2cfa35124534514cc1643db525",
+      "width_px": 2122,
+      "height_px": 1909,
+      "nav_image_sha256": "b2790e0844a3529db7b99307f74176f9cb22bf7bedc7865d1ba7912ae9580e5f",
+      "palette": {
+       "mode": "L",
+       "maxval": 255
+      },
+      "class_counts": {
+       "free": 1135174,
+       "unknown": 2898224,
+       "occupied": 17500
+      },
+      "source_note": "Firebot_MAP_SIM_R2 base/corp_raw.png sha256=f8f295cf5d58652c2c2b83f45eaaee4f4111dc2cfa35124534514cc1643db525",
+      "url": "/api/v1/scenes/6554ecd0-ed41-426e-b665-d25f829cf121/display-layers/RAW?sha256=f8f295cf5d58652c2c2b83f45eaaee4f4111dc2cfa35124534514cc1643db525"
+     }
+    ]
+   }
+  }
+ ]
+}

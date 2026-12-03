@@ -1,0 +1,8 @@
+ apps/web/e2e/web-first-g1-editor.spec.ts |  246 +++++++
+ apps/web/src/App.vue                     |  236 +++---
+ apps/web/src/lib/publish-checks.ts       |  211 ++++++
+ apps/web/src/lib/scene-diff.ts           |  251 +++++++
+ apps/web/src/lib/scene-editor-g1.test.ts |  442 ++++++++++++
+ apps/web/src/lib/scene-editor.ts         |  172 ++++-
+ apps/web/src/views/SceneEditorView.vue   | 1143 +++++++++++++++++++++++++++++-
+ 7 files changed, 2555 insertions(+), 146 deletions(-)

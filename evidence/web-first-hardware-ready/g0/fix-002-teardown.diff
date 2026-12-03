@@ -1,0 +1,71 @@
+diff --git a/apps/api/tests/test_register_vehicle_streams_002.py b/apps/api/tests/test_register_vehicle_streams_002.py
+index c84ec07..b72819e 100644
+--- a/apps/api/tests/test_register_vehicle_streams_002.py
++++ b/apps/api/tests/test_register_vehicle_streams_002.py
+@@ -37,31 +37,50 @@ def _run(capsys, *args, stdin: str | None = None, monkeypatch=None):
+     return code, data, out.err
+ 
+ 
++def _cleanup_002(*, delete_robot: bool) -> None:
++    """只清理本测试的 002 资产：先删本工具的两条流（限定 stream_id 与 002 机器人），flush
++    保证 DELETE 顺序，再删本测试创建的机器人。
++
++    StreamRegistry 与 Robot 之间没有 ORM relationship，同一 unit of work 里 SQLAlchemy 不会
++    按外键排序 DELETE（CI Run 46863198804：先发 DELETE robots → stream_registry_robot_id_fkey）。
++    所以必须显式分两步 flush；不关闭外键约束、不触碰其他车辆/其他流。
++    """
++    with SessionLocal() as db:
++        robot = db.scalar(select(Robot).where(Robot.vehicle_id == VEHICLE))
++        stream_filter = StreamRegistry.stream_id.in_((RGB, THERMAL))
++        if robot is not None:
++            stream_filter = stream_filter & (StreamRegistry.robot_id == robot.id)
++        for row in db.scalars(select(StreamRegistry).where(stream_filter)):
++            db.delete(row)
++        db.flush()
++        if delete_robot and robot is not None:
++            db.delete(robot)
++            db.flush()
++        db.commit()
++
++
+ @pytest.fixture()
+ def vehicle():
+     """测试前置：firebot-vehicle-02 机器人存在（本测试创建则只清理本测试创建的）；流 ID 干净。"""
+-    created_robot = None
+     with SessionLocal() as db:
+         leftover = _streams(db, RGB, THERMAL)
+         assert not leftover, f"shared DB leak: {sorted(leftover)}"
+         robot = db.scalar(select(Robot).where(Robot.vehicle_id == VEHICLE))
+-        if robot is None:
++        # 按 vehicle_id 记录归属（而不是行 id）：test_missing_robot_is_not_created 会删掉再
++        # 重建同一 vehicle_id 的机器人，行 id 会变，按 id 记录会泄漏重建的机器人
++        created_robot = robot is None
++        if created_robot:
+             site = db.scalar(select(Site).order_by(Site.id).limit(1))
+-            robot = Robot(vehicle_id=VEHICLE, name="R002", site_id=site.id, enabled=False)
+-            db.add(robot)
++            db.add(Robot(vehicle_id=VEHICLE, name="R002", site_id=site.id, enabled=False))
+             db.commit()
+-            created_robot = robot.id
+-    yield
+-    with SessionLocal() as db:
+-        for sid in (RGB, THERMAL):
+-            row = db.scalar(select(StreamRegistry).where(StreamRegistry.stream_id == sid))
+-            if row is not None:
+-                db.delete(row)
+-        if created_robot is not None:
+-            robot = db.get(Robot, created_robot)
+-            if robot is not None:
+-                db.delete(robot)
+-        db.commit()
++    try:
++        yield
++    finally:
++        _cleanup_002(delete_robot=created_robot)
++        with SessionLocal() as db:
++            assert not _streams(db, RGB, THERMAL), "002 流清理不完整"
++            if created_robot:
++                assert db.scalar(select(Robot).where(Robot.vehicle_id == VEHICLE)) is None
+ 
+ 
+ def test_scope_is_hardcoded_to_002_two_streams():
