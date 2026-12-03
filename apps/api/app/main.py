@@ -43,6 +43,7 @@ from app.modules.scenes.router import router as scenes_router
 from app.modules.scenes.versions import router as scene_versions_router
 from app.modules.system.router import router as system_router
 from app.modules.tasks.router import router as tasks_router
+from app.modules.vehicle_integration_router import router as vehicle_integration_router
 
 settings = get_settings()
 configure_logging("api")
@@ -146,6 +147,7 @@ for router in (
     enrollment_router,
     plans_router,
     scene_plans_router,
+    vehicle_integration_router,
 ):
     app.include_router(router)
 

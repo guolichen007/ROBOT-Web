@@ -1,0 +1,353 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://firebot.local/schemas/vehicle-adapter-result.v1.json",
+  "title": "VehicleAdapter internal contract (WEB-FIRST G4, draft.1)",
+  "description": "Internal unified adapter result + capability matrix. NOT a wire protocol change: wire contracts stay Canonical MQTT 1.3 / vehicle-agent v1 / Web V2.1 draft.3. REAL_CONTROL=NO-GO.",
+  "$defs": {
+    "executionState": {
+      "enum": [
+        "HTTP_RECEIVED",
+        "SERVER_ACCEPTED",
+        "VEHICLE_ACK",
+        "VEHICLE_EXECUTING",
+        "SUCCEEDED",
+        "FAILED",
+        "UNKNOWN",
+        "REJECTED"
+      ]
+    },
+    "capabilityLevel": {
+      "enum": [
+        "UNKNOWN",
+        "DECLARED",
+        "CONTRACT_VERIFIED",
+        "FIELD_VERIFIED"
+      ]
+    },
+    "commandLifecycle": {
+      "enum": [
+        "CREATED",
+        "QUEUED",
+        "PUBLISHED",
+        "ACK_ACCEPTED",
+        "EXECUTING",
+        "SUCCEEDED",
+        "FAILED",
+        "CANCELLED",
+        "TIMEOUT",
+        "PUBLISHED_UNCONFIRMED",
+        "NEEDS_REVIEW"
+      ]
+    },
+    "adapterResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "request_id",
+        "correlation_id",
+        "vehicle_id",
+        "boot_id",
+        "protocol_version",
+        "adapter_name",
+        "accepted",
+        "execution_state",
+        "reason_code",
+        "source_timestamp",
+        "received_at",
+        "detail"
+      ],
+      "properties": {
+        "request_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "correlation_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "vehicle_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "boot_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "protocol_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "adapter_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "accepted": {
+          "type": "boolean"
+        },
+        "execution_state": {
+          "$ref": "#/$defs/executionState"
+        },
+        "reason_code": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_timestamp": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "received_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "detail": {
+          "type": "object"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "adapter_name": {
+                "const": "REAL_VEHICLE_PLACEHOLDER"
+              },
+              "execution_state": {
+                "const": "REJECTED"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "accepted": {
+                "const": false
+              },
+              "reason_code": {
+                "const": "REAL_CONTROL_NOT_AUTHORIZED"
+              },
+              "detail": {
+                "required": [
+                  "command_created",
+                  "outbox_written",
+                  "mqtt_published",
+                  "ros_called"
+                ],
+                "properties": {
+                  "command_created": {
+                    "const": false
+                  },
+                  "outbox_written": {
+                    "const": false
+                  },
+                  "mqtt_published": {
+                    "const": false
+                  },
+                  "ros_called": {
+                    "const": false
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "execution_state": {
+                "const": "REJECTED"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "accepted": {
+                "const": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "capabilityItem": {
+      "type": "object",
+      "required": [
+        "key",
+        "group",
+        "label",
+        "level",
+        "evidence"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "group": {
+          "enum": [
+            "chassis",
+            "navigation",
+            "sensor"
+          ]
+        },
+        "label": {
+          "type": "string"
+        },
+        "level": {
+          "$ref": "#/$defs/capabilityLevel"
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "mechanism": {
+      "type": "object",
+      "required": [
+        "key",
+        "label",
+        "actions",
+        "declared",
+        "contract",
+        "level",
+        "control_state",
+        "controllable"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "enum": [
+            "fire_shield",
+            "mast",
+            "water_valve",
+            "front_lift",
+            "rear_lift",
+            "curtain"
+          ]
+        },
+        "label": {
+          "type": "string"
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "declared": {
+          "type": "boolean"
+        },
+        "contract": {
+          "type": "object",
+          "required": [
+            "command",
+            "ack",
+            "feedback",
+            "open_limit",
+            "close_limit",
+            "interlock",
+            "timeout",
+            "stop_method",
+            "fault_state"
+          ],
+          "additionalProperties": {
+            "enum": [
+              "NOT_VERIFIED",
+              "CONTRACT_VERIFIED",
+              "FIELD_VERIFIED"
+            ]
+          }
+        },
+        "level": {
+          "$ref": "#/$defs/capabilityLevel"
+        },
+        "control_state": {
+          "enum": [
+            "NOT_IMPLEMENTED",
+            "DEVICE_FEEDBACK_CONTRACT_NOT_VERIFIED"
+          ]
+        },
+        "controllable": {
+          "const": false
+        }
+      }
+    },
+    "vehicleCapabilities": {
+      "type": "object",
+      "required": [
+        "vehicle_id",
+        "robot_id",
+        "levels",
+        "items",
+        "mechanisms",
+        "rule"
+      ],
+      "properties": {
+        "vehicle_id": {
+          "type": "string"
+        },
+        "robot_id": {
+          "type": "string"
+        },
+        "protocol_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reported_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "agent_protocol": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "levels": {
+          "const": [
+            "UNKNOWN",
+            "DECLARED",
+            "CONTRACT_VERIFIED",
+            "FIELD_VERIFIED"
+          ]
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/capabilityItem"
+          }
+        },
+        "mechanisms": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/mechanism"
+          }
+        },
+        "rule": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/adapterResult"
+    },
+    {
+      "$ref": "#/$defs/vehicleCapabilities"
+    }
+  ]
+}

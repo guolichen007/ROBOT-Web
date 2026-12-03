@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import PageHeader from '@/components/PageHeader.vue'
+import VehicleIntegrationContract from '@/components/VehicleIntegrationContract.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useMonitorStore } from '@/stores/monitor'
 import { api, errorMessage } from '@/lib/api'
@@ -291,6 +292,8 @@ function toast(value: string): void {
             </p>
           </div>
         </div>
+
+        <VehicleIntegrationContract :vehicle-id="robot.vehicle_id" />
 
         <div class="vehicle-detail-foot">
           <div class="source-line">
