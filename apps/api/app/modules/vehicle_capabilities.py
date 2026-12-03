@@ -116,9 +116,14 @@ def vehicle_capabilities(db: Session, robot: Robot) -> dict[str, Any]:
         }.get(group)
         if declared and key == "navigation.map_checksum":
             contract_flag = "map_contract_verified"
+        # MOCK 数据源的合同标志来自种子/模拟代理，不是独立合同测试证据 → 不升级（mock ≠ 证明）
+        mock_source = integration is not None and integration.source_kind == "MOCK"
         if declared and contract_flag and integration and getattr(integration, contract_flag):
-            level = "CONTRACT_VERIFIED"
-            evidence.append(f"INTEGRATION_PROFILE.{contract_flag}")
+            if mock_source:
+                evidence.append(f"INTEGRATION_PROFILE.{contract_flag}=MOCK_SOURCE_IGNORED")
+            else:
+                level = "CONTRACT_VERIFIED"
+                evidence.append(f"INTEGRATION_PROFILE.{contract_flag}")
         # 现场验证：传感器通道的现场验证记录
         channel = key.split(".", 1)[1]
         profile = sensor_profiles.get(channel)

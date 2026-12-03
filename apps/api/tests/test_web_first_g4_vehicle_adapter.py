@@ -340,6 +340,31 @@ class TestCapabilityLevels:
         # 有现场记录但车端未声明 → 仍不可升级（证据链必须从声明开始）
         assert levels["sensor.rear_lidar"] == "UNKNOWN"
 
+    def test_mock_source_contract_flags_never_upgrade(self, r002):
+        """种子/模拟代理写入的 *_contract_verified 不是独立合同证据：MOCK 源恒不升级。"""
+        with SessionLocal() as db:
+            robot_row = db.get(Robot, r002)
+            integ = db.scalar(
+                select(RobotIntegrationProfile).where(RobotIntegrationProfile.robot_id == r002)
+            )
+            assert integ is not None
+            integ.source_kind = "MOCK"
+            integ.control_contract_verified = True
+            db.flush()
+            mock_matrix = vehicle_capabilities(db, robot_row)
+            integ.source_kind = "CANONICAL_MQTT"
+            db.flush()
+            real_matrix = vehicle_capabilities(db, robot_row)
+            db.rollback()
+        mock_levels = {i["key"]: i for i in mock_matrix["items"]}
+        assert all(i["level"] != "CONTRACT_VERIFIED" for i in mock_matrix["items"])
+        nav = mock_levels["navigation.navigate"]
+        if nav["level"] == "DECLARED":
+            assert any("MOCK_SOURCE_IGNORED" in e for e in nav["evidence"])
+            # 非 MOCK 源 + 平台侧合同登记 → 才允许 CONTRACT_VERIFIED
+            real_levels = {i["key"]: i["level"] for i in real_matrix["items"]}
+            assert real_levels["navigation.navigate"] == "CONTRACT_VERIFIED"
+
 
 @pytest.fixture
 def client():
