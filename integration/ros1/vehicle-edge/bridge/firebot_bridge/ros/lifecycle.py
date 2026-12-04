@@ -407,20 +407,90 @@ class RosChildManager:
                     active_task_id=payload.get("active_task_id"),
                 )
         elif t == "location":
-            loc = payload.get("location") or {}
-            self.state.set_location(loc)
+            loc = payload.get("location")
+            if loc is None:
+                # 样本被拒（fail-closed）：清除旧 canonical pose，invalid 不续命旧 LIVE
+                self.state.clear_location()
+                if self.trace:
+                    self.trace.emit(
+                        "ros.location.rejected",
+                        level="warn",
+                        reason=payload.get("reason") or "REJECTED",
+                        enabled=self.config.location_enabled,
+                    )
+            elif isinstance(loc, dict):
+                from firebot_bridge.ros_adapter import PROVIDER_PLACEHOLDER
+
+                provider = loc.get("provider")
+                configured = self.config.location_provider
+                if configured == "none":
+                    if provider != PROVIDER_PLACEHOLDER:
+                        if self.trace:
+                            self.trace.emit(
+                                "ros.location.ignored",
+                                level="warn",
+                                reason="PROVIDER_NOT_SELECTED",
+                                provider=provider,
+                            )
+                    else:
+                        self.state.accept_location_sample(
+                            loc, f"gen{self._generation}:placeholder"
+                        )
+                elif provider != configured:
+                    # 双源防抢占：未选中 Provider 的样本一律忽略，不清除选中源数据
+                    if self.trace:
+                        self.trace.emit(
+                            "ros.location.ignored",
+                            level="warn",
+                            reason="PROVIDER_MISMATCH",
+                            provider=provider,
+                            configured=configured,
+                        )
+                else:
+                    rejected = self.state.accept_location_sample(
+                        loc, f"gen{self._generation}:{provider}"
+                    )
+                    if rejected and self.trace:
+                        self.trace.emit(
+                            "ros.location.rejected",
+                            level="warn",
+                            reason=rejected,
+                            provider=provider,
+                        )
+                if self.trace:
+                    pos = loc.get("position") or {}
+                    self.trace.throttle(
+                        "ros.location",
+                        5.0,
+                        "ros.location.rx",
+                        x=pos.get("x"),
+                        y=pos.get("y"),
+                        theta=pos.get("theta"),
+                        localization_status=loc.get("localization_status"),
+                        provider=loc.get("provider"),
+                        enabled=self.config.location_enabled,
+                    )
+        elif t == "telemetry":
+            sample = payload
+            if not isinstance(sample, dict) or not sample.get("channel"):
+                return
+            recovered = self.state.set_telemetry_sample(sample)
             if self.trace:
-                pos = loc.get("position") or loc
                 self.trace.throttle(
-                    "ros.location",
+                    "ros.telemetry",
                     5.0,
-                    "ros.location.rx",
-                    x=pos.get("x"),
-                    y=pos.get("y"),
-                    theta=pos.get("theta"),
-                    localization_status=loc.get("localization_status"),
-                    enabled=self.config.location_enabled,
+                    "ros.telemetry.rx",
+                    channel=sample.get("channel"),
+                    source_stamp=sample.get("source_stamp"),
                 )
+                if recovered:
+                    self.trace.emit(
+                        "ros.telemetry.recovered",
+                        level="ok",
+                        channel=sample.get("channel"),
+                    )
+            if self.status:
+                self.status.set(telemetry_last_update=time.time())
         self._refresh_status()
 
     def _refresh_status(self) -> None:

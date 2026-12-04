@@ -1,0 +1,31 @@
+{
+  "fixture_id": "SIMULATED_CARTOGRAPHER_POSE_001",
+  "topic": "/tracked_pose",
+  "type": "geometry_msgs/PoseStamped",
+  "header": {
+    "seq": 101,
+    "stamp": {
+      "secs": 1796263200,
+      "nsecs": 0
+    },
+    "frame_id": "map"
+  },
+  "pose": {
+    "position": {
+      "x": 1.25,
+      "y": 2.4,
+      "z": 0.0
+    },
+    "orientation": {
+      "x": 0.0,
+      "y": 0.0,
+      "z": 0.0749297,
+      "w": 0.9971888
+    }
+  },
+  "expected": {
+    "provider": "cartographer_tracked_pose",
+    "quality": "UNVERIFIED",
+    "reason": "PoseStamped has no covariance/independent quality in this fixture"
+  }
+}

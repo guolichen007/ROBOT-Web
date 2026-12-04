@@ -20,15 +20,15 @@ import threading
 import time
 
 from .config import get_config
+from .downlink.command_receiver import CommandProcessor
 from .event_recorder import EventRecorder
 from .field_trace import FieldTrace
 from .identity import Identity
-from .protocol import Protocol
-from .state import BridgeState
 from .mqtt_client import MqttClient
-from .downlink.command_receiver import CommandProcessor
+from .protocol import Protocol
 from .ros.lifecycle import RosChildManager
 from .runtime_status import RuntimeStatus
+from .state import BridgeState
 from .uplink import availability as avail_uplink
 from .uplink import heartbeat as hb_uplink
 from .uplink import location as loc_uplink
@@ -71,6 +71,15 @@ def heartbeat_loop(proto, mqtt, status, stop: threading.Event) -> None:
 def telemetry_loop(proto, mqtt, state, status, trace, stop: threading.Event) -> None:
     config = get_config()
     period = 1.0 / config.status_hz
+    provider_ttls = {
+        "battery": config.battery_stale_seconds,
+        "smog": config.smoke_stale_seconds,
+        "thermal": config.thermal_stale_seconds,
+        "robot_status": config.robot_status_stale_seconds,
+        "odom": config.odom_stale_seconds,
+        "map": config.map_stale_seconds,
+        "path": config.path_stale_seconds,
+    }
     while not stop.is_set():
         # 先执行 provider freshness 过期：断源超过 TTL 即清除旧值，避免旧值永久续命重发
         stale = state.expire_stale_telemetry(
@@ -86,6 +95,9 @@ def telemetry_loop(proto, mqtt, state, status, trace, stop: threading.Event) -> 
                 status.set(smoke_fresh=False)
             if trace:
                 trace.emit("ros.smoke.stale", level="warn", source=config.smoke_source)
+        for channel in state.expire_stale_providers(provider_ttls):
+            if trace:
+                trace.emit("ros.telemetry.stale", level="warn", channel=channel)
         status_msg = status_uplink.make_status(proto, state)
         if status_msg is not None:
             # status 为业务遥测，契约 QoS1；heartbeat/sensor/location 为 QoS0。
@@ -213,6 +225,26 @@ def main() -> int:
     ros.start()
     mqtt.start()
 
+    # 5) LAN 只读网关（默认关闭；默认 loopback；命令恒 CONTROL_DISABLED）
+    gateway = None
+    if config.local_gateway_enabled:
+        from .local_gateway import LocalGateway
+
+        gateway = LocalGateway(config, state, config.vehicle_id, identity.boot_id)
+        try:
+            gateway.start()
+            LOG.info(
+                "LAN 只读网关已启动 %s:%s（read-only, command=CONTROL_DISABLED）",
+                config.local_gateway_host,
+                config.local_gateway_port,
+            )
+        except RuntimeError as exc:
+            LOG.error("LAN 网关拒绝启动（非 loopback 需 OWNER 批准 OAG-01）：%s", exc)
+            gateway = None
+        except OSError as exc:
+            LOG.error("LAN 网关端口占用，启动失败：%s", exc)
+            gateway = None
+
     # 4) 周期上报线程
     threads = [
         threading.Thread(target=heartbeat_loop, args=(proto, mqtt, status, stop), daemon=True),
@@ -228,6 +260,8 @@ def main() -> int:
     finally:
         trace.emit("bridge.stopping", level="ok", boot=identity.boot_id)
         ros.stop()
+        if gateway is not None:
+            gateway.stop()
         info = mqtt.publish(
             proto.topic("availability"),
             avail_uplink.make_availability(proto, "offline", reason="BRIDGE_STOP"),

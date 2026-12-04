@@ -9,6 +9,14 @@ export interface UserProfile {
   permissions: string[]
 }
 
+export interface TelemetryView {
+  value?: number | null
+  source?: 'typed' | 'legacy' | null
+  detail?: Record<string, unknown> | null
+  sample_received_at?: string | null
+  view_received_at?: string | null
+}
+
 export interface RobotState {
   agent_protocol?: 'CANONICAL_MQTT' | 'VEHICLE_AGENT_V1' | 'ROS_COMPAT'
   vehicle_agent_ready?: Record<string, boolean>
@@ -47,6 +55,17 @@ export interface RobotState {
   smoke?: number
   bottom_ir?: number
   top_ir?: number
+  /** G2-F typed telemetry（WS vehicle.sensor 事件投影；无 Provider 时键缺失，绝不填 0/false） */
+  thermal?: { value?: number | null; source_stamp?: string | null; received_at?: string | null } | null
+  battery_info?: Record<string, unknown> | null
+  smog_status?: Record<string, unknown> | null
+  robot_status?: Record<string, unknown> | null
+  /**
+   * R1-TEL-01 归一化数据源视图（Ingress 单一权威投影）：
+   * 主值与详情来自同一条样本；typed 新鲜时优先，typed 过期后 legacy 接管（detail 一并清除）。
+   */
+  battery_view?: TelemetryView | null
+  smoke_view?: TelemetryView | null
   server_received_at?: string
   localization_status?: string
   supported_commands?: string[]
@@ -191,6 +210,10 @@ export interface Task {
   progress: number
   target_parking_slot_id?: string
   created_at: string
+  started_at?: string | null
+  completed_at?: string | null
+  failure_code?: string | null
+  failure_message?: string | null
   parameters_json?: Record<string, any>
 }
 

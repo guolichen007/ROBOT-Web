@@ -1,0 +1,61 @@
+{
+  "fixture_id": "SIMULATED_INVALID_POSE_MATRIX",
+  "cases": [
+    {
+      "id": "empty",
+      "expected": "REJECT"
+    },
+    {
+      "id": "missing_x",
+      "expected": "REJECT"
+    },
+    {
+      "id": "missing_yaw",
+      "expected": "UNKNOWN_OR_REJECT"
+    },
+    {
+      "id": "nan_inf",
+      "expected": "REJECT"
+    },
+    {
+      "id": "invalid_quaternion",
+      "expected": "REJECT"
+    },
+    {
+      "id": "wrong_frame",
+      "expected": "HIDDEN_OR_REJECT"
+    },
+    {
+      "id": "missing_stamp",
+      "expected": "NO_LIVE"
+    },
+    {
+      "id": "future_stamp",
+      "expected": "REJECT"
+    },
+    {
+      "id": "stale_stamp",
+      "expected": "STALE"
+    },
+    {
+      "id": "wrong_checksum",
+      "expected": "HIDDEN"
+    },
+    {
+      "id": "old_boot",
+      "expected": "NOT_LIVE"
+    },
+    {
+      "id": "seq_regression",
+      "expected": "REJECT_OR_IGNORE"
+    },
+    {
+      "id": "provider_switch",
+      "expected": "INVALIDATE_OLD_SESSION"
+    },
+    {
+      "id": "high_covariance",
+      "expected": "DEGRADED"
+    }
+  ]
+}

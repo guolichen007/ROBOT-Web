@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 import threading
 
-from ..protocol import Protocol, TASK_CMDS
+from ..protocol import TASK_CMDS, Protocol
 from ..state import BridgeState
 from .command_dedup import CommandDedup
 from .command_validator import validate_received_command

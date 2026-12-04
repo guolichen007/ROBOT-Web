@@ -21,7 +21,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from app.core.audit import write_audit
@@ -34,6 +34,7 @@ from app.db.models import (
     MapVersion,
     Robot,
     SceneCorridor,
+    SceneDisplayLayer,
     SceneLoadRequest,
     SceneParkingSlot,
     ScenePoint,
@@ -785,43 +786,156 @@ def list_scenes(
     db: DbSession,
     _: AuthContext = Depends(require_permission("map.read")),
     site_id: str | None = None,
-) -> list[dict]:
-    """Saved V2.1 scenes (storage_version=2) for the reopen entry of the editor."""
+    page: int = 1,
+    page_size: int = 200,
+    q: str | None = None,
+    status: Literal["DRAFT", "PUBLISHED", "ARCHIVED"] | None = None,
+) -> dict:
+    """Saved V2.1 scenes (storage_version=2) for the reopen entry of the editor.
+
+    WEB-HARDWARE-READY-02 MAP-01..03：分页 + 搜索（map_code/version）+ 状态筛选 +
+    checksum/资产摘要分列（nav_image_sha256 / nav_yaml_sha256 / nav_map_checksum /
+    has_nav_image / has_nav_yaml / display_layers）。
+    """
+    page = max(1, page)
+    page_size = min(max(1, page_size), 200)
     query = (
         select(MapVersion, Map)
         .join(Map, Map.id == MapVersion.map_id)
         .where(MapVersion.storage_version == 2)
-        .order_by(MapVersion.created_at.desc())
-        .limit(200)
     )
     if site_id:
         query = query.where(Map.site_id == site_id)
-    rows = db.execute(query).all()
-    return [
-        {
-            "scene_id": v.id,
-            "map_code": m.code,
-            "site_id": m.site_id,
-            "version": v.version,
-            "status": v.status,
-            "revision": v.revision,
-            "scene_digest": v.scene_digest,
-            "traversability": v.traversability,
-            "created_at": v.created_at.isoformat() if v.created_at else None,
-            "published_at": v.published_at.isoformat() if v.published_at else None,
-            "points": db.scalar(
-                select(func.count())
-                .select_from(ScenePoint)
-                .where(ScenePoint.map_version_id == v.id)
-            ),
-            "routes": db.scalar(
-                select(func.count())
-                .select_from(SceneRoute)
-                .where(SceneRoute.map_version_id == v.id)
-            ),
+    if status:
+        query = query.where(MapVersion.status == status)
+    if q and q.strip():
+        like = f"%{q.strip()}%"
+        query = query.where(
+            or_(Map.code.ilike(like), MapVersion.version.ilike(like))
+        )
+    total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
+    rows = db.execute(
+        query.order_by(MapVersion.created_at.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    ).all()
+    items = []
+    for v, m in rows:
+        items.append(
+            {
+                "scene_id": v.id,
+                "map_code": m.code,
+                "site_id": m.site_id,
+                "version": v.version,
+                "status": v.status,
+                "revision": v.revision,
+                "scene_digest": v.scene_digest,
+                "traversability": v.traversability,
+                "nav_image_sha256": v.nav_image_sha256,
+                "nav_yaml_sha256": v.nav_yaml_sha256,
+                "nav_map_checksum": v.nav_map_checksum,
+                "has_nav_image": v.nav_image_asset_id is not None,
+                "has_nav_yaml": v.nav_yaml_asset_id is not None,
+                "display_layers": db.scalar(
+                    select(func.count())
+                    .select_from(SceneDisplayLayer)
+                    .where(SceneDisplayLayer.map_version_id == v.id)
+                ),
+                "created_at": v.created_at.isoformat() if v.created_at else None,
+                "published_at": v.published_at.isoformat() if v.published_at else None,
+                "points": db.scalar(
+                    select(func.count())
+                    .select_from(ScenePoint)
+                    .where(ScenePoint.map_version_id == v.id)
+                ),
+                "routes": db.scalar(
+                    select(func.count())
+                    .select_from(SceneRoute)
+                    .where(SceneRoute.map_version_id == v.id)
+                ),
+            }
+        )
+    return {"items": items, "total": total, "page": page, "page_size": page_size}
+
+
+class CompareIn(BaseModel):
+    other: str = Field(pattern=UUID)
+
+
+def _uid_set(db, model, version_id: str, key: str) -> set[str]:
+    return {
+        str(getattr(row, key))
+        for row in db.scalars(select(model).where(model.map_version_id == version_id)).all()
+    }
+
+
+def _field_diff(base: Any, other: Any) -> dict[str, Any]:
+    return {"base": base, "other": other, "changed": base != other}
+
+
+@router.get("/{scene_id}/compare")
+def compare_versions(
+    scene_id: str,
+    db: DbSession,
+    _: AuthContext = Depends(require_permission("map.read")),
+    other: str | None = None,
+) -> dict:
+    """MAP-05 版本比较：两版本身份/几何/校验和/点线车位走廊差异（只读，跨站点拒绝）。"""
+    if not other:
+        raise PlatformError("COMPARE_TARGET_REQUIRED", "缺少 other 版本 ID", status_code=422)
+    base = _v2(db, scene_id)
+    target = _v2(db, other)
+    if base.map_id != target.map_id:
+        raise PlatformError(
+            "SCENE_SITE_MISMATCH", "只能比较同一地图（站点）下的版本", status_code=409
+        )
+    models = (
+        (ScenePoint, "point_uid"),
+        (SceneRoute, "route_uid"),
+        (SceneParkingSlot, "slot_uid"),
+        (SceneCorridor, "corridor_uid"),
+    )
+    identity_fields = (
+        ("nav_image_sha256", "导航栅格"),
+        ("nav_yaml_sha256", "导航 YAML"),
+        ("nav_map_checksum", "车端导航地图校验和"),
+        ("width_px", "栅格宽"),
+        ("height_px", "栅格高"),
+        ("resolution_m_per_pixel", "分辨率"),
+        ("origin_x", "原点 X"),
+        ("origin_y", "原点 Y"),
+        ("origin_yaw", "原点偏航"),
+        ("negate", "negate"),
+        ("occupied_thresh", "占用阈值"),
+        ("free_thresh", "空闲阈值"),
+    )
+    diff: dict[str, Any] = {"identity": {}, "geometry": {}, "children": {}}
+    for field, label in identity_fields:
+        diff["geometry"][field] = {
+            "label": label,
+            **_field_diff(getattr(base, field), getattr(target, field)),
         }
-        for v, m in rows
-    ]
+    diff["identity"] = {
+        "version": _field_diff(base.version, target.version),
+        "status": _field_diff(base.status, target.status),
+        "revision": _field_diff(base.revision, target.revision),
+        "scene_digest": _field_diff(base.scene_digest, target.scene_digest),
+        "traversability": _field_diff(base.traversability, target.traversability),
+    }
+    for model, key in models:
+        base_uids = _uid_set(db, model, base.id, key)
+        other_uids = _uid_set(db, model, target.id, key)
+        diff["children"][model.__tablename__] = {
+            "base_count": len(base_uids),
+            "other_count": len(other_uids),
+            "added": sorted(other_uids - base_uids),
+            "removed": sorted(base_uids - other_uids),
+        }
+    return {
+        "base": {"scene_id": base.id, "version": base.version, "status": base.status},
+        "other": {"scene_id": target.id, "version": target.version, "status": target.status},
+        "diff": diff,
+    }
 
 
 class TeachIn(BaseModel):

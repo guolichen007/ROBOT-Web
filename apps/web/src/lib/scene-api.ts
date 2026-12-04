@@ -37,11 +37,18 @@ export interface ServerCorridor {
 export interface SceneListItem {
   scene_id: string
   map_code: string
+  site_id?: string
   version: string
   status: 'DRAFT' | 'PUBLISHED' | 'ARCHIVED'
   revision: number
   scene_digest: string | null
   traversability: string
+  nav_image_sha256?: string | null
+  nav_yaml_sha256?: string | null
+  nav_map_checksum?: string | null
+  has_nav_image?: boolean
+  has_nav_yaml?: boolean
+  display_layers?: number
   created_at: string | null
   published_at: string | null
   points: number
@@ -210,8 +217,29 @@ export async function saveScene(
   ).data
 }
 
-export async function listScenes(): Promise<SceneListItem[]> {
-  return (await api.get('/scenes')).data
+export interface SceneListParams {
+  page?: number
+  page_size?: number
+  q?: string
+  status?: 'DRAFT' | 'PUBLISHED' | 'ARCHIVED'
+  site_id?: string
+}
+
+export interface SceneListResult {
+  items: SceneListItem[]
+  total: number
+  page: number
+  page_size: number
+}
+
+export async function listScenes(params: SceneListParams = {}): Promise<SceneListResult> {
+  const query: Record<string, string | number> = {}
+  if (params.page !== undefined && params.page > 0) query.page = params.page
+  if (params.page_size !== undefined && params.page_size > 0) query.page_size = params.page_size
+  if (params.q) query.q = params.q
+  if (params.status) query.status = params.status
+  if (params.site_id) query.site_id = params.site_id
+  return (await api.get('/scenes', { params: query })).data
 }
 export async function setNavMapChecksum(id: string, rev: number, checksum: string): Promise<ServerScene> {
   return (await api.put(`/scenes/${id}/nav-map-checksum`, { expected_revision: rev, map_checksum: checksum }))
@@ -300,6 +328,7 @@ export interface ConsoleView {
     age_s: number | null
     boot_id: string | null
     source: string | null
+    provider?: string | null
     localization_status: string | null
   }
   legacy_map_allowed: boolean

@@ -80,7 +80,7 @@
           版本比较
         </button>
         <button
-          v-if="editor && sceneId && editor.scene.status === 'PUBLISHED'"
+          v-if="editor && sceneId && editor.scene.status === 'PUBLISHED' && auth.can('map.publish')"
           type="button"
           :disabled="busy"
           data-testid="se-archive"
@@ -92,6 +92,7 @@
           发布前校验
         </button>
         <button
+          v-if="auth.can('map.publish')"
           type="button"
           :disabled="!editor || !sceneId || busy || editor.scene.status !== 'DRAFT' || editor.dirty"
           :title="editor?.dirty ? '请先保存草稿' : '原子发布：校验、计算摘要并冻结为不可变资产'"
@@ -134,6 +135,22 @@
 
     <section v-if="!editor" class="se-list" data-testid="se-scene-list">
       <h2>已保存场景</h2>
+      <div class="se-list-tools">
+        <input
+          v-model="sceneQ"
+          type="search"
+          placeholder="搜索 map_code / 版本号"
+          aria-label="搜索场景"
+          data-testid="se-scene-search"
+          @keyup.enter="resetScenePage"
+        />
+        <select v-model="sceneStatus" aria-label="状态筛选" data-testid="se-scene-status">
+          <option value="">全部状态</option>
+          <option value="DRAFT">DRAFT</option>
+          <option value="PUBLISHED">PUBLISHED</option>
+          <option value="ARCHIVED">ARCHIVED</option>
+        </select>
+      </div>
       <p v-if="!scenes.length" class="se-meta">暂无已保存场景；导入导航地图后保存即可在此重新打开。</p>
       <button
         v-for="item in scenes"
@@ -146,7 +163,30 @@
         {{ item.map_code }} · {{ item.version }} · {{ item.status }} rev {{ item.revision }} ·
         {{ item.points }} 点 / {{ item.routes }} 路线
         <span v-if="item.scene_digest" class="num">· {{ item.scene_digest.slice(0, 8) }}</span>
+        <span v-if="item.nav_map_checksum" class="num">
+          · checksum {{ item.nav_map_checksum.slice(0, 8) }}
+        </span>
+        <span v-if="item.has_nav_image" class="num">· 栅格</span>
       </button>
+      <div class="se-list-pager" data-testid="se-scene-pager">
+        <button
+          type="button"
+          :disabled="scenePage <= 1"
+          data-testid="se-scene-prev"
+          @click="scenePage -= 1"
+        >
+          上一页
+        </button>
+        <span>第 {{ scenePage }} 页 · 共 {{ sceneTotal }} 条</span>
+        <button
+          type="button"
+          :disabled="scenePage * SCENE_PAGE_SIZE >= sceneTotal"
+          data-testid="se-scene-next"
+          @click="scenePage += 1"
+        >
+          下一页
+        </button>
+      </div>
     </section>
     <div v-if="!editor" class="se-empty">
       <p>
@@ -1384,6 +1424,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, triggerRef, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import { useAuthStore } from '@/stores/auth'
 import { api } from '@/lib/api'
 import { compareScenes, isEmptyDiff, type SceneDiff, type DiffKind } from '@/lib/scene-diff'
 import { buildPublishChecks, type PublishCheckReport } from '@/lib/publish-checks'
@@ -1452,6 +1493,32 @@ const serverRevision = ref(0)
 const saving = ref(false)
 const busy = ref(false)
 const scenes = ref<SceneListItem[]>([])
+const auth = useAuthStore()
+const sceneQ = ref('')
+const sceneStatus = ref<'DRAFT' | 'PUBLISHED' | 'ARCHIVED' | ''>('')
+const scenePage = ref(1)
+const sceneTotal = ref(0)
+const SCENE_PAGE_SIZE = 20
+
+async function loadSceneList(): Promise<void> {
+  const result = await listScenes({
+    page: scenePage.value,
+    page_size: SCENE_PAGE_SIZE,
+    q: sceneQ.value || undefined,
+    status: sceneStatus.value || undefined,
+  })
+  scenes.value = result.items
+  sceneTotal.value = result.total
+}
+
+function resetScenePage(): void {
+  scenePage.value = 1
+  void loadSceneList().catch(() => (scenes.value = []))
+}
+
+watch([sceneQ, sceneStatus, scenePage], () => {
+  if (!editor.value) void loadSceneList().catch(() => (scenes.value = []))
+})
 const digest = ref<string | null>(null)
 const teachVehicle = ref('')
 const consoleVehicle = ref('R002')
@@ -1794,7 +1861,7 @@ async function toggleCompare(): Promise<void> {
   compareOpen.value = !compareOpen.value
   if (!compareOpen.value) return
   try {
-    scenes.value = await listScenes()
+    await loadSceneList()
   } catch {
     /* 列表刷新失败时沿用已有列表 */
   }
@@ -2910,9 +2977,7 @@ onMounted(() => {
   window.addEventListener('beforeunload', beforeUnload)
   void loadSites()
   const id = typeof route.query.scene === 'string' ? route.query.scene : ''
-  listScenes()
-    .then((items) => (scenes.value = items))
-    .catch(() => (scenes.value = []))
+  loadSceneList().catch(() => (scenes.value = []))
   if (id) {
     openServerScene(id).catch((err) => {
       error.value = `加载场景失败：${apiErrorText(err)}`

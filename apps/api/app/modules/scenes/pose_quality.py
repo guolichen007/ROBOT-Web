@@ -27,6 +27,10 @@ from typing import Any
 
 POSE_FUTURE_TOLERANCE_S = 1.0
 
+# 定位 Provider 显式枚举（与车端 FIREBOT_LOCATION_PROVIDER 一致）。
+PROVIDER_CARTOGRAPHER = "cartographer_tracked_pose"
+PROVIDER_AMCL = "amcl_pose"
+
 
 def ts(value: Any) -> datetime | None:
     if not value or not isinstance(value, str):
@@ -95,6 +99,7 @@ def pose_quality(
         "observed_age_s": round((now - observed).total_seconds(), 3) if observed else None,
         "boot_id": latest.get("pose_boot_id"),
         "source": latest.get("pose_source"),
+        "provider": latest.get("pose_provider"),
         "localization_status": latest.get("localization_status"),
         "identity": identity_state,
     }
@@ -142,5 +147,10 @@ def pose_quality(
         reasons.append(f"MAP_{identity_state}")
     else:
         state = "LIVE"
+    if state == "LIVE" and latest.get("pose_provider") == PROVIDER_CARTOGRAPHER:
+        # Cartographer PoseStamped 无 covariance/独立 quality source：只能 UNVERIFIED，
+        # 绝不通过猜测升级为 LIVE。
+        state = "UNVERIFIED"
+        reasons.append("CARTOGRAPHER_NO_INDEPENDENT_QUALITY")
     base.update(state=state, reasons=reasons)
     return base

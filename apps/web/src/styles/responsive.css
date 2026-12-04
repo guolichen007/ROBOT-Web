@@ -399,6 +399,27 @@
   grid-row: auto;
   min-height: 360px;
 }
+.console-telemetry-strip {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.console-telemetry-strip > details {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.video-float-open {
+  align-self: flex-start;
+  border: 1px solid #9fb3c8;
+  background: #ffffff;
+  border-radius: 6px;
+  padding: 4px 12px;
+  font-size: 12px;
+  color: #33415c;
+  cursor: pointer;
+}
 .console-side {
   min-width: 0;
   min-height: 0;

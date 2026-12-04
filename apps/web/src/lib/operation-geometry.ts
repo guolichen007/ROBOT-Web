@@ -24,7 +24,9 @@ import {
 } from '@/lib/scene-editor'
 import type { XY } from '@/lib/scene-editor'
 
-/** R3 候选车体外形假设（未实测，非认证值）。 */
+/** R002 车体外形（G2-B）：3.0×1.5 m 为 `mecanum_car_real_dual_lidar.urdf` base_link box 的
+ * 源码名义值，不是现场测量/认证值。旧 `web_nav/config.js` 注释 2.21×1.45 与该 URDF 冲突，
+ * 以 URDF 为准（车辆仓库侧注释修正已登记 docs/agent-state，不在本仓库）。 */
 export const VEHICLE_LENGTH_M = 3.0
 export const VEHICLE_WIDTH_M = 1.5
 /** OWNER 名义净距：右侧闭合车身外缘到目标车辆外缘 1.0 m。 */

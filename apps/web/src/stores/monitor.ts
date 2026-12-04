@@ -45,6 +45,8 @@ export const useMonitorStore = defineStore('monitor', () => {
   const connected = ref(false)
   const resyncing = ref(false)
   const lastStreamId = ref('0-0')
+  /** G2-C：最近一条 vehicle.location 事件（车辆 ID + 到达时刻），驱动控制台位姿增量刷新 */
+  const poseEventTick = ref<{ vehicle_id: string; at: number } | null>(null)
   // WEB-R1-MIN：服务端撤销会话（账号停用 / 权限变更 / 密码重置）后置 true，停止重连。
   const sessionRevoked = ref(false)
   let socket: WebSocket | null = null
@@ -175,6 +177,9 @@ export const useMonitorStore = defineStore('monitor', () => {
   function applyEvent(event: RealtimeEvent): void {
     lastStreamId.value = event.stream_id
     snapshot.value.snapshot_watermark = event.stream_id
+    if (event.event_type === 'vehicle.location') {
+      poseEventTick.value = { vehicle_id: String(event.data.vehicle_id || ''), at: Date.now() }
+    }
     if (event.event_type.startsWith('robot.') || event.event_type.startsWith('vehicle.')) {
       const vehicleId = String(event.data.vehicle_id || '')
       const index = snapshot.value.robots.findIndex((item) => item.vehicle_id === vehicleId)
@@ -363,6 +368,7 @@ export const useMonitorStore = defineStore('monitor', () => {
     activeRobotId,
     robot,
     enabledRobots,
+    poseEventTick,
     activeAlarm,
     activeRobotTasks,
     activeTask,

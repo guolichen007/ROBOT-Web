@@ -1,0 +1,18 @@
+{
+  "fixture_id": "SIMULATED_BATTERY_001",
+  "topic": "/battery/status",
+  "type": "battery_sdk/BatteryInfo",
+  "message": {
+    "battery_percentage": 86.0,
+    "battery_voltage": 48.2,
+    "battery_current": -2.1,
+    "battery_temperature": 31.0,
+    "battery_capacity": 18.4,
+    "battery_charge_state": 2,
+    "battery_cycle_count": 112
+  },
+  "expected": {
+    "source_stamp": "UNAVAILABLE_NO_HEADER",
+    "timestamp_semantics": "receive time only"
+  }
+}

@@ -32,3 +32,6 @@ secrets/
 # G1-R1 隔离 systemd 验收测试树（测试凭证不入库）
 sysd-acceptance/
 .g3-web-evidence/
+
+# 执行包解压 / pytest basetemp / 调试脚本（REPAIR-SIMULATION-R1）
+.tmp/

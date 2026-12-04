@@ -12,7 +12,11 @@ metricsAddress: :9998
 rtsp: yes
 rtspAddress: :8554
 webrtc: yes
-webrtcAddress: :8889
+webrtcAddress: :18889
 webrtcAllowOrigins: ['*']
 paths:
   all_others:
+# R1-VIDEO-02：浏览器首帧需要可达 ICE 候选。测试栈以 loopback 发布 WHEP/ICE 端口
+# （仅 127.0.0.1，绝不暴露 LAN），mediamtx 在 SDP 中宣告 127.0.0.1 作为附加候选地址。
+webrtcAdditionalHosts: ['127.0.0.1']
+webrtcICEUDPMuxAddress: :18189

@@ -17,7 +17,7 @@ from uuid import uuid4
 import pytest
 from app.core.config import get_settings
 from app.core.events import get_redis
-from app.db.models import Robot, Task
+from app.db.models import Map, MapVersion, Robot, Task
 from app.db.session import SessionLocal
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, select
@@ -180,12 +180,24 @@ def test_console_admission_matches_creation_and_names_every_reason(client, auth,
     _pose(SIM_ID, sim)
     with SessionLocal.begin() as db:
         r002 = db.scalar(select(Robot).where(Robot.vehicle_id == "R002"))
+        # 测试隔离：前序模块可能在同一站点留下 SIM_GZ_R002 地图行（uq_map_site_code 冲突）。
+        # 先删除其版本（老库可能残留），再删除地图行，最后移动本测试的地图。
+        for stale in db.scalars(
+            select(Map).where(Map.site_id == r002.site_id, Map.code == "SIM_GZ_R002")
+        ).all():
+            for version in db.scalars(
+                select(MapVersion).where(MapVersion.map_id == stale.id)
+            ).all():
+                db.delete(version)
+            db.flush()  # ORM 无 Map→MapVersion 关系依赖排序：先落版本删除再删地图，避免 FK 冲突
+            db.delete(stale)
+        db.flush()
         db.scalar(select(Robot).where(Robot.vehicle_id == SIM_ID)).site_id = r002.site_id
     # bind the draft to the SIM vehicle console (same site as its map is not required for SIM)
-    from app.db.models import Map, MapVersion
+    from app.db.models import MapVersion as _MapVersion
 
     with SessionLocal.begin() as db:
-        version = db.get(MapVersion, draft["scene_id"])
+        version = db.get(_MapVersion, draft["scene_id"])
         db.get(Map, version.map_id).site_id = r002.site_id
     assert (
         client.put(

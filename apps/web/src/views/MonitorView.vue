@@ -23,8 +23,11 @@ import SituationBanner from '@/components/monitor/SituationBanner.vue'
 import VoiceStatusChip from '@/components/monitor/VoiceStatusChip.vue'
 import MapSelectionBar from '@/components/monitor/MapSelectionBar.vue'
 import VideoSurveillancePanel from '@/components/monitor/VideoSurveillancePanel.vue'
+import VideoFloatingPanel from '@/components/monitor/VideoFloatingPanel.vue'
 import VehicleAgentControls from '@/components/monitor/VehicleAgentControls.vue'
 import VehicleDiagnosticsPanel from '@/components/monitor/VehicleDiagnosticsPanel.vue'
+import VehicleTelemetryPanel from '@/components/monitor/VehicleTelemetryPanel.vue'
+import TaskTimelinePanel from '@/components/monitor/TaskTimelinePanel.vue'
 import DeviceControlPanel from '@/components/monitor/DeviceControlPanel.vue'
 import VehicleAgentKpis from '@/components/monitor/VehicleAgentKpis.vue'
 import PrimaryAlarmPanel from '@/components/monitor/PrimaryAlarmPanel.vue'
@@ -63,6 +66,15 @@ const CONTROL_TABS = [
 const mapMode = ref('live')
 // WEB-HMI-UI-01：车端诊断独立折叠详情区（默认折叠）
 const diagnosticsOpen = ref(false)
+const videoFloatOpen = ref(false)
+// R1-VIDEO-01 互斥 owner：浮窗打开时 rgb/thermal 由浮窗独占，docked 面板不挂载相同 stream
+const floatingStreamTypes = computed(() =>
+  videoFloatOpen.value
+    ? monitor.activeRobotStreams
+        .filter((s) => s.camera_type === 'roof_rgb' || s.camera_type === 'roof_thermal')
+        .map((s) => s.camera_type)
+    : [],
+)
 const busyMode = ref('')
 const busyCommand = ref('')
 const timeline = ref<AlarmTimelineItem[]>([])
@@ -105,6 +117,7 @@ const consoleScene = useConsoleScene(
   Date.now,
   3000,
   consoleScope,
+  computed(() => monitor.poseEventTick),
 )
 const sceneView = computed(() => {
   const view = consoleScene.view.value
@@ -955,6 +968,7 @@ onUnmounted(() => {
           v-if="mapKind === 'scene' && sceneView"
           :view="sceneView"
           :pose-state="consoleScene.poseState.value"
+          :track="consoleScene.track.value.points"
           :alarms="activeAlarms"
           :selected-point-id="selectedScenePointId"
           :selected-slot-id="selectedSceneSlotId"
@@ -1009,6 +1023,24 @@ onUnmounted(() => {
           :show-coverage="mapMode === 'live' && layers.coverage"
           @slot-click="selectedSlotId = $event.id"
         />
+        <!-- G2-F/G2-E/G2-D：传感器状态 + 任务时间线 + 视频浮窗入口（默认折叠，不挤占 R1C 视频列） -->
+        <div class="console-telemetry-strip" data-testid="console-telemetry-strip">
+          <VehicleTelemetryPanel
+            v-if="robot"
+            :robot="robot"
+            :pose-state="consoleScene.poseState.value"
+          />
+          <TaskTimelinePanel :tasks="monitor.activeRobotTasks" />
+          <button
+            v-if="monitor.activeRobotStreams.length"
+            type="button"
+            class="video-float-open"
+            data-testid="video-float-open"
+            @click="videoFloatOpen = !videoFloatOpen"
+          >
+            {{ videoFloatOpen ? '收起视频浮窗' : '打开视频浮窗' }}
+          </button>
+        </div>
         <SceneSlotBar
           v-if="mapKind === 'scene' && selectedSceneSlot && !selectedScenePoint"
           :parking-slot="selectedSceneSlot"
@@ -1067,10 +1099,18 @@ onUnmounted(() => {
         />
       </section>
       <div class="console-side">
-        <!-- WEB-R1C：右侧仅保留双视频（上 前方监控相机 / 下 红外热成像），纵向、原始比例 -->
-        <VideoSurveillancePanel :streams="monitor.activeRobotStreams" />
+        <!-- WEB-R1C：右侧仅保留双视频（上 前方监控相机 / 下 红外热成像），纵向、原始比例；
+             R1-VIDEO-01：浮窗打开时相同 stream 由浮窗独占，docked 不挂载第二播放器 -->
+        <VideoSurveillancePanel :streams="monitor.activeRobotStreams" :floating-types="floatingStreamTypes" />
       </div>
     </section>
+    <VideoFloatingPanel
+      v-if="videoFloatOpen && robot"
+      :key="robot.vehicle_id"
+      :streams="monitor.activeRobotStreams"
+      :vehicle-id="robot.vehicle_id"
+      @close="videoFloatOpen = false"
+    />
     <!-- WEB-R1C：车辆控制面板位于左侧系统设置下方（应用 Shell 插槽，仅综合控制台存在）。
          与 #workspace-alert 相同，用 Teleport defer 等 Shell 插入 document 后再解析 target。 -->
     <Teleport defer to="#sidebar-console-slot">

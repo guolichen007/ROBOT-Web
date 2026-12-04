@@ -1,0 +1,35 @@
+{
+  "fixture_id": "SIMULATED_COMMAND_REJECTION_MATRIX",
+  "simulated_only": true,
+  "cases": [
+    {
+      "id": "executor_disabled",
+      "expected": "CONTROL_DISABLED"
+    },
+    {
+      "id": "unsupported_capability",
+      "expected": "ROBOT_CAPABILITY_UNSUPPORTED"
+    },
+    {
+      "id": "expired",
+      "expected": "COMMAND_EXPIRED"
+    },
+    {
+      "id": "wrong_boot",
+      "expected": "ROBOT_BOOT_SESSION_UNKNOWN"
+    },
+    {
+      "id": "duplicate_command_id",
+      "expected": "IDEMPOTENT_REPLAY_NO_SECOND_EXECUTION"
+    },
+    {
+      "id": "no_ros_feedback",
+      "expected": "BRIDGE_ADAPTER_NOT_CONNECTED"
+    },
+    {
+      "id": "task_lock_conflict",
+      "expected": "ACTIVE_TASK_CONFLICT"
+    }
+  ],
+  "rule": "Fake accepted must never be enabled in real config"
+}

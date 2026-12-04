@@ -56,7 +56,12 @@
             "map_checksum": { "type": "string", "minLength": 8, "maxLength": 128 },
             "frame_id": { "const": "map" },
             "parking_slot_code": { "type": ["string", "null"] },
-            "localization_status": { "type": "string" }
+            "localization_status": { "type": "string" },
+            "provider": { "type": ["string", "null"] },
+            "provider_session": { "type": "string", "minLength": 1 },
+            "source_seq": { "type": "integer", "minimum": 0 },
+            "ros_observed_at": { "type": ["string", "null"], "format": "date-time" },
+            "bridge_received_at": { "type": ["string", "null"], "format": "date-time" }
           }
         }
       ]
@@ -87,14 +92,28 @@
             "smoke": { "type": "number" },
             "bottom_ir": { "type": "number" },
             "top_ir_max": { "type": "number" },
-            "payload": { "type": "object" }
+            "payload": { "type": "object" },
+            "battery_info": { "type": "object" },
+            "smog_status": { "type": "object" },
+            "thermal": { "type": "object" },
+            "robot_status": { "type": "object" },
+            "odom_sample": { "type": "object" },
+            "map_meta": { "type": "object" },
+            "path_meta": { "type": "object" }
           }
         },
         {
           "anyOf": [
             { "required": ["smoke"] },
             { "required": ["bottom_ir"] },
-            { "required": ["top_ir_max"] }
+            { "required": ["top_ir_max"] },
+            { "required": ["battery_info"] },
+            { "required": ["smog_status"] },
+            { "required": ["thermal"] },
+            { "required": ["robot_status"] },
+            { "required": ["odom_sample"] },
+            { "required": ["map_meta"] },
+            { "required": ["path_meta"] }
           ]
         }
       ]

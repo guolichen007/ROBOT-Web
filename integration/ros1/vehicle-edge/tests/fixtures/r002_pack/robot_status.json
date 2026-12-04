@@ -1,0 +1,29 @@
+{
+  "fixture_id": "SIMULATED_ROBOT_STATUS_001",
+  "topic": "/robot_status",
+  "type": "igk_robot/RobotStatus",
+  "message": {
+    "header": {
+      "seq": 505,
+      "stamp": {
+        "secs": 1796263200,
+        "nsecs": 50000000
+      },
+      "frame_id": "base_footprint"
+    },
+    "control_mode": 3,
+    "mode_str": "ROS",
+    "odom_x": 0.42,
+    "odom_y": 0.03,
+    "odom_yaw": 0.04,
+    "odom_vx": 0.12,
+    "odom_vy": 0.01,
+    "odom_wz": 0.02,
+    "cmd_vx": 0.1,
+    "cmd_vy": 0.0,
+    "cmd_wz": 0.0
+  },
+  "expected": {
+    "estop_active": "NOT_PRESENT_DO_NOT_INFER"
+  }
+}

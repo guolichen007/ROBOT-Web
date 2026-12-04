@@ -1,0 +1,70 @@
+{
+  "fixture_id": "SIMULATED_AMCL_POSE_001",
+  "topic": "/amcl_pose",
+  "type": "geometry_msgs/PoseWithCovarianceStamped",
+  "header": {
+    "seq": 202,
+    "stamp": {
+      "secs": 1796263200,
+      "nsecs": 20000000
+    },
+    "frame_id": "map"
+  },
+  "pose": {
+    "pose": {
+      "position": {
+        "x": 1.3,
+        "y": 2.45,
+        "z": 0.0
+      },
+      "orientation": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0749297,
+        "w": 0.9971888
+      }
+    },
+    "covariance": [
+      0.01,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0.01,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0.01
+    ]
+  },
+  "expected": {
+    "provider": "amcl_pose",
+    "quality": "CONFIG_DEPENDENT"
+  }
+}

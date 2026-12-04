@@ -10,7 +10,7 @@
  */
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { FullscreenIcon, ZoomInIcon, ZoomOutIcon } from 'tdesign-icons-vue-next'
-import robotTopUrl from '@/assets/yd/map/robot_topdown_v4.png'
+import VehicleModelSprite from '@/components/VehicleModelSprite.vue'
 import {
   fetchLayerUrl,
   type ConsoleView,
@@ -20,6 +20,8 @@ import {
 } from '@/lib/scene-api'
 import { SceneGrid, centerOn, matchAspect, scaleBar, zoomAt, type UV, type ViewBox } from '@/lib/scene-view'
 import { doorBandCorners, vehicleCorners } from '@/lib/operation-geometry'
+import { vehicleModelGeometry, type ProjectedModel } from '@/lib/vehicle-model'
+import type { PoseTrackPoint } from '@/lib/pose-track'
 import type { Alarm } from '@/types'
 
 const props = withDefaults(
@@ -33,6 +35,8 @@ const props = withDefaults(
     /** W1 §5.3: highlighted parking slot; clicking a slot emits slotClick (never motion) */
     selectedSlotId?: string | null
     showSlots?: boolean
+    /** G2-C 有界位姿轨迹（仅 LIVE 入轨；boot/map/frame 边界已在 composable 内重置） */
+    track?: PoseTrackPoint[]
   }>(),
   {
     alarms: () => [],
@@ -65,6 +69,16 @@ const activeLayer = computed(
 )
 const imageUrl = ref('')
 const imageError = ref('')
+// R1-MAP-01：栅格实际加载/绘制证据（SVG image 完成解码才算绘制，非仅容器存在）
+const rasterLoaded = ref(false)
+function onRasterLoad(): void {
+  rasterLoaded.value = true
+}
+function resetRaster(): void {
+  rasterLoaded.value = false
+  imageError.value = ''
+}
+watch(imageUrl, resetRaster)
 
 const frame = ref<HTMLDivElement>()
 const svg = ref<SVGSVGElement>()
@@ -176,6 +190,25 @@ const poseHeading = computed(() =>
     ? grid.value.headingDeg({ x: pose.value.x!, y: pose.value.y! }, pose.value.theta)
     : null,
 )
+/** G2-B R002 车模：世界几何投影到 UV；无 pose / HIDDEN / 缺 yaw 一律不绘制（不画原点假车）。 */
+const poseModel = computed<ProjectedModel | null>(() => {
+  if (!poseUv.value || pose.value.x == null || pose.value.y == null) return null
+  if (pose.value.theta == null || props.poseState === 'HIDDEN') return null
+  const model = vehicleModelGeometry({
+    x: pose.value.x,
+    y: pose.value.y,
+    yaw: pose.value.theta,
+    frame_id: 'map',
+  })
+  const project = (p: { x: number; y: number }) => toUv(p)
+  return {
+    corners: model.corners.map(project),
+    center: project(model.center),
+    front: project(model.front),
+    rear: project(model.rear),
+    heading: project(model.heading),
+  }
+})
 const isLive = computed(() => props.poseState === 'LIVE' && Boolean(poseUv.value))
 const isGhost = computed(
   () => Boolean(poseUv.value) && (props.poseState === 'STALE' || props.poseState === 'OFFLINE'),
@@ -223,6 +256,28 @@ const poseLabel = computed(() => {
       return '车辆位置未知（不推断、不放置到 HOME）'
   }
 })
+/** G2-C pose 溯源：provider/frame/时间/boot/地图身份 全量挂 title（截图证据可复核） */
+const poseProvenance = computed(() => {
+  const p = pose.value
+  const v = identity.value.vehicle
+  return [
+    `状态: ${props.poseState}`,
+    `provider: ${p.provider ?? p.source ?? '未知'}`,
+    `frame: ${p.frame_id ?? '未知'}`,
+    `观测: ${p.observed_at ?? '未知'}`,
+    `接收: ${p.received_at ?? '未知'}`,
+    `age: ${p.age_s ?? '未知'}s（观测 ${p.observed_age_s ?? '未知'}s）`,
+    `boot: ${p.boot_id ?? '未知'}`,
+    `map: ${v.map_code ?? '未知'} / checksum ${v.map_checksum ?? '未上报'}`,
+    `原因: ${p.reasons.join(', ') || '无'}`,
+  ].join(' · ')
+})
+const trackPoints = computed(() =>
+  (props.track ?? []).map((p) => {
+    const uv = toUv({ x: p.x, y: p.y })
+    return `${uv.u},${uv.v}`
+  }),
+)
 const vehicleAlarms = computed(() =>
   props.alarms.filter((a) => a.robot_vehicle_id === props.view.vehicle_id || !a.robot_vehicle_id),
 )
@@ -378,6 +433,11 @@ defineExpose({ vb, follow, layerKind })
     :data-viewbox="`${vb.x.toFixed(1)} ${vb.y.toFixed(1)} ${vb.w.toFixed(1)} ${vb.h.toFixed(1)}`"
     :data-pose-state="poseState"
     :data-identity="identity.state"
+    :data-grid-loaded="Boolean(imageUrl) && rasterLoaded"
+    :data-map-resolution="scene.nav_map.resolution_m_per_px"
+    :data-map-width="scene.nav_map.width_px"
+    :data-map-height="scene.nav_map.height_px"
+    :data-map-origin="`${scene.nav_map.origin.x},${scene.nav_map.origin.y},${scene.nav_map.origin.yaw ?? ''}`"
     @pointerdown="pointerDown"
     @pointermove="pointerMove"
     @pointerup="pointerUp"
@@ -403,6 +463,8 @@ defineExpose({ vb, follow, layerKind })
         preserveAspectRatio="none"
         class="scene-base"
         :data-sha="activeLayer?.sha256"
+        @load="onRasterLoad"
+        @error="imageError = 'RASTER_LOAD_FAILED'"
       />
       <rect :width="grid.w" :height="grid.h" class="scene-extent" />
 
@@ -483,14 +545,18 @@ defineExpose({ vb, follow, layerKind })
         </g>
       </g>
 
-      <g
-        v-if="isLive && poseUv"
-        :transform="`translate(${poseUv.u} ${poseUv.v}) scale(${k}) rotate(${(poseHeading ?? -90) + 90})`"
-        class="robot-marker live"
-        data-testid="scene-robot"
-      >
-        <image :href="robotTopUrl" x="-14" y="-21" width="28" height="42" />
-      </g>
+      <polyline
+        v-if="trackPoints.length > 1"
+        :points="trackPoints.join(' ')"
+        class="pose-track"
+        data-testid="pose-track"
+      />
+
+      <VehicleModelSprite
+        v-if="isLive && poseModel"
+        :model="poseModel"
+        :label="view.vehicle_id"
+      />
       <g
         v-else-if="isPreview && poseUv"
         :transform="`translate(${poseUv.u} ${poseUv.v}) scale(${k})`"
@@ -526,7 +592,12 @@ defineExpose({ vb, follow, layerKind })
       <span class="chip" :class="`identity-${identity.state.toLowerCase()}`" data-testid="scene-identity">
         {{ identityLabel }}
       </span>
-      <span class="chip" :class="`pose-${poseState.toLowerCase()}`" data-testid="scene-pose">
+      <span
+        class="chip"
+        :class="`pose-${poseState.toLowerCase()}`"
+        data-testid="scene-pose"
+        :title="poseProvenance"
+      >
         {{ poseLabel }}
       </span>
       <span v-if="!fireOpsConfigured" class="chip" data-testid="fire-ops-unconfigured"
@@ -628,6 +699,13 @@ defineExpose({ vb, follow, layerKind })
   background: #e9eef4;
   touch-action: none;
   cursor: grab;
+}
+.pose-track {
+  fill: none;
+  stroke: #1565c0;
+  stroke-width: 2;
+  stroke-opacity: 0.55;
+  stroke-linejoin: round;
 }
 .scene-map svg {
   width: 100%;

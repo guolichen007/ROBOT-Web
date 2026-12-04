@@ -144,7 +144,12 @@ def robot_readiness(db: Session, robot: Robot) -> dict[str, Any]:
         if not _supports(capability, command)
     ]
     if unsupported:
-        reasons.append("UNSUPPORTED_COMMANDS:" + ",".join(unsupported))
+        # R1 修复：reason code 必须满足发布合同模式 ^[A-Z][A-Z0-9_]{1,63}$。
+        # 旧形式 "UNSUPPORTED_COMMANDS:a,b" 含冒号/逗号，违反 firebot-web-v2.1 合同；
+        # 改为每命令一条合法 code（信息保留，不缩小含义）。
+        reasons.extend(
+            f"UNSUPPORTED_{command.upper().replace('-', '_')}" for command in unsupported
+        )
     v1_readiness = {}
     execution_ready: dict[str, Any] = {"profile": None, "commands": {}, "hardware": None}
     if robot.agent_protocol == "VEHICLE_AGENT_V1":

@@ -12,6 +12,8 @@ ignore = ["B008"]
 "services/vehicle_agent_v1_exec/ros/*.py" = ["UP017"]
 # G4-Fleet-R2：车端媒体组件运行于 Ubuntu 20.04 系统 python3.8（不得使用 3.10+ 语法/格式化建议）
 "integration/ros1/vehicle-edge/media/**/*.py" = ["UP"]
+# WEB-HARDWARE-READY-02：vehicle-edge bridge 同属车端 Python 3.8 运行时（同 media 组件理由）
+"integration/ros1/vehicle-edge/bridge/**/*.py" = ["UP"]
 
 [tool.mypy]
 python_version = "3.12"

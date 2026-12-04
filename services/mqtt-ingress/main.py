@@ -222,6 +222,9 @@ def update_online(db, robot: Robot, state: str, message: dict, reason: str | Non
     raw = redis.get(f"robot:{robot.vehicle_id}:latest")
     latest = json.loads(raw) if raw else {"vehicle_id": robot.vehicle_id, "robot_id": robot.id}
     latest["online_state"] = state
+    # WEB-HARDWARE-READY-02：boot 切换后投影必须同步刷新，避免旧 boot_id 残留在 latest
+    # 与 online_state 冲突（pose 安全仍由 pose_boot_id 独立校验）。
+    latest["boot_id"] = message["boot_id"]
     queue_redis_set(db, f"robot:{robot.vehicle_id}:latest", json.dumps(latest, ensure_ascii=False))
     if previous != state:
         db.add(
@@ -236,7 +239,47 @@ def update_online(db, robot: Robot, state: str, message: dict, reason: str | Non
         )
 
 
-POSE_PROVENANCE_KEYS = ("pose_observed_at", "pose_received_at", "pose_boot_id", "pose_source")
+POSE_PROVENANCE_KEYS = (
+    "pose_observed_at",
+    "pose_received_at",
+    "pose_boot_id",
+    "pose_source",
+    "pose_provider",
+    "pose_bridge_received_at",
+)
+
+# R1-POSE-01：canonical pose 的 Provider 枚举（与车端 FIREBOT_LOCATION_PROVIDER 一致）。
+SUPPORTED_POSE_PROVIDERS = {"amcl_pose", "cartographer_tracked_pose"}
+
+
+def pose_timestamp_contract(msg: dict) -> tuple[bool, str | None, datetime | None]:
+    """Canonical pose 的 Provider/ROS-stamp 合同（R1 P0-1）。
+
+    - provider key 完全不存在：legacy 历史消息，允许 envelope(source_ts) 兼容回退；
+      若显式携带 ros_observed_at 但非法，仍 fail-closed（保持历史行为）。
+    - provider key 存在：必须是受支持 Provider（amcl_pose / cartographer_tracked_pose），
+      且必须提供可解析的 ros_observed_at。缺失值/null/空串/none/未知值/缺 stamp/非法 stamp
+      一律拒绝 —— envelope timestamp 绝不冒充 ROS 观测时间；provider=null 不算 legacy。
+    返回 (trusted, reject_reason, observed_ts)。
+    """
+    raw = msg.get("ros_observed_at")
+    if "provider" not in msg:
+        if raw:
+            try:
+                return True, None, parse_time(str(raw))
+            except (TypeError, ValueError):
+                return False, "POSE_ROS_STAMP_INVALID", None
+        return True, None, None
+    provider = msg.get("provider")
+    if not isinstance(provider, str) or provider not in SUPPORTED_POSE_PROVIDERS:
+        return False, "POSE_PROVIDER_UNSUPPORTED", None
+    if not raw:
+        return False, "POSE_ROS_STAMP_MISSING", None
+    try:
+        observed = parse_time(str(raw))
+    except (TypeError, ValueError):
+        return False, "POSE_ROS_STAMP_INVALID", None
+    return True, None, observed
 
 
 def handle_location(
@@ -257,6 +300,10 @@ def handle_location(
         # stale Mock/canonical false value after the source is switched.
         latest.pop("estop_active", None)
     pose = msg["position"]
+    # R1-POSE-01：map 合同未核验路径（diagnostic only）不改历史行为，默认 trusted；
+    # 核验路径由 pose_timestamp_contract 覆写。
+    pose_trusted = True
+    pose_reject_reason: str | None = None
     pose_projection = (
         {
             "position": msg["position"],
@@ -282,14 +329,42 @@ def handle_location(
         # WEB-R2: pose-specific provenance. server_received_at / source_timestamp are shared by
         # sensor / odom / status samples and say nothing about how old the POSE is; teach and
         # the console map read only these keys (observation time, receive time, boot session).
-        pose_projection.update(
-            {
-                "pose_observed_at": source_ts.isoformat(),
+        # WEB-HARDWARE-READY-02 P-05/P-06：edge 显式携带 ros_observed_at/bridge_received_at 时
+        # 必须采用——envelope timestamp 绝不冒充 ROS stamp；显式携带但非法 → fail-closed
+        # 丢弃可信 pose 投影（绝不回退 envelope 冒充观测时间）。
+        # WEB-HARDWARE-READY-02 R1 P0-1（R1-POSE-01）：provider key 存在 → 新合同。
+        # 缺失值/null/空串/none/未知 provider、缺 ROS stamp、非法 stamp 一律 fail-closed：
+        # 清除旧可信 pose 投影、provenance 与 motion samples，使 pose_quality 不可能继续
+        # 判 LIVE（envelope timestamp 绝不冒充 ROS 观测时间）；诊断字段可保留。
+        pose_trusted, pose_reject_reason, observed_ts = pose_timestamp_contract(msg)
+        bridge_received = None
+        if msg.get("bridge_received_at"):
+            try:
+                bridge_received = parse_time(str(msg["bridge_received_at"]))
+            except (TypeError, ValueError):
+                bridge_received = None
+        if not pose_trusted:
+            for key in ("position", "x", "y", "theta", *POSE_PROVENANCE_KEYS):
+                latest.pop(key, None)
+            latest.pop("motion_samples", None)
+            pose_projection = {"diagnostic_pose": msg["position"]}
+            latest["pose_reject_reason"] = pose_reject_reason
+        else:
+            latest.pop("pose_reject_reason", None)
+            provider = msg.get("provider")
+            provenance = {
+                "pose_observed_at": (observed_ts or source_ts).isoformat(),
                 "pose_received_at": received.isoformat(),
                 "pose_boot_id": msg["boot_id"],
-                "pose_source": f"{source_kind}:location",
+                "pose_source": (
+                    f"{source_kind}:{provider}" if provider else f"{source_kind}:location"
+                ),
             }
-        )
+            if provider:
+                provenance["pose_provider"] = provider
+            if bridge_received is not None:
+                provenance["pose_bridge_received_at"] = bridge_received.isoformat()
+            pose_projection.update(provenance)
     latest.update(
         {
             "vehicle_id": robot.vehicle_id,
@@ -319,9 +394,11 @@ def handle_location(
             "server_received_at": received.isoformat(),
         }
     )
-    queue_redis_set(db, f"robot:{robot.vehicle_id}:latest", json.dumps(latest, ensure_ascii=False))
     if msg.get("battery") is not None:
+        # R1-TEL-01：location 内的 legacy battery 同样进入归一化 view（typed 优先不覆盖）
+        update_battery_view_legacy(latest, float(msg["battery"]), received)
         robot.battery = float(msg["battery"])
+    queue_redis_set(db, f"robot:{robot.vehicle_id}:latest", json.dumps(latest, ensure_ascii=False))
     robot.current_map_version = msg["map_version"]
     if settings.firebot_deployment_env == "SIM":
         # WEB-R1C: retry platform-side success confirmation with this fresh sample
@@ -343,9 +420,9 @@ def handle_location(
                 robot_id=robot.id,
                 source_timestamp=source_ts,
                 server_received_at=received,
-                x=pose["x"],
-                y=pose["y"],
-                theta=pose["theta"],
+                x=pose["x"] if pose_trusted else None,
+                y=pose["y"] if pose_trusted else None,
+                theta=pose["theta"] if pose_trusted else None,
                 linear_speed=msg.get("linear_speed"),
                 angular_speed=msg.get("angular_speed"),
                 battery=msg.get("battery", robot.battery),
@@ -429,12 +506,136 @@ def handle_status(
     if "active_task_id" in msg:
         updates["active_task_id"] = robot.current_task_id
     latest.update(updates)
+    # R1-TEL-01：legacy battery 写入归一化 view（typed 仍新鲜时不覆盖）
+    if "battery" in msg:
+        update_battery_view_legacy(latest, robot.battery, received)
     # Redis latest 保持业务值投影合同；data_channels 只进 realtime event，不进 Redis latest
     queue_redis_set(db, f"robot:{robot.vehicle_id}:latest", json.dumps(latest, ensure_ascii=False))
     event_payload = dict(latest)
     if channel_delta:
         event_payload["data_channels"] = channel_delta
     queue_event(db, "vehicle.status", event_payload)
+
+
+def touch_sample_channel(
+    db, robot: Robot, channel_name: str, sample: dict, source_ts: datetime,
+    received: datetime, source_kind: str,
+) -> dict:
+    """typed 结构化样本的字段通道新鲜度。
+
+    sample 含 "source_stamp" 键时以样本值为准：显式 None（BatteryInfo/Float32 无 Header）
+    即 last_source_timestamp=None —— 绝不伪造 source stamp。
+    """
+    channel = db.scalar(
+        select(RobotDataChannel).where(
+            RobotDataChannel.robot_id == robot.id,
+            RobotDataChannel.channel == channel_name,
+        )
+    )
+    if not channel:
+        channel = RobotDataChannel(robot_id=robot.id, channel=channel_name)
+        db.add(channel)
+    channel.support_state = "CONNECTED"
+    channel.quality = "GOOD"
+    channel.source_kind = source_kind
+    if isinstance(sample, dict) and "source_stamp" in sample:
+        value = sample.get("source_stamp")
+        channel.last_source_timestamp = parse_time(value) if value else None
+    else:
+        channel.last_source_timestamp = source_ts
+    channel.last_received_at = received
+    return {
+        "channel": channel_name,
+        "support_state": "CONNECTED",
+        "quality": "GOOD",
+        "source_kind": source_kind,
+        "last_source_timestamp": (
+            channel.last_source_timestamp.isoformat()
+            if channel.last_source_timestamp
+            else None
+        ),
+        "last_received_at": received.isoformat(),
+    }
+
+
+# R1-TEL-01：battery/smoke 单一数据源归一化投影。
+# 每 channel 一条权威 view：{value, source, detail, sample_received_at, view_received_at}。
+# typed 样本新鲜时 typed 优先（主值与详情同一条样本，绝不新旧混样）；
+# typed 过期后 legacy 才接管（旧结构化 detail 一并丢弃）。
+TYPED_VIEW_PRIORITY_MAX_AGE_S = 30.0
+BATTERY_DETAIL_KEYS = (
+    "battery_voltage",
+    "battery_current",
+    "battery_temperature",
+    "battery_capacity",
+    "battery_charge_state",
+    "battery_cycle_count",
+)
+SMOKE_DETAIL_KEYS = ("raw_value", "alarm")
+
+
+def _view_age_s(view: dict, received: datetime) -> float:
+    raw = view.get("view_received_at")
+    if not raw:
+        return float("inf")
+    try:
+        return (received - parse_time(str(raw))).total_seconds()
+    except (TypeError, ValueError):
+        return float("inf")
+
+
+def update_battery_view_typed(latest: dict, typed: dict, received: datetime) -> None:
+    latest["battery_view"] = {
+        "value": typed.get("battery_percentage"),
+        "source": "typed",
+        "detail": {key: typed.get(key) for key in BATTERY_DETAIL_KEYS},
+        "sample_received_at": typed.get("received_at"),
+        "view_received_at": received.isoformat(),
+    }
+
+
+def update_battery_view_legacy(latest: dict, value: float | None, received: datetime) -> None:
+    view = latest.get("battery_view")
+    if (
+        isinstance(view, dict)
+        and view.get("source") == "typed"
+        and _view_age_s(view, received) <= TYPED_VIEW_PRIORITY_MAX_AGE_S
+    ):
+        return  # typed 仍新鲜：legacy 不覆盖（绝不混样）
+    latest["battery_view"] = {
+        "value": value,
+        "source": "legacy",
+        "detail": None,
+        "sample_received_at": None,
+        "view_received_at": received.isoformat(),
+    }
+
+
+def update_smoke_view_typed(latest: dict, typed: dict, received: datetime) -> None:
+    latest["smoke_view"] = {
+        "value": typed.get("percentage"),
+        "source": "typed",
+        "detail": {key: typed.get(key) for key in SMOKE_DETAIL_KEYS},
+        "sample_received_at": typed.get("received_at"),
+        "view_received_at": received.isoformat(),
+    }
+
+
+def update_smoke_view_legacy(latest: dict, value: float | None, received: datetime) -> None:
+    view = latest.get("smoke_view")
+    if (
+        isinstance(view, dict)
+        and view.get("source") == "typed"
+        and _view_age_s(view, received) <= TYPED_VIEW_PRIORITY_MAX_AGE_S
+    ):
+        return  # typed 仍新鲜：legacy 不覆盖（绝不混样）
+    latest["smoke_view"] = {
+        "value": value,
+        "source": "legacy",
+        "detail": None,
+        "sample_received_at": None,
+        "view_received_at": received.isoformat(),
+    }
 
 
 def handle_sensor(
@@ -444,6 +645,8 @@ def handle_sensor(
 
     v1.3 sensor is capability-driven: ``smoke`` is required, bottom_ir/top_ir_max
     are optional and only present when the vehicle actually has that sensor.
+    WEB-HARDWARE-READY-02：typed provider 结构化样本（battery_info/smog_status/thermal/
+    robot_status/odom_sample/map_meta/path_meta）随 sensor 上行；每 channel 独立新鲜度。
     """
     smoke = msg.get("smoke")
     bottom_ir = msg.get("bottom_ir")
@@ -453,6 +656,25 @@ def handle_sensor(
         channel_delta["smoke"] = touch_field_channel(
             db, robot, "smoke", source_ts, received, source_kind
         )
+    structured_channels = (
+        ("battery_info", "battery"),
+        ("smog_status", "smoke"),
+        ("thermal", "thermal"),
+        ("robot_status", "robot_status"),
+        ("odom_sample", "odom"),
+        ("map_meta", "map"),
+        ("path_meta", "path"),
+    )
+    structured: dict = {}
+    for key, channel_name in structured_channels:
+        sample = msg.get(key)
+        if sample is not None:
+            structured[key] = sample
+            channel_delta[channel_name] = touch_sample_channel(
+                db, robot, channel_name, sample, source_ts, received, source_kind
+            )
+    payload = dict(msg.get("payload") or {})
+    payload.update(structured)
     db.add(
         SensorSample(
             robot_id=robot.id,
@@ -461,7 +683,7 @@ def handle_sensor(
             smoke=smoke,
             bottom_ir=bottom_ir,
             top_ir_max=top_ir_max,
-            payload_json=msg.get("payload", {}),
+            payload_json=payload,
             boot_id=msg["boot_id"],
             seq=msg["seq"],
         )
@@ -476,7 +698,15 @@ def handle_sensor(
     if top_ir_max is not None:
         updates["top_ir"] = top_ir_max
         updates["top_ir_max"] = top_ir_max
+    updates.update(structured)
     latest.update(updates)
+    # R1-TEL-01：battery/smoke 单一数据源 view（typed 优先、legacy 接管、主值详情同样本）
+    if "battery_info" in structured:
+        update_battery_view_typed(latest, structured["battery_info"], received)
+    if "smog_status" in structured:
+        update_smoke_view_typed(latest, structured["smog_status"], received)
+    if smoke is not None:
+        update_smoke_view_legacy(latest, smoke, received)
     # Redis latest 保持业务值投影合同；data_channels 只进 realtime event
     queue_redis_set(db, f"robot:{robot.vehicle_id}:latest", json.dumps(latest, ensure_ascii=False))
     event_payload = dict(latest)

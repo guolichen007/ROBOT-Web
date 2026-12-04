@@ -1,0 +1,11 @@
+{
+  "fixture_id": "SIMULATED_THERMAL_TEMP_001",
+  "topic": "/thermal/max_temp",
+  "type": "std_msgs/Float32",
+  "message": {
+    "data": 28.5
+  },
+  "expected": {
+    "source_stamp": "UNAVAILABLE_NO_HEADER"
+  }
+}

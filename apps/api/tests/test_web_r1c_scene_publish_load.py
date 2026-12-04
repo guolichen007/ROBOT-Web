@@ -231,8 +231,10 @@ def co_site(vehicle_id: str, scene_id: str) -> None:
 # ------------------------------------------------------------------ list / reopen / CRUD
 def test_saved_scene_list_and_reopen_restores_slots_corridors_and_every_arrival(client, auth):
     saved, src = _full_scene(client, auth)
+    # WEB-HARDWARE-READY-02 MAP-01：列表返回分页形状 {items, total, page, page_size}
     listed = client.get("/api/v1/scenes", headers=auth).json()
-    row = next(x for x in listed if x["scene_id"] == saved["scene_id"])
+    assert listed["total"] >= 1 and listed["page"] == 1
+    row = next(x for x in listed["items"] if x["scene_id"] == saved["scene_id"])
     assert (row["status"], row["revision"], row["points"], row["routes"]) == ("DRAFT", 3, 5, 1)
     again = client.get(f"/api/v1/scenes/{saved['scene_id']}", headers=auth).json()
     assert [x["arrival"] for x in again["routes"][0]["points"]] == [

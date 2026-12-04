@@ -70,6 +70,11 @@ services:
       dockerfile: infra/docker/mediamtx.Dockerfile
     profiles: [full]
     volumes: ["./infra/mediamtx/mediamtx.yml:/mediamtx.yml:ro"]
+    # R1-VIDEO-02：WHEP/ICE 仅发布到 loopback（浏览器首帧需要可达 ICE 候选；
+    # 绝不暴露 LAN——真实媒体开放属 OWNER 批准事项）。端口避开其他栈占用的 8889/8189。
+    ports:
+      - "127.0.0.1:18889:18889"
+      - "127.0.0.1:18189:18189/udp"
     healthcheck:
       test: ["CMD", "/busybox", "wget", "-q", "-O", "-", "http://127.0.0.1:9997/v3/config/global/get"]
       interval: 3s
@@ -100,6 +105,54 @@ services:
       timeout: 2s
       retries: 30
 
+  # R1-VIDEO-02：R002 双路合成媒体源（RGB + Thermal 伪彩）。stream_id 与 API stream registry
+  # （seed R002-roof_rgb / R002-roof_thermal）完全一致；以 R002 车辆身份发布；
+  # 画面叠加 SIMULATED 标识与时间戳，绝不开真实相机。
+  media-test-source-r002-rgb:
+    image: firebot-media-test-source:1.2.0
+    build:
+      context: .
+      dockerfile: infra/docker/media-test-source.Dockerfile
+    profiles: [full]
+    environment:
+      MEDIA_RTSP_ORIGIN: rtsp://mediamtx:8554
+      MEDIA_STREAM_ID: R002-roof_rgb
+      RTSP_USER: R002
+      MEDIA_PUBLISH_MASTER: test-media-publisher-token-2026
+      SIMULATED_LABEL: R002 RGB
+    depends_on:
+      api: { condition: service_healthy }
+      mediamtx: { condition: service_healthy }
+    restart: on-failure
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8090').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 3s
+      timeout: 2s
+      retries: 30
+
+  media-test-source-r002-thermal:
+    image: firebot-media-test-source:1.2.0
+    build:
+      context: .
+      dockerfile: infra/docker/media-test-source.Dockerfile
+    profiles: [full]
+    environment:
+      MEDIA_RTSP_ORIGIN: rtsp://mediamtx:8554
+      MEDIA_STREAM_ID: R002-roof_thermal
+      RTSP_USER: R002
+      MEDIA_PUBLISH_MASTER: test-media-publisher-token-2026
+      SIMULATED_LABEL: R002 THERMAL
+      SIMULATED_KIND: thermal
+    depends_on:
+      api: { condition: service_healthy }
+      mediamtx: { condition: service_healthy }
+    restart: on-failure
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8090').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 3s
+      timeout: 2s
+      retries: 30
+
   migrate:
     <<: *python-service
     command: ["sh", "-c", "alembic upgrade head && python -m app.db.seed"]
@@ -110,6 +163,13 @@ services:
   api:
     <<: *python-service
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    # R1-REPORT-01：报告资产必须跨容器重启持久化（named volume），避免 /tmp 丢失
+    # 造成 READY 行与文件脱钩（PDF 下载 404）。挂载点 /data/assets 在镜像中已由
+    # firebot 用户拥有，named volume 初始化会继承该属主（可写）。
+    volumes: ["firebot-test-assets:/data/assets"]
+    environment:
+      <<: *test-environment
+      ASSET_ROOT: /data/assets
     depends_on:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
@@ -239,7 +299,7 @@ services:
   nginx:
     image: nginx:1.30.7-alpine3.24@sha256:caf4e1e032a20f9c3c5e28fc7f25ffd768ad8677b4975c54193075997b3a97e3
     profiles: [full]
-    ports: ["${TEST_HTTP_PORT:-18080}:80"]
+    ports: ["127.0.0.1:${TEST_HTTP_PORT:-18080}:80"]
     volumes: ["./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro"]
     depends_on:
       api: { condition: service_healthy }
@@ -258,3 +318,6 @@ services:
       redis: { condition: service_healthy }
     volumes:
       - ./:/workspace
+
+volumes:
+  firebot-test-assets:

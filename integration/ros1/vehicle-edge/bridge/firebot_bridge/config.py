@@ -41,6 +41,20 @@ def _env_location_stale_seconds() -> float:
     return value if value > 0 else 3.0
 
 
+LOCATION_PROVIDERS = ("none", "cartographer_tracked_pose", "amcl_pose")
+
+
+def _env_location_provider() -> str:
+    """定位 Provider 显式选择：`none | cartographer_tracked_pose | amcl_pose`。
+
+    默认 none；非法值 fail-closed 回落 none（绝不自动选择/抢占第二个 Provider）。
+    """
+    raw = os.environ.get("FIREBOT_LOCATION_PROVIDER", "").strip().lower()
+    if raw not in LOCATION_PROVIDERS:
+        return "none"
+    return raw
+
+
 class Config:
     """车端 Bridge 全部配置，均来自环境变量（见 config/bridge.env.example）。"""
 
@@ -68,6 +82,17 @@ class Config:
     map_checksum: str = os.environ.get("FIREBOT_MAP_CHECKSUM", "")
     # location 上行门控：地图身份真实确认前绝不发布 canonical location。
     location_enabled: bool = _env_bool("FIREBOT_LOCATION_ENABLED", False)
+    # 定位 Provider 显式选择（默认 none；cartographer_tracked_pose=/tracked_pose
+    # PoseStamped；amcl_pose=/amcl_pose PoseWithCovarianceStamped）。禁止双 Provider 自动抢占。
+    location_provider: str = _env_location_provider()
+    # canonical pose 期望 frame：样本 frame 与之不符一律拒绝（可配置，不静默硬编码）。
+    pose_frame_id: str = os.environ.get("FIREBOT_POSE_FRAME_ID", "map").strip() or "map"
+    # AMCL 平面协方差质量门（m²，cov[0]/cov[7] 对角线最大值）；超过即 DEGRADED（不 LIVE）。
+    amcl_xy_covariance_max: float = _env_float("FIREBOT_AMCL_XY_COVARIANCE_MAX", 0.25)
+    # ROS stamp 超前墙钟容忍（秒）：超过即拒绝并清除 canonical pose（时钟异常 fail-closed）。
+    pose_future_tolerance_s: float = _env_float("FIREBOT_POSE_FUTURE_TOLERANCE_S", 1.0)
+    # ROS stamp 年龄阈值（秒）：超过即 STALE（样本保留但永不 LIVE）。
+    pose_max_age_s: float = _env_float("FIREBOT_POSE_MAX_AGE_S", 3.0)
 
     # ---- 上报频率 ----
     heartbeat_hz: float = _env_float("FIREBOT_HEARTBEAT_HZ", 1.0)
@@ -127,8 +152,23 @@ class Config:
     # 真实 provider 发布周期尚未知，此处仅测试 TTL，不是 01 实车生产最终值。
     battery_stale_seconds: float = _env_float("FIREBOT_BATTERY_STALE_SECONDS", 0.0)
     smoke_stale_seconds: float = _env_float("FIREBOT_SMOKE_STALE_SECONDS", 0.0)
+    # 原车 typed provider 独立 freshness TTL（语义同上：0=未启用）。
+    thermal_stale_seconds: float = _env_float("FIREBOT_THERMAL_STALE_SECONDS", 0.0)
+    robot_status_stale_seconds: float = _env_float("FIREBOT_ROBOT_STATUS_STALE_SECONDS", 0.0)
+    odom_stale_seconds: float = _env_float("FIREBOT_ODOM_STALE_SECONDS", 0.0)
+    map_stale_seconds: float = _env_float("FIREBOT_MAP_STALE_SECONDS", 0.0)
+    path_stale_seconds: float = _env_float("FIREBOT_PATH_STALE_SECONDS", 0.0)
     # location freshness TTL（fail-closed）：0/空/非法 → 3.0s，绝不允许「永不过期旧 location」。
     location_stale_seconds: float = _env_location_stale_seconds()
+
+    # ---- LAN 只读网关（默认关闭；默认 loopback；绝不提供 ROS proxy/命令执行）----
+    # 真实 LAN bind（非 loopback）/TLS/证书/防火墙需 OWNER 批准（OAG-01），
+    # 本轮只实现代码与测试。
+    local_gateway_enabled: bool = _env_bool("FIREBOT_LOCAL_GATEWAY_ENABLED", False)
+    local_gateway_host: str = os.environ.get("FIREBOT_LOCAL_GATEWAY_HOST", "127.0.0.1")
+    local_gateway_port: int = _env_int("FIREBOT_LOCAL_GATEWAY_PORT", 8787)
+    # 显式允许非 loopback bind 的开关（默认 false；开启即拒绝启动，需 OWNER 批准）。
+    local_gateway_allow_lan_bind: bool = _env_bool("FIREBOT_LOCAL_GATEWAY_ALLOW_LAN_BIND", False)
 
     # ---- 身份/密码缺失即退出（fail-closed，绝不落入危险默认身份） ----
     def validate(self) -> None:

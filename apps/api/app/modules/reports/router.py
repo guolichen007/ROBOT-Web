@@ -41,6 +41,21 @@ def safe_file(name: str) -> Path:
     return target
 
 
+def _report_files_exist(row: PatrolReport) -> bool:
+    """R1-REPORT-01：READY 状态必须以文件实际存在为前提。
+
+    容器重启 / 资产目录丢失后，DB 行可能仍为 READY 而文件已消失；
+    READY fast path 与下载都不得把「文件缺失」当成正常 READY。
+    """
+    names = [name for name in (row.pdf_object_name, row.html_object_name, row.xlsx_object_name) if name]
+    if not names:
+        return False
+    try:
+        return all(safe_file(name).is_file() for name in names)
+    except PlatformError:
+        return False
+
+
 @router.get("")
 def list_reports(
     db: DbSession, auth: AuthContext = Depends(require_permission("patrol.report.read"))
@@ -80,7 +95,9 @@ def generate_report(
     if not task or task.type not in ("PATROL", "SIM_V21_MISSION"):
         raise PlatformError("RESOURCE_NOT_FOUND", "巡检任务不存在", status_code=404)
     existing = db.scalar(select(PatrolReport).where(PatrolReport.task_id == task.id))
-    if existing and existing.status == "READY":
+    # R1-REPORT-01：README fast path 必须核验文件存在；文件缺失时安全、幂等地重新生成
+    # （沿用同一 PatrolReport 行重写文件与元数据），绝不把文件缺失伪装成 READY。
+    if existing and existing.status == "READY" and _report_files_exist(existing):
         return serialize_model(existing)
     row = existing or PatrolReport(
         report_code=f"PR{datetime.now(UTC):%Y%m%d%H%M%S}-{task.id[:8]}", task_id=task.id
@@ -277,15 +294,24 @@ def generate_report(
         ),
     ):
         path = safe_file(object_name)
-        asset = Asset(
-            object_name=f"private/patrol-reports/{object_name}",
-            original_filename=object_name,
-            mime_type=mime_type,
-            size_bytes=path.stat().st_size,
-            sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
-            created_by=auth.user.id,
-        )
-        db.add(asset)
+        object_key = f"private/patrol-reports/{object_name}"
+        # R1-REPORT-01：重新生成（READY 但文件丢失）时 Asset 行已存在——更新而非重复插入，
+        # 绝不制造违反 assets_object_name_key 的无意义重复记录。
+        asset = db.scalar(select(Asset).where(Asset.object_name == object_key))
+        if asset is None:
+            asset = Asset(
+                object_name=object_key,
+                original_filename=object_name,
+                mime_type=mime_type,
+                size_bytes=path.stat().st_size,
+                sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+                created_by=auth.user.id,
+            )
+            db.add(asset)
+        else:
+            asset.mime_type = mime_type
+            asset.size_bytes = path.stat().st_size
+            asset.sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
         db.flush()
         setattr(row, f"{format_name}_asset_id", asset.id)
     row.status = "READY"
@@ -321,6 +347,13 @@ def download_report(
         raise PlatformError("FORMAT_UNSUPPORTED", "只支持 html/pdf/xlsx")
     name, media_type = mapping[format_name]
     if not name or not safe_file(name).exists():
+        # R1-REPORT-01：区分「尚未生成」与「READY 但文件缺失」（可恢复：重新 POST 生成）
+        if row.status == "READY":
+            raise PlatformError(
+                "REPORT_FILES_MISSING",
+                "报告状态为 READY 但文件缺失（容器重启/资产目录丢失）；请重新生成报告",
+                status_code=404,
+            )
         raise PlatformError("RESOURCE_NOT_FOUND", "报告文件不存在", status_code=404)
     return FileResponse(safe_file(name), media_type=media_type, filename=name)
 
