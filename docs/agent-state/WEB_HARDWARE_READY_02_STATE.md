@@ -1,10 +1,11 @@
 # WEB-HARDWARE-READY-02 状态锚点（终态）
 
-- 更新时间：2026-12-03（全部 Phase 完成，最终回执已出具）
-- branch/base SHA/HEAD：`feature/firebot-r002-web-hardware-ready-02` / `0a3dcfc73f26e38daeb92fe13b8453069cfd1ed6` / `0a3dcfc` + 未提交修改（24 tracked 修改 + 新增文件）
+- 更新时间：2026-12-05（原 2026-12-03 终态；提交状态已更新）
+- branch/base SHA/HEAD：`feature/firebot-r002-web-hardware-ready-02` / `0a3dcfc73f26e38daeb92fe13b8453069cfd1ed6` / `1ce986f262b7cc6db40573db14a4be544f658e4b`（OWNER 已于 2026-12-04 16:00 提交并推送；原“未提交修改”记载 superseded，以 git 为准）
 - worktree：`C:\Users\13576\Desktop\web_robot_r002`
 - REAL_CONTROL / PRODUCTION_MUTATION / VEHICLE_MUTATION / DOWNLINK：NO-GO / NONE / NONE / false
 - FIELD_VERIFIED：NOT_RUN
+- R002-R11 A3：`final/NEXT_RESUME.md` 明文测试凭据已占位符化。
 
 ## Phase 状态（终态）
 

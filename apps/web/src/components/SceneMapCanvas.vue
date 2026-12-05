@@ -13,11 +13,13 @@ import { FullscreenIcon, ZoomInIcon, ZoomOutIcon } from 'tdesign-icons-vue-next'
 import VehicleModelSprite from '@/components/VehicleModelSprite.vue'
 import {
   fetchLayerUrl,
+  loadNavImage,
   type ConsoleView,
   type PoseState,
   type ServerPoint,
   type ServerSlot,
 } from '@/lib/scene-api'
+import { rasterizePgm, decodePgm, verifyNavAsset } from '@/lib/map-asset'
 import { SceneGrid, centerOn, matchAspect, scaleBar, zoomAt, type UV, type ViewBox } from '@/lib/scene-view'
 import { doorBandCorners, vehicleCorners } from '@/lib/operation-geometry'
 import { vehicleModelGeometry, type ProjectedModel } from '@/lib/vehicle-model'
@@ -69,6 +71,10 @@ const activeLayer = computed(
 )
 const imageUrl = ref('')
 const imageError = ref('')
+// A2 资产状态机：LOADING → READY / UNAVAILABLE / CHECKSUM_MISMATCH（MAP_ASSET_UNAVAILABLE 显式失败，绝不空白伪装成功）
+type MapAssetState = 'LOADING' | 'READY' | 'UNAVAILABLE' | 'CHECKSUM_MISMATCH'
+const assetState = ref<MapAssetState>('LOADING')
+const assetSource = ref<'display-layer' | 'nav-map-raw' | 'none'>('none')
 // R1-MAP-01：栅格实际加载/绘制证据（SVG image 完成解码才算绘制，非仅容器存在）
 const rasterLoaded = ref(false)
 function onRasterLoad(): void {
@@ -391,20 +397,61 @@ watch(
   { immediate: true },
 )
 watch(
-  () => [scene.value.scene_id, activeLayer.value?.sha256] as const,
-  async ([sceneId, sha]) => {
+  () => [scene.value.scene_id, activeLayer.value?.sha256 ?? null] as const,
+  async ([sceneId, layerSha]) => {
     imageError.value = ''
-    if (!activeLayer.value || !sha) {
-      imageUrl.value = ''
+    imageUrl.value = ''
+    assetState.value = 'LOADING'
+    assetSource.value = 'none'
+    const current = () =>
+      scene.value.scene_id === sceneId && (activeLayer.value?.sha256 ?? null) === layerSha
+    const layer = activeLayer.value
+    if (layer && layerSha) {
+      try {
+        const url = await fetchLayerUrl(sceneId, layer)
+        // a slower answer for a previous scene / layer is never shown
+        if (!current()) return
+        imageUrl.value = url
+        assetState.value = 'READY'
+        assetSource.value = 'display-layer'
+      } catch {
+        if (!current()) return
+        imageError.value = '底图加载失败'
+        assetState.value = 'UNAVAILABLE'
+      }
       return
     }
-    const layer = activeLayer.value
+    // A2：没有可用 display layer → canonical nav map（PGM/PNG）作 RAW 底图后备。
+    // 客户端 SHA-256 对拍 nav_image_sha256；PGM 解码栅格化，PNG/JPEG 直通；原始资产不覆盖。
+    const nav = scene.value.nav_map
+    if (!nav?.image_url || !nav?.image_sha256) {
+      if (current()) assetState.value = 'UNAVAILABLE'
+      return
+    }
     try {
-      const url = await fetchLayerUrl(sceneId, layer)
-      // a slower answer for a previous scene / layer is never shown
-      if (scene.value.scene_id === sceneId && activeLayer.value?.sha256 === sha) imageUrl.value = url
+      const bytes = await loadNavImage(scene.value)
+      if (!current()) return
+      const verified = await verifyNavAsset(bytes, nav.image_sha256)
+      if (verified.status === 'CHECKSUM_MISMATCH') {
+        assetState.value = 'CHECKSUM_MISMATCH'
+        imageError.value = '导航底图校验和不符（CHECKSUM_MISMATCH）'
+        return
+      }
+      if (verified.status !== 'OK') throw new Error('UNSUPPORTED_NAV_ASSET')
+      const kind = verified.kind
+      let blob: Blob | null = null
+      if (kind === 'PGM_P5' || kind === 'PGM_P2') blob = await rasterizePgm(decodePgm(bytes))
+      else if (kind === 'PNG') blob = new Blob([bytes.buffer as ArrayBuffer], { type: 'image/png' })
+      else blob = new Blob([bytes.buffer as ArrayBuffer], { type: 'image/jpeg' })
+      if (!blob) throw new Error('RASTERIZE_FAILED')
+      if (!current()) return
+      imageUrl.value = URL.createObjectURL(blob)
+      assetState.value = 'READY'
+      assetSource.value = 'nav-map-raw'
     } catch {
-      if (scene.value.scene_id === sceneId) imageError.value = '底图加载失败'
+      if (!current()) return
+      imageError.value = '导航底图加载失败'
+      assetState.value = 'UNAVAILABLE'
     }
   },
   { immediate: true },
@@ -434,6 +481,8 @@ defineExpose({ vb, follow, layerKind })
     :data-pose-state="poseState"
     :data-identity="identity.state"
     :data-grid-loaded="Boolean(imageUrl) && rasterLoaded"
+    :data-asset-state="assetState"
+    :data-asset-source="assetSource"
     :data-map-resolution="scene.nav_map.resolution_m_per_px"
     :data-map-width="scene.nav_map.width_px"
     :data-map-height="scene.nav_map.height_px"
@@ -687,8 +736,39 @@ defineExpose({ vb, follow, layerKind })
       <i :style="{ width: `${bar.px}px` }"></i><span>{{ bar.label }}</span>
       <small v-if="cursor">x {{ cursor.x.toFixed(2) }} · y {{ cursor.y.toFixed(2) }} m</small>
     </div>
-    <div v-if="!activeLayer" class="map-warning">该场景未提供已核验的展示底图</div>
+    <!-- A2 资产元数据：map 身份 / 校验和短标识 / 分辨率 / 原点 / 宽高 / 当前底图来源 -->
+    <div class="map-meta" data-testid="map-meta" data-asset-source="assetSource">
+      <span>地图 {{ scene.map_code }}</span>
+      <span data-testid="map-meta-checksum">
+        校验和 {{ (scene.nav_map.map_checksum ?? '未登记').slice(0, 8) }}{{ scene.nav_map.map_checksum ? '…' : '' }}
+      </span>
+      <span>分辨率 {{ scene.nav_map.resolution_m_per_px }} m/px</span>
+      <span
+        >原点 {{ scene.nav_map.origin.x.toFixed(2) }},{{ scene.nav_map.origin.y.toFixed(2) }},{{
+          (scene.nav_map.origin.yaw ?? 0).toFixed(3)
+        }}</span
+      >
+      <span>{{ scene.nav_map.width_px }}×{{ scene.nav_map.height_px }} px</span>
+      <span data-testid="map-meta-source">{{
+        assetSource === 'display-layer'
+          ? `展示层 ${activeLayer?.kind}`
+          : assetSource === 'nav-map-raw'
+            ? '导航图 RAW 后备'
+            : '无底图资产'
+      }}</span>
+    </div>
+    <div
+      v-if="assetState === 'UNAVAILABLE' && !imageUrl"
+      class="map-warning"
+      data-testid="map-asset-unavailable"
+    >
+      MAP_ASSET_UNAVAILABLE：该场景无可用地图资产（无展示层且无导航底图）
+    </div>
+    <div v-else-if="assetState === 'CHECKSUM_MISMATCH'" class="map-warning" data-testid="map-asset-checksum-mismatch">
+      底图校验和不符：{{ imageError }}
+    </div>
     <div v-else-if="imageError" class="map-warning">{{ imageError }}</div>
+    <div v-else-if="assetState === 'LOADING'" class="map-warning">底图加载中…</div>
   </div>
 </template>
 
@@ -995,5 +1075,22 @@ defineExpose({ vb, follow, layerKind })
 .scene-scale small {
   font-weight: 400;
   color: var(--yd-text-3);
+}
+.map-meta {
+  position: absolute;
+  left: 12px;
+  bottom: 48px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  max-width: calc(100% - 160px);
+  padding: 4px 10px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid var(--yd-border);
+  border-radius: 6px;
+  font: 500 10px var(--yd-mono);
+  color: var(--yd-text-2);
+  z-index: 6;
+  pointer-events: none;
 }
 </style>

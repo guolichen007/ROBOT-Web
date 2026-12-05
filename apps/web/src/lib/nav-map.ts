@@ -294,9 +294,14 @@ export class NavMapGrid {
     return { col: u / this.meta.resolution, row: this.heightPx - v / this.meta.resolution }
   }
 
+  /**
+   * ROS/taskbook 边界合同（§4.4「地图右/上边界属于越界」）：连续世界坐标按 cell 语义——
+   * col ∈ [0, W)（右边界越界）、row ∈ (0, H]（上边界 row=0 越界、下边界 row=H 合法）。
+   * 左/下边界合法；非 finite 输入为 false（绝不 clamp）。
+   */
   contains(p: Point): boolean {
     const { col, row } = this.worldToPixel(p)
-    return col >= 0 && row >= 0 && col < this.widthPx && row < this.heightPx
+    return col >= 0 && row > 0 && col < this.widthPx && row <= this.heightPx
   }
 
   /** Geometry for MapAdapter (it applies R(rotation)·(p-origin), so rotation = -yaw). */

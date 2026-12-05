@@ -71,10 +71,12 @@ test('WEB-FIRST G1 地图编辑器补齐功能闭环', async ({ page, request })
   const sceneId = new URL(page.url()).searchParams.get('scene')!
 
   // 2) 点位：HOME + 3 个巡检点，修改坐标/朝向/容差
-  await place(page, 'RETURN_HOME', { x: 200, y: 300 })
-  await place(page, 'INSPECTION', { x: 400, y: 300 })
-  await place(page, 'INSPECTION', { x: 600, y: 300 })
-  await place(page, 'INSPECTION', { x: 800, y: 300 })
+  // R002-R11 B1 越界拒绝合同：固定偏移可能落在地图外，改为画布中心区域相对坐标
+  const box0 = await canvas(page)
+  await place(page, 'RETURN_HOME', { x: box0.width * 0.25, y: box0.height * 0.55 })
+  await place(page, 'INSPECTION', { x: box0.width * 0.35, y: box0.height * 0.55 })
+  await place(page, 'INSPECTION', { x: box0.width * 0.5, y: box0.height * 0.55 })
+  await place(page, 'INSPECTION', { x: box0.width * 0.65, y: box0.height * 0.55 })
   await clickPoint(page, 'INSP-01')
   await commit(page, '[data-testid="se-x"]', '1.5')
   await commit(page, '[data-testid="se-yaw"]', '90')
@@ -201,7 +203,11 @@ test('WEB-FIRST G1 地图编辑器补齐功能闭环', async ({ page, request })
   const copyId = new URL(page.url()).searchParams.get('scene')!
   await clickPoint(page, 'INSP-02')
   await commit(page, '[data-testid="se-y"]', '3.25')
-  await place(page, 'WAITING', { x: 700, y: 200 })
+  // R002-R11 B1 越界拒绝合同：点击点必须在地图有效区域内（画布中心=地图中心 (0,0)）
+  {
+    const box = await canvas(page)
+    await place(page, 'WAITING', { x: box.width / 2, y: box.height / 2 })
+  }
   await save(page)
   await page.locator('[data-testid="se-compare-toggle"]').click()
   await page.locator('[data-testid="se-compare-base"]').selectOption(sceneId)
@@ -231,7 +237,10 @@ test('WEB-FIRST G1 地图编辑器补齐功能闭环', async ({ page, request })
       ? route.fulfill({ status: 500, body: '{"error":{"code":"FAULT_INJECTED","message":"x"}}' })
       : route.continue(),
   )
-  await place(page, 'TRANSIT', { x: 500, y: 150 })
+  {
+    const box1 = await canvas(page)
+    await place(page, 'TRANSIT', { x: box1.width * 0.5, y: box1.height * 0.35 })
+  }
   await page.locator('[data-testid="se-save"]').click()
   await expect(page.locator('[data-testid="se-error"]')).toContainText('本地修改仍保留')
   await expect(page.locator('[data-testid="se-fold-TRANSIT"]')).toContainText('（1）')

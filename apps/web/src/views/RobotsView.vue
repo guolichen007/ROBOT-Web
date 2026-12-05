@@ -8,6 +8,7 @@ import { useMonitorStore } from '@/stores/monitor'
 import { api, errorMessage } from '@/lib/api'
 import { localizationLabel, sourceKindLabel, supportStateLabel } from '@/lib/ui-labels'
 import { effectiveChannelSupportState, telemetryValueLabel } from '@/lib/telemetry-health'
+import { selectSensorTelemetry } from '@/lib/telemetry-view'
 import { useSystemClock } from '@/composables/useSystemClock'
 import type { RobotState } from '@/types'
 
@@ -77,7 +78,18 @@ function channelState(robot: RobotState, key: string): string | undefined {
 }
 
 function batteryLabel(robot: RobotState): string {
-  return telemetryValueLabel(robot.battery, channelState(robot, 'battery'), (v) => `${v.toFixed(0)}%`)
+  // R002-R11 A1：与 Monitor 页共用唯一 selector（Ingress 权威视图优先；
+  // 视图存在时绝不回退 raw，仅无视图时保留 channel 状态语义标签）
+  const sel = selectSensorTelemetry({
+    sensor: 'battery',
+    view: robot.battery_view,
+    channel: robot.data_channels?.battery,
+    raw: robot.battery ?? null,
+    now: nowMs.value,
+  })
+  if (sel.freshness === 'FRESH' && sel.value != null) return `${sel.value.toFixed(0)}%`
+  // 视图存在时 rawValue 为 null（压制）；仅无视图时以显式“数据陈旧 ·”前缀展示历史值
+  return telemetryValueLabel(sel.rawValue, channelState(robot, 'battery'), (v) => `${v.toFixed(0)}%`)
 }
 
 function modeLabel(robot: RobotState): string {

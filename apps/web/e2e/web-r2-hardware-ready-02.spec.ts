@@ -5,7 +5,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
 import { deflateSync } from 'node:zlib'
-import { loginPage, workingPassword } from './helpers/auth'
+import { getAccessToken, loginPage, workingPassword } from './helpers/auth'
 
 /**
  * WEB-HARDWARE-READY-02 Phase 9｜1920×1080 浏览器集成证据（SIMULATED）。
@@ -611,7 +611,43 @@ test.describe.serial('REPAIR-SIMULATION-R1 修复验证（1920×1080，SIMULATED
     await expect(page.getByTestId('telemetry-smoke-value')).toHaveText('比例 0.42')
     await expect(page.getByTestId('telemetry-smoke-detail')).toContainText('42')
     await expect(page.getByTestId('telemetry-smoke-detail')).not.toContainText('88')
+    // R002-R11 A1：KPI 与详情同源（唯一 selector；data-source/freshness 证据属性）
+    // 注意 metric() 的 Number('73.0') 剥尾零 → KPI 主值渲染为 '73%'
+    const kpiBattery = page.locator('[data-kpi="battery"]')
+    await expect(kpiBattery).toHaveAttribute('data-source', 'typed')
+    await expect(kpiBattery).toHaveAttribute('data-freshness', 'FRESH')
+    await expect(page.getByTestId('kpi-battery-value')).toHaveText('73%')
+    const kpiSmoke = page.locator('[data-kpi="smoke"]')
+    await expect(kpiSmoke).toHaveAttribute('data-source', 'typed')
+    await expect(kpiSmoke).toHaveAttribute('data-freshness', 'FRESH')
+    await expect(page.getByTestId('kpi-smoke-value')).toHaveText('比例 0.42')
+    // 全页不得出现 legacy 主值（旧实现 KPI 直读 legacy 的缺陷证据：91% / 88）
+    await expect(page.getByText(/^91%$/)).toHaveCount(0)
+    await expect(page.getByText(/^88$/)).toHaveCount(0)
     await saveEvidence(page, 'r1-01-telemetry-single-source')
+    // R002-R11 A1 规则7 端到端：boot 切换 → 旧 boot 视图与 raw 清除 →
+    // 新 boot 尚无样本时全页 UNKNOWN（旧值绝不续命）；新 boot legacy 样本正常进入
+    activeBoot = randomUUID()
+    mqttPub(`robot/${VEHICLE}/availability`, availability(activeBoot))
+    mqttPub(`robot/${VEHICLE}/status`, {
+      schema_version: '1.3', message_id: randomUUID(), type: 'status',
+      vehicle_id: VEHICLE, boot_id: activeBoot, timestamp: new Date().toISOString(),
+      seq: nextSeq(), mode: 'MANUAL',
+    })
+    await page.waitForTimeout(2500)
+    await expect(page.getByTestId('kpi-battery-value')).toHaveText('未知', { timeout: 10_000 })
+    await expect(page.getByTestId('telemetry-battery-value')).toHaveText('未知')
+    await expect(page.getByTestId('telemetry-battery-detail')).not.toContainText('73')
+    mqttPub(`robot/${VEHICLE}/status`, {
+      schema_version: '1.3', message_id: randomUUID(), type: 'status',
+      vehicle_id: VEHICLE, boot_id: activeBoot, timestamp: new Date().toISOString(),
+      seq: nextSeq(), mode: 'MANUAL', battery: 77.0,
+    })
+    await page.waitForTimeout(2500)
+    await expect(page.getByTestId('kpi-battery-value')).toHaveText('77%', { timeout: 10_000 })
+    await expect(kpiBattery).toHaveAttribute('data-source', 'legacy')
+    await expect(page.getByTestId('telemetry-battery-value')).toHaveText('77 %')
+    await saveEvidence(page, 'r1-01b-telemetry-boot-switch-clears-view')
   })
 
   test('R1-POSE-01：有效 AMCL → LIVE；缺 ROS stamp → 旧 pose 不得继续 LIVE；恢复', async ({ page }) => {
@@ -728,5 +764,136 @@ test.describe.serial('REPAIR-SIMULATION-R1 修复验证（1920×1080，SIMULATED
     })
     await saveEvidence(page, 'r1-03b-reconnect-first-frame')
     page.off('request', onDelete)
+  })
+
+  test('A2-MAP-01：无展示层 → 导航图 RAW 后备渲染（非均匀栅格像素证据）+ DRAFT 不发布', async ({ page, request }) => {
+    // 套件末尾运行时 beforeAll 的 access token 已过期：显式刷新（R002-R11 A2 实测 401）
+    token = await getAccessToken(request)
+    // --grep 单独运行时不经过第一组 beforeAll：自行解析站点
+    const sites = (await api(request, 'GET', '/sites')).body
+    siteId = sites.find((s: { code: string }) => s.code === 'DEMO_PARKING').id
+    // 非均匀 4 象限 fixture：外围墙(0) / 内部未知块(205) / 障碍块(0) / 自由区(254) / 贯穿通道(254)
+    const W2 = 200
+    const H2 = 160
+    const px = Array.from({ length: H2 }, () => Array(W2).fill(254))
+    for (let v = 0; v < H2; v += 1)
+      for (let u = 0; u < W2; u += 1)
+        if (u < 4 || u >= W2 - 4 || v < 4 || v >= H2 - 4) px[v][u] = 0
+    for (let v = 20; v < 50; v += 1) for (let u = 20; u < 70; u += 1) px[v][u] = 205 // Q1 未知
+    for (let v = 20; v < 60; v += 1) for (let u = 120; u < 170; u += 1) px[v][u] = 0 // Q2 障碍
+    for (let v = 84; v < 156; v += 1) for (let u = 10; u < 90; u += 1) px[v][u] = 205 // Q3 未知
+    for (let v = 84; v < 156; v += 1) for (let u = 45; u < 55; u += 1) px[v][u] = 254 // Q3 通道
+    for (let v = 110; v < 130; v += 1) for (let u = 130; u < 160; u += 1) px[v][u] = 0 // Q4 障碍
+    for (let v = 76; v < 84; v += 1) for (let u = 10; u < 190; u += 1) px[v][u] = 254 // 横向通道
+    const a2Grid = Buffer.concat([
+      Buffer.from(`P5\n${W2} ${H2}\n255\n`),
+      Buffer.from(px.flat()),
+    ])
+    const a2Yaml = [
+      'image: a2_grid.pgm',
+      'resolution: 0.05',
+      'origin: [-6.3019, -9.95464, 0.2]',
+      'negate: 0',
+      'occupied_thresh: 0.65',
+      'free_thresh: 0.196',
+    ].join('\n')
+    const imported = await request.post('/api/v1/scenes/import', {
+      headers: { Authorization: `Bearer ${token}` },
+      multipart: {
+        site_id: siteId,
+        map_code: MAP_CODE,
+        version: `r2-a2-${Date.now().toString(36)}`,
+        yaml_file: { name: 'a2_grid.yaml', mimeType: 'text/yaml', buffer: Buffer.from(a2Yaml) },
+        image_file: { name: 'a2_grid.pgm', mimeType: 'application/octet-stream', buffer: a2Grid },
+      },
+    })
+    const bodyText = await imported.text()
+    expect(imported.ok(), `import failed: ${imported.status()} ${bodyText.slice(0, 300)}`).toBe(true)
+    const a2SceneId = (JSON.parse(bodyText) as { scene_id: string }).scene_id
+    const A2_CHECKSUM = 'a2-checksum-nonuniform'
+    await api(request, 'PUT', `/scenes/${a2SceneId}/nav-map-checksum`, {
+      expected_revision: 1,
+      map_checksum: A2_CHECKSUM,
+    })
+    const home = {
+      point_id: randomUUID(), code: 'HOME', kind: 'RETURN_HOME', x: 1, y: 1, yaw: 0,
+      xy_tolerance_m: 0.3, yaw_tolerance_rad: 0.3, taught_from: 'MANUAL_INPUT',
+    }
+    const p1 = {
+      point_id: randomUUID(), code: 'P1', kind: 'INSPECTION', x: 2, y: 2, yaw: 0,
+      xy_tolerance_m: 0.3, yaw_tolerance_rad: 0.3, taught_from: 'MANUAL_INPUT',
+    }
+    const saved = await api(request, 'PUT', `/scenes/${a2SceneId}`, {
+      expected_revision: 2,
+      points: [home, p1],
+      routes: [{
+        route_id: randomUUID(), code: 'R1', closed: false,
+        points: [{ point_id: p1.point_id, arrival: 'PASS_THROUGH' }, { point_id: home.point_id, arrival: 'STOP' }],
+        corridor_ids: [],
+      }],
+      parking_slots: [], corridors: [],
+    })
+    expect(saved.status).toBe(200)
+    // DRAFT 直绑（不发布）：控制台以草稿预览显示，导航图 RAW 后备必须可辨认
+    const bound = await api(request, 'PUT', `/scenes/${a2SceneId}/console-binding`, { vehicle_id: VEHICLE })
+    expect(bound.status).toBe(200)
+    await page.waitForTimeout(2500)
+    const map = page.getByTestId('scene-map')
+    await expect(map).toHaveAttribute('data-grid-loaded', 'true', { timeout: 15_000 })
+    await expect(map).toHaveAttribute('data-asset-state', 'READY')
+    await expect(map).toHaveAttribute('data-asset-source', 'nav-map-raw')
+    await expect(page.getByTestId('scene-mode')).toContainText('草稿预览')
+    await expect(page.getByTestId('map-meta-checksum')).toContainText('a2-check')
+    await expect(page.getByTestId('map-meta-source')).toHaveText('导航图 RAW 后备')
+    await expect(map).toHaveAttribute('data-map-width', '200')
+    await expect(map).toHaveAttribute('data-map-height', '160')
+    await expect(map).toHaveAttribute('data-map-resolution', '0.05')
+    await expect(map).toHaveAttribute('data-map-origin', /^-6\.3019,-9\.95464,0\.2/)
+    // 像素级证据：非纯色、三类值齐全、四象限结构可辨、通道与墙体正确
+    const stats = await page.locator('.scene-base').evaluate((el) => {
+      const image = el as unknown as SVGImageElement
+      const w = image.width.baseVal.value
+      const h = image.height.baseVal.value
+      const canvas = document.createElement('canvas')
+      canvas.width = w
+      canvas.height = h
+      const ctx = canvas.getContext('2d')!
+      ctx.drawImage(image as unknown as CanvasImageSource, 0, 0, w, h)
+      const data = ctx.getImageData(0, 0, w, h).data
+      const distinct = new Set<number>()
+      for (let i = 0; i < data.length; i += 4) distinct.add(data[i])
+      const at = (x: number, y: number) => ctx.getImageData(x, y, 1, 1).data[0]
+      return {
+        w, h,
+        distinct: [...distinct].sort(),
+        q1Unknown: at(45, 35),
+        q2Obstacle: at(145, 40),
+        q3Unknown: at(30, 120),
+        q3Corridor: at(50, 120),
+        q4Free: at(110, 90),
+        q4Obstacle: at(145, 120),
+        hCorridor: at(100, 80),
+        wall: at(2, 80),
+      }
+    })
+    expect(stats.w).toBe(200)
+    expect(stats.h).toBe(160)
+    expect(stats.distinct.length).toBeGreaterThanOrEqual(3) // free/occupied/unknown 三类可辨
+    expect(stats.q1Unknown).toBe(205)
+    expect(stats.q2Obstacle).toBe(0)
+    expect(stats.q3Unknown).toBe(205)
+    expect(stats.q3Corridor).toBe(254)
+    expect(stats.q4Free).toBe(254)
+    expect(stats.q4Obstacle).toBe(0)
+    expect(stats.hCorridor).toBe(254)
+    expect(stats.wall).toBe(0)
+    await saveEvidence(page, 'a2-01-nav-raw-fallback-nonuniform')
+    // DRAFT 状态在测试前后不变（查看不发布、不加载车辆）
+    const after = await api(request, 'GET', `/scenes/${a2SceneId}`)
+    expect(after.body.status).toBe('DRAFT')
+    expect(after.body.revision).toBe(saved.body.revision) // 控制台查看不改动 revision
+    expect(after.body.published_at).toBeNull()
+    // 恢复原绑定（后续用例不依赖 DRAFT 预览）
+    await api(request, 'PUT', `/scenes/${publishedSceneId}/console-binding`, { vehicle_id: VEHICLE })
   })
 })

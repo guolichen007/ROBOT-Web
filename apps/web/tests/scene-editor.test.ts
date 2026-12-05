@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { SceneEditError, SceneEditor, makePose, type SceneState } from '@/lib/scene-editor'
+import { SceneEditError, SceneEditor, makePose, proposeRenumber, type ParkingSlot, type SceneState } from '@/lib/scene-editor'
 
 function blank(status: SceneState['status'] = 'DRAFT'): SceneState {
   return {
@@ -272,5 +272,146 @@ describe('WEB-R3 route business attributes', () => {
     const p = ed.scene.points.find((q) => q.point_id === id)!
     expect(p.kind).toBe('TRANSIT')
     expect(p.pose).toMatchObject({ x: 1, y: 1, yaw: 0.25 })
+  })
+})
+
+// ---------------------------------------------------------------- R002-R11 B1
+import { NavMapGrid } from '@/lib/nav-map'
+
+function boundsGrid(): NavMapGrid {
+  return new NavMapGrid(
+    {
+      image: 'sim.pgm',
+      resolution: 0.05,
+      origin: { x: -10, y: -10, yaw: 0 },
+      negate: 0,
+      occupied_thresh: 0.65,
+      free_thresh: 0.196,
+      mode: 'trinary',
+    },
+    400,
+    400,
+  )
+}
+
+describe('B1 点位边界合同（§6.3：新增点必须落在地图边界内，越界拒绝，不 clamp）', () => {
+  it('addPoint：地图内/左边界/下边界合法；地图外/右边界/上边界拒绝且状态不变', () => {
+    const ed = new SceneEditor(blank(), boundsGrid())
+    expect(code(() => ed.addPoint({ kind: 'INSPECTION', code: 'INSP-01', pose: makePose(5, 5, 0) }))).toBe('NO_ERROR')
+    // 左边界 x=-10（col=0）与下边界 y=-10（row=0）合法
+    expect(code(() => ed.addPoint({ kind: 'WAITING', code: 'WAIT-01', pose: makePose(-10, -10, 0) }))).toBe('NO_ERROR')
+    expect(ed.scene.points).toHaveLength(2)
+    // 地图外
+    expect(code(() => ed.addPoint({ kind: 'INSPECTION', code: 'INSP-02', pose: makePose(20, 5, 0) }))).toBe('POINT_OUTSIDE_NAV_MAP')
+    // 右边界 x=10（col=400）越界
+    expect(code(() => ed.addPoint({ kind: 'INSPECTION', code: 'INSP-03', pose: makePose(10, 5, 0) }))).toBe('POINT_OUTSIDE_NAV_MAP')
+    // 上边界 y=10（row=400）越界
+    expect(code(() => ed.addPoint({ kind: 'INSPECTION', code: 'INSP-04', pose: makePose(5, 10, 0) }))).toBe('POINT_OUTSIDE_NAV_MAP')
+    expect(ed.scene.points).toHaveLength(2)
+    expect(ed.canUndo).toBe(true)
+  })
+
+  it('updatePoint：位置改动越界拒绝，模型与撤销栈不变；yaw/编号等非位置改动不受边界影响', () => {
+    const ed = new SceneEditor(blank(), boundsGrid())
+    const id = ed.addPoint({ kind: 'INSPECTION', code: 'INSP-01', pose: makePose(1, 1, 0) })
+    const undoBefore = ed.canUndo
+    expect(code(() => ed.updatePoint(id, { x: 15 }))).toBe('POINT_OUTSIDE_NAV_MAP')
+    expect(code(() => ed.updatePoint(id, { y: -11 }))).toBe('POINT_OUTSIDE_NAV_MAP')
+    expect(ed.scene.points[0].pose).toEqual(makePose(1, 1, 0))
+    expect(ed.canUndo).toBe(undoBefore)
+    // 仅 yaw / 编号改动不受影响（越界 legacy 点可改名、转朝向）
+    expect(code(() => ed.updatePoint(id, { yaw: 0.5 }))).toBe('NO_ERROR')
+    expect(code(() => ed.updatePoint(id, { code: 'INSP-01B' }))).toBe('NO_ERROR')
+  })
+
+  it('无 grid 的编辑器不做边界检查（兼容既有构造）', () => {
+    const loose = new SceneEditor(blank())
+    const id = loose.addPoint({ kind: 'WAITING', code: 'WAIT-01', pose: makePose(99, 99, 0) })
+    expect(code(() => loose.updatePoint(id, { x: 120 }))).toBe('NO_ERROR')
+  })
+})
+
+// ---------------------------------------------------------------- R002-R11 B2
+const rectAt = (x0: number, y0: number, x1: number, y1: number) => [
+  { x: x0, y: y0 },
+  { x: x1, y: y0 },
+  { x: x1, y: y1 },
+  { x: x0, y: y1 },
+]
+function seededB2(): SceneEditor {
+  const ed = new SceneEditor(blank(), boundsGrid())
+  ed.addSlot('S-01', rectAt(1, 1, 3, 5), makePose(2, 3, 0))
+  return ed
+}
+
+describe('B2 车位语义校验（§7.2：顶点越界/中心一致/重叠警告）', () => {
+  it('顶点越界（含非 finite）→ SLOT_VERTEX_OUTSIDE_NAV_MAP error 提示', () => {
+    const ed = seededB2()
+    ed.addSlot('S-02', rectAt(5, 1, 8, 5), makePose(6.5, 3, 0)) // 世界 x=5..8（地图 x∈[-10,10)）→ 合法
+    expect(ed.validate().filter((i) => i.code === 'SLOT_VERTEX_OUTSIDE_NAV_MAP')).toHaveLength(0)
+    ed.addSlot('S-03', rectAt(15, 1, 18, 5), makePose(16.5, 3, 0)) // 世界 x=15 → 越界
+    const out = ed.validate().filter((i) => i.code === 'SLOT_VERTEX_OUTSIDE_NAV_MAP')
+    expect(out).toHaveLength(1)
+    expect(out[0].ref).toBe('S-03')
+  })
+  it('中心与质心不一致 → SLOT_CENTER_INCONSISTENT error 提示；一致则无', () => {
+    const ed = seededB2()
+    expect(ed.validate().filter((i) => i.code === 'SLOT_CENTER_INCONSISTENT')).toHaveLength(0)
+    ed.updateSlot(ed.scene.parking_slots[0].slot_id, { x: 20, y: 20 })
+    const issues = ed.validate().filter((i) => i.code === 'SLOT_CENTER_INCONSISTENT')
+    expect(issues).toHaveLength(1)
+    expect(issues[0].ref).toBe('S-01')
+  })
+  it('重叠警告：内部相交/包含 → SLOT_OVERLAP warning；仅共边相邻不警告', () => {
+    const ed = seededB2()
+    ed.addSlot('S-02', rectAt(3, 1, 5, 5), makePose(4, 3, 0)) // 与 S-01 共边（x=3）→ 不警告
+    expect(ed.validate().filter((i) => i.code === 'SLOT_OVERLAP')).toHaveLength(0)
+    ed.addSlot('S-03', rectAt(2, 2, 4, 4), makePose(3, 3, 0)) // 与 S-01 内部相交
+    const overlap = ed.validate().filter((i) => i.code === 'SLOT_OVERLAP')
+    expect(overlap.length).toBeGreaterThanOrEqual(1)
+    expect(overlap.every((i) => i.level === 'warning')).toBe(true)
+  })
+})
+
+describe('B2 编号提案（§7.3：可重复、稳定、人工确认才写入）', () => {
+  const slot = (id: string, code: string, x: number, y: number) =>
+    ({
+      slot_id: id,
+      code,
+      polygon: [
+        { x: x, y: y },
+        { x: x + 2, y: y },
+        { x: x + 2, y: y + 4 },
+        { x: x, y: y + 4 },
+      ],
+      center: makePose(x + 1, y + 2, 0),
+      enabled: true,
+    }) as ParkingSlot
+
+  it('同一输入产生相同提案（可重复、稳定）；方向决定行列排序', () => {
+    const slots = [slot('a', 'OLD-1', 0, 0), slot('b', 'OLD-2', 3, 0), slot('c', 'OLD-3', 0, 6)]
+    const p1 = proposeRenumber(slots, 'A', 0)
+    const p2 = proposeRenumber(slots, 'A', 0)
+    expect(p1).toEqual(p2)
+    const rows = new Set(p1.changes.map((c) => c.to.split('-')[1]))
+    expect(rows.size).toBe(2)
+    expect(p1.changes.find((c) => c.slot_id === 'a')!.to).toBe('A-01-001')
+    expect(p1.changes.find((c) => c.slot_id === 'b')!.to).toBe('A-01-002')
+  })
+
+  it('提案冲突检测：目标编号与未参与重排的现有编号冲突时登记冲突，不静默改写', () => {
+    const existing = slot('x', 'A-01-002', 20, 20) // 已存在的编号（不在提案输入中）
+    const slots = [slot('a', 'OLD-1', 0, 0), slot('b', 'OLD-2', 3, 0)]
+    const p = proposeRenumber(slots, 'A', 0, [existing])
+    expect(p.conflicts.length).toBeGreaterThanOrEqual(1)
+    expect(p.conflicts.some((c) => c.to === 'A-01-002')).toBe(true)
+  })
+
+  it('提案只是预览：不调用 apply 前模型编号不变', () => {
+    const ed = seededB2()
+    ed.addSlot('S-02', rectAt(3, 1, 5, 5), makePose(4, 3, 0))
+    const before = ed.scene.parking_slots.map((s) => s.code)
+    void proposeRenumber(ed.scene.parking_slots, 'A', 0)
+    expect(ed.scene.parking_slots.map((s) => s.code)).toEqual(before)
   })
 })

@@ -201,6 +201,15 @@
 
     <div v-else class="se-body">
       <aside class="se-tree" aria-label="资产树">
+        <!-- B1：点位编号搜索（对象列表查询；空查询显示全部） -->
+        <input
+          v-model="pointQuery"
+          type="search"
+          class="se-search"
+          placeholder="搜索点位编号"
+          aria-label="搜索点位编号"
+          data-testid="se-point-search"
+        />
         <div v-for="group in groups" :key="group.kind" class="se-group">
           <div class="se-group-head">
             <button
@@ -227,7 +236,8 @@
             type="button"
             class="se-item"
             :class="{ selected: p.point_id === selectedId }"
-            @click="selectedId = p.point_id"
+            :data-testid="`se-list-point-${p.code}`"
+            @click="selectPointInTree(p.point_id)"
           >
             {{ p.code }}
             <span class="num"
@@ -772,6 +782,36 @@
             @click="layerPanelOpen = !layerPanelOpen"
           >
             图层
+          </button>
+          <!-- B2 车位文件与编号工具 -->
+          <button
+            type="button"
+            :disabled="!editor || !editor.scene.parking_slots.length"
+            data-testid="se-slot-export"
+            title="导出车位 JSON（地图身份 + 场景版本 + 车位几何/编号/方向）"
+            @click="exportSlotsFile"
+          >
+            导出车位
+          </button>
+          <button type="button" :disabled="!editor" data-testid="se-slot-import" title="导入车位 JSON（先校验预览，确认才写入）" @click="slotImportInput?.click()">
+            导入车位
+          </button>
+          <input
+            ref="slotImportInput"
+            type="file"
+            accept=".json,application/json"
+            class="se-hidden-file"
+            data-testid="se-slot-import-input"
+            @change="onSlotImportFile"
+          />
+          <button
+            type="button"
+            :disabled="!editor || !editor.scene.parking_slots.length"
+            data-testid="se-slot-renumber"
+            title="批量编号：指定 Zone 与排序方向，预览差异后确认（显式动作，不静默改写）"
+            @click="renumberOpen = !renumberOpen"
+          >
+            批量编号
           </button>
         </div>
         <div v-show="layerPanelOpen" id="se-layer-panel" class="se-layer-panel" data-testid="se-layer-panel">
@@ -1419,6 +1459,53 @@
       </template>
     </section>
   </section>
+        <!-- B2 导入 dry-run 预览 -->
+        <div v-if="slotImportResult" class="se-slot-import-panel" data-testid="se-slot-import-panel" role="dialog" aria-label="车位导入预览">
+          <p class="se-meta">
+            导入预览：{{ slotImportResult.envelope?.slots.length ?? 0 }} 个车位 ·
+            map {{ slotImportResult.envelope?.map_identity.map_code ?? '?' }} ·
+            checksum {{ (slotImportResult.envelope?.map_identity.map_checksum ?? '').slice(0, 8) }}…
+          </p>
+          <ul class="se-import-issues">
+            <li v-for="(issue, i) in slotImportResult.issues" :key="i" :class="`level-${issue.level}`" :data-testid="`se-slot-import-issue-${issue.code}`">
+              {{ issue.level.toUpperCase() }} {{ issue.code }} × {{ issue.ref }}
+            </li>
+          </ul>
+          <div class="se-import-actions">
+            <button type="button" :disabled="!slotImportResult.ok" data-testid="se-slot-import-confirm" @click="confirmSlotImport">
+              确认导入（一次撤销可恢复）
+            </button>
+            <button type="button" data-testid="se-slot-import-cancel" @click="slotImportResult = null">取消</button>
+          </div>
+        </div>
+        <!-- B2 批量编号预览 -->
+        <div v-if="renumberOpen" class="se-slot-import-panel" data-testid="se-renumber-panel" role="dialog" aria-label="批量编号预览">
+          <label class="se-meta"
+            >Zone
+            <input v-model="renumberZone" type="text" class="se-zone-input" data-testid="se-renumber-zone" />
+          </label>
+          <label class="se-meta"
+            >排序方向（deg）
+            <input v-model.number="renumberDir" type="number" step="1" class="se-zone-input" data-testid="se-renumber-dir" />
+          </label>
+          <button type="button" data-testid="se-renumber-propose" @click="proposeRenumberNow">生成提案</button>
+          <template v-if="renumberProposal">
+            <ul class="se-import-issues">
+              <li v-for="c in renumberProposal.changes" :key="c.slot_id" data-testid="`se-renumber-change-${c.slot_id}`">
+                {{ c.from }} → {{ c.to }}
+              </li>
+              <li v-for="c in renumberProposal.conflicts" :key="c.slot_id" class="level-warning" :data-testid="`se-renumber-conflict-${c.slot_id}`">
+                冲突 {{ c.to }}（{{ c.reason }}）——跳过
+              </li>
+            </ul>
+            <div class="se-import-actions">
+              <button type="button" :disabled="!renumberProposal.changes.length" data-testid="se-renumber-confirm" @click="confirmRenumber">
+                确认重编号（一次撤销可恢复）
+              </button>
+              <button type="button" data-testid="se-renumber-cancel" @click="renumberProposal = null; renumberOpen = false">取消</button>
+            </div>
+          </template>
+        </div>
 </template>
 
 <script setup lang="ts">
@@ -1466,15 +1553,23 @@ import {
   detectRectangle,
   makePose,
   newSceneId,
+  proposeRenumber,
   rectangleCorners,
   type Issue,
   type ParkingSlot,
   type PointKind,
   type Pose,
+  type RenumberProposal,
   type ScenePoint,
   type SceneState,
   type XY,
 } from '@/lib/scene-editor'
+import {
+  applySlotsImport,
+  exportSlotsEnvelope,
+  validateSlotsImportFull,
+  type SlotImportValidation,
+} from '@/lib/slot-file'
 import {
   NOMINAL_OPERATION_GAP_M,
   DOOR_DEPTH_M,
@@ -1524,6 +1619,8 @@ const teachVehicle = ref('')
 const consoleVehicle = ref('R002')
 const teachCheck = ref<TeachEligibility | null>(null)
 const folded = reactive<Record<string, boolean>>({})
+/** B1：点位编号搜索（对象列表查询） */
+const pointQuery = ref('')
 const checks = ref<Record<string, PointCheck['cell']>>({})
 const CELL_LABEL: Record<PointCheck['cell'], string> = {
   free: '中心栅格空闲（不代表整车可通行）',
@@ -1690,6 +1787,14 @@ function onPointClick(id: string): void {
     return
   }
   selectedId.value = id
+}
+/** B1：对象列表选中后自动平移到目标（世界坐标不变，仅移动视口） */
+function selectPointInTree(id: string): void {
+  onPointClick(id)
+  const p = editor.value?.scene.points.find((q) => q.point_id === id)
+  if (!p) return
+  const s = adapter.worldToScreen(p.pose)
+  adapter.panBy(vp.width / 2 - s.x, vp.height / 2 - s.y)
 }
 function finishRouteBuild(): void {
   const refs = routeBuild.value ?? []
@@ -2179,11 +2284,14 @@ const statusText = computed(() =>
 )
 const groups = computed(() => {
   const s = editor.value?.scene
+  const q = pointQuery.value.trim().toLowerCase()
   return (['INSPECTION', 'FIRE_OPERATION', 'RETURN_HOME', 'WAITING', 'TRANSIT'] as PointKind[]).map(
     (kind) => ({
       kind,
       label: kindLabel[kind],
-      items: s ? s.points.filter((p) => p.kind === kind) : [],
+      items: s
+        ? s.points.filter((p) => p.kind === kind && (!q || p.code.toLowerCase().includes(q)))
+        : [],
     }),
   )
 })
@@ -2454,6 +2562,69 @@ function startDrag(id: string): void {
 }
 
 // ---------------------------------------------------------------- W1 slot tools
+// ---------------------------------------------------------------- B2 车位文件与编号
+const slotImportInput = ref<HTMLInputElement | null>(null)
+const slotImportResult = ref<SlotImportValidation | null>(null)
+const renumberOpen = ref(false)
+const renumberZone = ref('A')
+const renumberDir = ref(0)
+const renumberProposal = ref<RenumberProposal | null>(null)
+
+async function onSlotImportFile(e: Event): Promise<void> {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file || !editor.value) return
+  try {
+    const text = await file.text()
+    slotImportResult.value = validateSlotsImportFull(editor.value.scene, text, grid.value ?? undefined)
+  } catch {
+    slotImportResult.value = { ok: false, envelope: null, issues: [{ code: 'SLOT_FILE_READ_FAILED', ref: file.name, level: 'error' }] }
+  }
+}
+function confirmSlotImport(): void {
+  const r = slotImportResult.value
+  if (!r?.ok || !r.envelope || !editor.value) return
+  act(() => {
+    applySlotsImport(editor.value!, r.envelope!)
+  })
+  slotImportResult.value = null
+}
+function exportSlotsFile(): void {
+  if (!editor.value) return
+  const env = exportSlotsEnvelope(editor.value.scene)
+  const blob = new Blob([JSON.stringify(env, null, 2)], { type: 'application/json' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `slots-${env.map_identity.map_code}-v${env.scene_version}.json`
+  a.click()
+  URL.revokeObjectURL(url)
+}
+function proposeRenumberNow(): void {
+  if (!editor.value) return
+  try {
+    renumberProposal.value = proposeRenumber(
+      editor.value.scene.parking_slots,
+      renumberZone.value.trim() || 'A',
+      Number(renumberDir.value) || 0,
+    )
+    error.value = ''
+  } catch (err) {
+    renumberProposal.value = null
+    error.value = `操作被拒绝：${(err as Error).message}`
+  }
+}
+function confirmRenumber(): void {
+  const p = renumberProposal.value
+  if (!p || !editor.value) return
+  act(() => {
+    editor.value!.applyRenumber(p)
+  })
+  renumberProposal.value = null
+  renumberOpen.value = false
+}
+
 function setSlotTool(tool: 'rect' | 'poly'): void {
   if (editor.value?.scene.status !== 'DRAFT') {
     error.value = '操作被拒绝：SCENE_NOT_DRAFT: 发布/归档场景不可编辑，请先复制为新草稿'
@@ -3003,6 +3174,65 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.se-search {
+  width: 100%;
+  margin-bottom: 6px;
+  padding: 5px 8px;
+  border: 1px solid var(--yd-border);
+  border-radius: 6px;
+  font: 500 12px var(--yd-mono);
+  color: var(--yd-text-2);
+  background: #fff;
+}
+.se-search:focus-visible {
+  outline: 2px solid var(--yd-primary-soft, #cfe3ff);
+}
+.se-hidden-file {
+  display: none;
+}
+.se-slot-import-panel {
+  position: fixed;
+  left: 50%;
+  top: 96px;
+  transform: translateX(-50%);
+  z-index: 40;
+  width: min(560px, calc(100vw - 48px));
+  padding: 12px;
+  background: #fff;
+  border: 1px solid var(--yd-border-strong, #c9d4e3);
+  border-radius: 8px;
+  box-shadow: var(--yd-shadow-md, 0 6px 18px rgba(0, 0, 0, 0.16));
+}
+.se-slot-import-panel .se-meta {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  margin-right: 12px;
+}
+.se-zone-input {
+  width: 90px;
+  padding: 3px 6px;
+  border: 1px solid var(--yd-border);
+  border-radius: 4px;
+}
+.se-import-issues {
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+  max-height: 200px;
+  overflow: auto;
+  font: 500 12px var(--yd-mono);
+}
+.se-import-issues li.level-error {
+  color: #b42323;
+}
+.se-import-issues li.level-warning {
+  color: #9a5a00;
+}
+.se-import-actions {
+  display: flex;
+  gap: 8px;
+}
 .scene-editor {
   display: flex;
   flex-direction: column;

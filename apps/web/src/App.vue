@@ -33,6 +33,7 @@ import {
   taskSeverity,
   telemetryValueLabel,
 } from '@/lib/telemetry-health'
+import { selectTelemetryGroup } from '@/lib/telemetry-view'
 import brandLogo from '@/assets/yd/brand/youdao_brand_logo.png'
 import techWave from '@/assets/yd/decorative/tech_wave.svg'
 
@@ -129,15 +130,32 @@ function effectiveChannelState(channelName: string): string | undefined {
   )
 }
 
+// R002-R11 A1：顶栏 battery/smoke 一律消费唯一 selector（Ingress 权威视图）；
+// 视图存在时绝不回退 raw（压制时显示 --），仅无视图时保留 channel 状态语义标签。
+const telemetryGroup = computed(() =>
+  selectTelemetryGroup(
+    {
+      batteryView: robot.value?.battery_view,
+      smokeView: robot.value?.smoke_view,
+      batteryChannel: robot.value?.data_channels?.battery,
+      smokeChannel: robot.value?.data_channels?.smoke,
+      rawBattery: robot.value?.battery ?? null,
+      rawSmoke: robot.value?.smoke,
+    },
+    nowMs.value,
+  ),
+)
+const batterySelection = computed(() => telemetryGroup.value.battery)
+const smokeSelection = computed(() => telemetryGroup.value.smoke)
+
 const batteryLevel = computed(() => {
-  const value = robot.value?.battery
-  if (value == null) return 0
-  return Math.max(0, Math.min(100, value))
+  const sel = batterySelection.value
+  if (sel.freshness !== 'FRESH' || sel.value == null) return 0
+  return Math.max(0, Math.min(100, sel.value))
 })
 // CONNECTED 才显示实时电量条；STALE / ERROR / NOT_CONNECTED / UNSUPPORTED 弱化（清空条）
 const batteryBars = computed(() => {
-  const state = effectiveChannelState('battery')
-  const level = state === 'CONNECTED' ? batteryLevel.value : 0
+  const level = batteryLevel.value
   return Array.from({ length: 4 }, (_, index) => index + 1 <= Math.ceil(level / 25))
 })
 
@@ -154,10 +172,11 @@ const freshness = computed(() => {
   if (age >= stale) return `数据陈旧 ${age.toFixed(1)}s`
   return '数据实时'
 })
-// 电量 severity：CONNECTED 按数值；STALE→warning；NOT_CONNECTED/UNSUPPORTED→unknown；ERROR→danger
+// 电量 severity：selector FRESH 按权威值；否则按 channel 状态（STALE→warning、NOT_CONNECTED/UNSUPPORTED→unknown、ERROR→danger）
 const batterySeverityClass = computed(() => {
-  const state = effectiveChannelState('battery')
-  return state === 'CONNECTED' ? batterySeverity(robot.value?.battery) : channelSeverity(state)
+  const sel = batterySelection.value
+  if (sel.freshness === 'FRESH' && sel.value != null) return batterySeverity(sel.value)
+  return channelSeverity(effectiveChannelState('battery'))
 })
 const sevClass = computed(() => ({
   link: linkSeverity(monitor.connected),
@@ -181,12 +200,18 @@ function sevLabel(severity: string): string {
   )
 }
 function batteryText(): string {
-  return telemetryValueLabel(
-    robot.value?.battery,
-    effectiveChannelState('battery'),
-    (v) => `${v.toFixed(0)}%`,
-  )
+  const sel = batterySelection.value
+  if (sel.freshness === 'FRESH' && sel.value != null) return `${sel.value.toFixed(0)}%`
+  // 视图存在但被压制（陈旧/时钟异常/组降级）：绝不显示 raw（rawValue 为 null）
+  return telemetryValueLabel(sel.rawValue, effectiveChannelState('battery'), (v) => `${v.toFixed(0)}%`)
 }
+const shellSmokeText = computed(() => {
+  const sel = smokeSelection.value
+  if (sel.freshness === 'FRESH' && sel.value != null) return formatSmoke(sel.value, robot.value)
+  return telemetryValueLabel(sel.rawValue, effectiveChannelState('smoke'), (v) =>
+    formatSmoke(v, robot.value),
+  )
+})
 
 const userInitial = computed(() => (auth.user?.display_name || auth.user?.username || '?').slice(0, 1))
 
@@ -332,11 +357,7 @@ function onUserMenuClick(data: { value?: unknown }): void {
             <!-- G3-R2：不配置独立红外测温传感器，顶栏不展示顶部/底部红外温度数值（API 字段保留兼容） -->
             <span class="status-cell status-telemetry"
               ><span>{{ smokeLabel(robot) }}</span
-              ><b :class="sevLabel(sevClass.smoke)" data-testid="shell-smoke">{{
-                telemetryValueLabel(robot?.smoke, effectiveChannelState('smoke'), (v) =>
-                  formatSmoke(v, robot),
-                )
-              }}</b></span
+              ><b :class="sevLabel(sevClass.smoke)" data-testid="shell-smoke">{{ shellSmokeText }}</b></span
             >
             <span class="status-cell status-telemetry"
               ><span>数据更新</span><b :class="sevLabel(sevClass.freshness)">{{ freshness }}</b></span

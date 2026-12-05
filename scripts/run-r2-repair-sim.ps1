@@ -75,7 +75,8 @@ $browserLog = Join-Path $outRoot "browser-$runId.log"
 Push-Location (Join-Path $Repo 'apps/web')
 try {
     $env:E2E_BASE_URL = "http://127.0.0.1:$Port"
-    $env:E2E_ADMIN_PASSWORD = 'TestOnly-ChangeMe-2026!'
+    # R002-R11 A3：测试凭据不再明文内嵌——由调用方经环境变量提供
+    if (-not $env:E2E_ADMIN_PASSWORD) { throw 'E2E_ADMIN_PASSWORD env required (test credential no longer embedded in script)' }
     $env:R2_COMPOSE_PROJECT = $Project
     $env:R2_RUN_ID = $runId
     $env:R2_OUT = Join-Path $Repo 'artifacts/REPAIR-SIMULATION-R1/browser'

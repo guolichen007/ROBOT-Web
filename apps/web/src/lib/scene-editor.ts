@@ -264,6 +264,150 @@ export function detectRectangle(
   return { length: len, width: wid, yaw: normalizeYaw(yaw) }
 }
 
+/**
+ * W1 §5.2: shows a degenerate ring's vertex mean only as a fallback; the primary
+ * result is the shoelace centroid. Importing/renumbering MUST use this same algorithm
+ * (§7.2.5：不要用简单顶点平均冒充凹多边形质心)。
+ */
+/**
+ * 严格内部点测试：边界上的点不算“内部”（相邻车位共边不产生重叠警告）。
+ */
+export function pointInPolygonStrict(p: XY, poly: readonly XY[]): boolean {
+  let inside = false
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i]
+    const b = poly[j]
+    const cross = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)
+    // 点在边界线上 → 非严格内部
+    if (
+      Math.abs(cross) <= EPS &&
+      p.x >= Math.min(a.x, b.x) &&
+      p.x <= Math.max(a.x, b.x) &&
+      p.y >= Math.min(a.y, b.y) &&
+      p.y <= Math.max(a.y, b.y)
+    ) {
+      return false
+    }
+    if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) {
+      inside = !inside
+    }
+  }
+  return inside
+}
+
+/** proper 相交（不含共线接触）：相邻车位共边不算重叠 */
+function properCross(a: XY, b: XY, c: XY, d: XY): boolean {
+  const o1 = cross(b.x - a.x, b.y - a.y, c.x - a.x, c.y - a.y)
+  const o2 = cross(b.x - a.x, b.y - a.y, d.x - a.x, d.y - a.y)
+  const o3 = cross(d.x - c.x, d.y - c.y, a.x - c.x, a.y - c.y)
+  const o4 = cross(d.x - c.x, d.y - c.y, b.x - c.x, b.y - c.y)
+  return o1 * o2 < -EPS && o3 * o4 < -EPS
+}
+
+/** B2 §7.2.7：严格内部重叠（proper 相交或顶点严格在对方内部）；共边相邻 → false。 */
+export function polygonsOverlap(a: readonly XY[], b: readonly XY[]): boolean {
+  const n = a.length
+  const m = b.length
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < m; j++) {
+      if (properCross(a[i], a[(i + 1) % n], b[j], b[(j + 1) % m])) return true
+    }
+  }
+  if (a.some((v) => pointInPolygonStrict(v, b))) return true
+  if (b.some((v) => pointInPolygonStrict(v, a))) return true
+  return false
+}
+
+export interface RenumberChange {
+  slot_id: string
+  from: string
+  to: string
+}
+
+export interface RenumberProposal {
+  zone: string
+  directionDeg: number
+  changes: RenumberChange[]
+  conflicts: Array<{ slot_id: string; to: string; reason: string }>
+}
+
+/**
+ * B2 §7.3 编号提案（纯预览，不写入）：Zone 人工指定；行聚类按垂直方向间隙
+ * （>1 m 分新行）——辅助候选而非事实；行内按指定方向投影排序；提案可重复、稳定。
+ * `extraCodes` 为未参与重排的现有车位（冲突检测用，绝不静默改写）。
+ */
+export function proposeRenumber(
+  slots: ParkingSlot[],
+  zone: string,
+  directionDeg: number,
+  extraCodes: ParkingSlot[] = [],
+): RenumberProposal {
+  if (!/^[A-Za-z0-9]{1,8}$/.test(zone)) throw new SceneEditError('ZONE_INVALID', zone)
+  const rad = normalizeYaw((directionDeg * Math.PI) / 180)
+  const dir = { x: Math.cos(rad), y: Math.sin(rad) }
+  const perp = { x: -Math.sin(rad), y: Math.cos(rad) }
+  const proj = slots.map((s) => ({
+    s,
+    along: s.center.x * dir.x + s.center.y * dir.y,
+    across: s.center.x * perp.x + s.center.y * perp.y,
+  }))
+  proj.sort((a, b) => a.across - b.across)
+  const ROW_GAP_M = 1.0
+  const rows: typeof proj[] = []
+  let cur: typeof proj = []
+  for (const p of proj) {
+    if (cur.length && Math.abs(p.across - cur[cur.length - 1].across) > ROW_GAP_M) {
+      rows.push(cur)
+      cur = []
+    }
+    cur.push(p)
+  }
+  if (cur.length) rows.push(cur)
+  const changes: RenumberChange[] = []
+  let rowNo = 0
+  for (const row of rows) {
+    rowNo += 1
+    row.sort((a, b) => a.along - b.along)
+    let idx = 0
+    for (const p of row) {
+      idx += 1
+      changes.push({
+        slot_id: p.s.slot_id,
+        from: p.s.code,
+        to: `${zone}-${String(rowNo).padStart(2, '0')}-${String(idx).padStart(3, '0')}`,
+      })
+    }
+  }
+  const inScope = new Set(slots.map((s) => s.slot_id))
+  const conflicts = extraCodes
+    .filter((s) => !inScope.has(s.slot_id))
+    .filter((s) => changes.some((c) => c.to === s.code))
+    .map((s) => ({ slot_id: s.slot_id, to: s.code, reason: 'CODE_IN_USE_BY_OTHER_SLOT' }))
+  return { zone, directionDeg, changes, conflicts }
+}
+
+export function polygonCentroid(poly: readonly XY[]): XY {
+  let area = 0
+  let cx = 0
+  let cy = 0
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i]
+    const b = poly[(i + 1) % poly.length]
+    const w = a.x * b.y - b.x * a.y
+    area += w
+    cx += (a.x + b.x) * w
+    cy += (a.y + b.y) * w
+  }
+  if (Math.abs(area) < 1e-9) {
+    const n = poly.length || 1
+    return {
+      x: poly.reduce((s, p) => s + p.x, 0) / n,
+      y: poly.reduce((s, p) => s + p.y, 0) / n,
+    }
+  }
+  return { x: cx / (3 * area), y: cy / (3 * area) }
+}
+
 function checkCode(code: string): void {
   if (!CODE.test(code)) throw new SceneEditError('CODE_INVALID', code)
 }
@@ -306,6 +450,17 @@ export class SceneEditor {
     this.grid = grid
   }
 
+  /**
+   * B1 §6.3：新增/移动点位必须落在地图边界内——越界拒绝，绝不 clamp 到地图边缘。
+   * NavMapGrid.contains 为严格 cell 边界（col/row ∈ [0,w)×[0,h)）：右/上边界越界，左/下边界合法。
+   * 无 grid 的编辑器（历史构造）不做边界检查。
+   */
+  private assertInBounds(p: Pose): void {
+    if (this.grid && !this.grid.contains({ x: p.x, y: p.y })) {
+      throw new SceneEditError('POINT_OUTSIDE_NAV_MAP', `${p.x.toFixed(3)},${p.y.toFixed(3)}`)
+    }
+  }
+
   private mutate(fn: (draft: SceneState) => void): void {
     if (this.state.status !== 'DRAFT') throw new SceneEditError('SCENE_NOT_DRAFT', this.state.status)
     const next = structuredClone(this.state)
@@ -343,6 +498,7 @@ export class SceneEditor {
   }): string {
     checkCode(input.code)
     const pose = makePose(input.pose.x, input.pose.y, input.pose.yaw)
+    this.assertInBounds(pose)
     const id = newUuid()
     this.mutate((s) => {
       if (s.points.some((p) => p.code === input.code))
@@ -375,6 +531,11 @@ export class SceneEditor {
     },
   ): void {
     if (patch.code !== undefined) checkCode(patch.code)
+    // B1：位置改动（x/y）必须在地图边界内；仅 yaw/编号/容差改动不触发边界检查
+    if (patch.x !== undefined || patch.y !== undefined) {
+      const p = this.state.points.find((q) => q.point_id === id)
+      if (p) this.assertInBounds(makePose(patch.x ?? p.pose.x, patch.y ?? p.pose.y, patch.yaw ?? p.pose.yaw))
+    }
     this.mutate((s) => {
       const p = s.points.find((q) => q.point_id === id)
       if (!p) throw new SceneEditError('POINT_NOT_FOUND', id)
@@ -747,6 +908,26 @@ export class SceneEditor {
     })
   }
 
+  /** B2 §7.3：显式批量重编号（一次撤销）；冲突项跳过（不静默改写已有编号）；同步点位关联（K02）。 */
+  applyRenumber(proposal: RenumberProposal): void {
+    const skip = new Set(proposal.conflicts.map((c) => c.slot_id))
+    const patch = proposal.changes.filter((c) => !skip.has(c.slot_id))
+    if (!patch.length) return
+    this.mutate((s) => {
+      for (const c of patch) {
+        const slot = s.parking_slots.find((x) => x.slot_id === c.slot_id)
+        if (!slot) throw new SceneEditError('SLOT_NOT_FOUND', c.slot_id)
+        if (s.parking_slots.some((x) => x.code === c.to && x.slot_id !== c.slot_id)) {
+          throw new SceneEditError('DUPLICATE_SLOT_CODE', c.to)
+        }
+        slot.code = c.to
+        for (const p of s.points) {
+          if (p.parking_slot_code === c.from) p.parking_slot_code = c.to
+        }
+      }
+    })
+  }
+
   private route(s: SceneState, id: string): Route {
     const r = s.routes.find((x) => x.route_id === id)
     if (!r) throw new SceneEditError('ROUTE_NOT_FOUND', id)
@@ -922,6 +1103,30 @@ export class SceneEditor {
         validatePolygonRing(slot.polygon, slot.code)
       } catch (err) {
         if (err instanceof SceneEditError) issues.push({ code: err.code, ref: slot.code, level: 'error' })
+      }
+      // B2 §7.2.4：顶点必须 finite 且在地图有效范围内（fail-closed 提示）
+      if (this.grid) {
+        const outside = slot.polygon.filter((v) => !this.grid!.contains({ x: v.x, y: v.y }))
+        if (outside.length > 0) {
+          issues.push({ code: 'SLOT_VERTEX_OUTSIDE_NAV_MAP', ref: slot.code, level: 'error' })
+        }
+      }
+      // B2 §7.2.5：中心必须与 polygon 质心一致（同一算法校验，不简单顶点平均）
+      const c = polygonCentroid(slot.polygon)
+      if (Math.hypot(c.x - slot.center.x, c.y - slot.center.y) > 0.01) {
+        issues.push({ code: 'SLOT_CENTER_INCONSISTENT', ref: slot.code, level: 'error' })
+      }
+    }
+    // B2 §7.2.7：重叠先警告（不擅自禁止——可能存在临时/特殊车位）
+    for (let i = 0; i < s.parking_slots.length; i++) {
+      for (let j = i + 1; j < s.parking_slots.length; j++) {
+        if (polygonsOverlap(s.parking_slots[i].polygon, s.parking_slots[j].polygon)) {
+          issues.push({
+            code: 'SLOT_OVERLAP',
+            ref: `${s.parking_slots[i].code}/${s.parking_slots[j].code}`,
+            level: 'warning',
+          })
+        }
       }
     }
     if (!s.nav_map.map_checksum)

@@ -214,3 +214,84 @@ def test_location_legacy_battery_enters_view() -> None:
         INGRESS.handle_location(db, robot, _location(boot, 77.0, t0), t0, t0, source_kind="CANONICAL")
     view = _latest()["battery_view"]
     assert view["value"] == 77.0 and view["source"] == "legacy"
+
+
+def test_boot_switch_clears_old_boot_telemetry_views_then_new_boot_legacy_enters() -> None:
+    """R002-R11 A1 规则7：boot 切换后旧 boot 的归一化视图立即失效；
+    新 boot 尚无 typed 样本时不得继续显示旧 boot 数值；新 boot 的 legacy 样本可正常进入视图。"""
+    get_redis().delete("robot:R002:latest")
+    boot1 = str(uuid4())
+    boot2 = str(uuid4())
+    t0 = datetime.now(UTC)
+    with SessionLocal.begin() as db:
+        robot = db.scalar(select(Robot).where(Robot.vehicle_id == "R002"))
+        # 先建立 boot1 会话，避免 DB 中 robot.boot_id 为空导致 cleanup 分支被跳过
+        assert INGRESS.accept_boot_session(
+            db, robot, {"boot_id": boot1, "type": "heartbeat"}, t0
+        )
+        INGRESS.handle_sensor(
+            db,
+            robot,
+            _sensor(boot1, battery_info=_typed_battery(73.0, t0), smog_status=_typed_smog(t0)),
+            t0 - timedelta(seconds=1),
+            t0,
+            "CANONICAL_MQTT",
+        )
+    assert _latest()["battery_view"]["value"] == 73.0
+    assert _latest()["smoke_view"]["value"] == 0.42
+    # boot2 建立 → 旧 boot 视图与 legacy raw 立即清除
+    t1 = t0 + timedelta(seconds=2)
+    with SessionLocal.begin() as db:
+        robot = db.scalar(select(Robot).where(Robot.vehicle_id == "R002"))
+        assert INGRESS.accept_boot_session(
+            db, robot, {"boot_id": boot2, "type": "heartbeat"}, t1
+        )
+        assert robot.battery is None
+    latest = _latest()
+    assert "battery_view" not in latest, latest
+    assert "smoke_view" not in latest, latest
+    assert "battery" not in latest, latest  # legacy raw 同步失效（否则被 location/status 复活）
+    # 新 boot 的 legacy 样本正常进入视图（不复活旧值）
+    t2 = t1 + timedelta(seconds=2)
+    with SessionLocal.begin() as db:
+        robot = db.scalar(select(Robot).where(Robot.vehicle_id == "R002"))
+        INGRESS.handle_status(
+            db, robot, _status(boot2, 91.0), t2 - timedelta(seconds=1), t2, "CANONICAL_MQTT"
+        )
+    view = _latest()["battery_view"]
+    assert view["value"] == 91.0 and view["source"] == "legacy", view
+
+
+def test_boot_switch_clear_survives_update_online_in_same_tx() -> None:
+    """R002-R11 A1：boot 切换清除后，同一事务内的 update_online 重读 latest 再写回
+    时不得复活旧 boot 视图（生产消息流 accept_boot_session → update_online）。"""
+    get_redis().delete("robot:R002:latest")
+    boot1 = str(uuid4())
+    boot2 = str(uuid4())
+    t0 = datetime.now(UTC)
+    with SessionLocal.begin() as db:
+        robot = db.scalar(select(Robot).where(Robot.vehicle_id == "R002"))
+        assert INGRESS.accept_boot_session(
+            db, robot, {"boot_id": boot1, "type": "heartbeat"}, t0
+        )
+        INGRESS.handle_sensor(
+            db,
+            robot,
+            _sensor(boot1, battery_info=_typed_battery(73.0, t0), smog_status=_typed_smog(t0)),
+            t0 - timedelta(seconds=1),
+            t0,
+            "CANONICAL_MQTT",
+        )
+    assert _latest()["battery_view"]["value"] == 73.0
+    t1 = t0 + timedelta(seconds=2)
+    with SessionLocal.begin() as db:
+        robot = db.scalar(select(Robot).where(Robot.vehicle_id == "R002"))
+        assert INGRESS.accept_boot_session(
+            db, robot, {"boot_id": boot2, "type": "availability"}, t1
+        )
+        # 同一事务内后续处理器：update_online 重读并写回 latest
+        INGRESS.update_online(db, robot, "ONLINE", {"boot_id": boot2}, "test")
+    latest = _latest()
+    assert "battery_view" not in latest, latest
+    assert "smoke_view" not in latest, latest
+    assert "battery" not in latest, latest

@@ -82,6 +82,16 @@ export class SceneGrid {
   }
 
   /**
+   * A2 点位边界合同（任务书 §4.4）：地图右/上边界属于越界——
+   * u=w（cell 列 i=W）与 v=0（cell 行 j=H）均非法；左/下边界（u=0 / v=h，i=0 / j=0）合法。
+   * 所有输入必须 finite；绝不默默 clamp 到地图边缘。
+   */
+  inBounds(p: XY): boolean {
+    const { u, v } = this.worldToUv(p)
+    return Number.isFinite(u) && Number.isFinite(v) && u >= 0 && u < this.w && v > 0 && v <= this.h
+  }
+
+  /**
    * World heading θ (rad, CCW from +x) → SVG rotate() degrees in image space (clockwise
    * positive, v down). Computed from the transformed direction end point, so a rotated map
    * (origin.yaw ≠ 0) is handled without guessing signs.

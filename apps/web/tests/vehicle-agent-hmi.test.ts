@@ -82,7 +82,10 @@ describe('vehicle agent HMI', () => {
     expect(state.attributes('data-stale')).toBe('true')
     expect(state.text()).toContain('已启动')
     expect(state.text()).toContain('陈旧')
-    expect(wrapper.findAll('.hmi-kpi')[1].attributes('data-stale')).toBe('false')
+    // R002-R11 A1 规则9：battery 无任何样本（无视图/无 raw）→ 未知 + 陈旧，
+    // 绝不显示“正常”（旧实现把缺数据标记为 stale=false 属缺陷，已按合同修正）
+    expect(wrapper.findAll('.hmi-kpi')[1].attributes('data-stale')).toBe('true')
+    expect(wrapper.findAll('.hmi-kpi')[1].text()).toContain('未知')
   })
   it('renders RGB and Thermal simultaneously with no bottom_ir or video tabs', () => {
     const wrapper = mount(VideoSurveillancePanel, {

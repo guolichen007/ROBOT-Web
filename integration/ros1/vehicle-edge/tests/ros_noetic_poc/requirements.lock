@@ -1,0 +1,8 @@
+paho-mqtt==2.1.0
+pytest==7.4.4
+# test_typed_providers 的 schema 校验测试需要（Python 3.8 兼容版本）
+jsonschema==4.17.3
+# 仓库根 pyproject.toml 的 pytest filterwarnings 引用 starlette 警告类（测试配置解析需要可导入）。
+# 仓库锁定 1.6.0 来自其私有索引；公开 PyPI 无此版本。POC 仅需导入警告类：
+# 使用支持 Python 3.8 的最新公开版。
+starlette==0.36.3

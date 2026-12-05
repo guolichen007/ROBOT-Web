@@ -185,3 +185,18 @@ describe('NavMapGrid world <-> pixel (ROS convention)', () => {
     expect(grid.occupancy(raster, 1, 0)).toBeNull()
   })
 })
+
+describe('NavMapGrid contains 边界合同（R002-R11 B1：右/上越界，左/下合法，不 clamp）', () => {
+  const meta = parseMapYaml(YAML)
+  const grid = new NavMapGrid(meta, 400, 200) // 世界 x∈[-10,10) y∈[-5,5)
+  it('边界钉死：左/下边界合法；右/上边界越界', () => {
+    expect(grid.contains({ x: -10, y: 0 })).toBe(true) // 左边界 col=0
+    expect(grid.contains({ x: 0, y: -5 })).toBe(true) // 下边界 row=H
+    expect(grid.contains({ x: 10, y: 0 })).toBe(false) // 右边界 col=W
+    expect(grid.contains({ x: 0, y: 5 })).toBe(false) // 上边界 row=0
+    expect(grid.contains({ x: 9.99, y: -4.99 })).toBe(true) // 内部
+    expect(grid.contains({ x: 20, y: 20 })).toBe(false)
+    expect(grid.contains({ x: Number.NaN, y: 0 })).toBe(false)
+    expect(grid.contains({ x: 0, y: Number.POSITIVE_INFINITY })).toBe(false)
+  })
+})

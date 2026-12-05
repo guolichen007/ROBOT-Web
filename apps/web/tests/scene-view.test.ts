@@ -128,3 +128,97 @@ describe('camera: letterbox, zoom about pointer, pan, aspect, scale bar', () => 
     expect(scaleBar(0.05, 40).label).toBe('10 cm')
   })
 })
+
+describe('A2 点位边界与像素中心合同（任务书 §4.4）', () => {
+  const g = new SceneGrid({
+    width_px: 200,
+    height_px: 160,
+    resolution_m_per_px: 0.05,
+    origin: { x: -6.3019, y: -9.95464, yaw: 0 },
+  })
+  it('像素中心公式：cell (col,row) 中心 = (i+0.5, j+0.5)，j = H-1-v（与任务书公式逐项对拍）', () => {
+    const cases: Array<[number, number]> = [
+      [0, 0],
+      [199, 0],
+      [0, 159],
+      [199, 159],
+      [77, 33],
+    ]
+    for (const [col, row] of cases) {
+      const i = col
+      const j = g.h - 1 - row
+      const lx = (i + 0.5) * g.r
+      const ly = (j + 0.5) * g.r
+      const expected = { x: g.ox + lx, y: g.oy + ly }
+      const actual = g.cellCenterToWorld(col, row)
+      expect(actual.x).toBeCloseTo(expected.x, 10)
+      expect(actual.y).toBeCloseTo(expected.y, 10)
+    }
+  })
+  it('yaw≠0 时像素中心公式带旋转（任务书公式与 SceneGrid 一致）', () => {
+    const yaw = 0.6
+    const rg = new SceneGrid({
+      width_px: 200,
+      height_px: 160,
+      resolution_m_per_px: 0.05,
+      origin: { x: 3, y: -2, yaw },
+    })
+    const col = 42
+    const row = 7
+    const i = col
+    const j = rg.h - 1 - row
+    const lx = (i + 0.5) * rg.r
+    const ly = (j + 0.5) * rg.r
+    const expected = {
+      x: rg.ox + Math.cos(yaw) * lx - Math.sin(yaw) * ly,
+      y: rg.oy + Math.sin(yaw) * lx + Math.cos(yaw) * ly,
+    }
+    const actual = rg.cellCenterToWorld(col, row)
+    expect(actual.x).toBeCloseTo(expected.x, 10)
+    expect(actual.y).toBeCloseTo(expected.y, 10)
+  })
+  it('world→pixel 量化 round-trip：误差不超过 1 个 cell（yaw≠0）', () => {
+    const yaw = 0.6
+    const rg = new SceneGrid({
+      width_px: 200,
+      height_px: 160,
+      resolution_m_per_px: 0.05,
+      origin: { x: 3, y: -2, yaw },
+    })
+    // 用 uv 构造保证在地图内的点（含 yaw 旋转），量化后再反投影
+    const uvSamples = [
+      { u: 37.3, v: 42.7 },
+      { u: 0.4, v: 159.6 },
+      { u: 199.6, v: 0.4 },
+      { u: 120.5, v: 80.5 },
+    ]
+    for (const uv of uvSamples) {
+      const p = rg.uvToWorld(uv)
+      const backUv = rg.worldToUv(p)
+      // 连续 round-trip 精确（同一变换可逆）
+      expect(backUv.u).toBeCloseTo(uv.u, 9)
+      expect(backUv.v).toBeCloseTo(uv.v, 9)
+      // 量化到 cell（连续边空间：cell 列=floor(u)，cell 行=floor(v)）后误差不超过 1 个 cell
+      const col = Math.floor(backUv.u)
+      const row = Math.floor(backUv.v)
+      const back = rg.cellCenterToWorld(col, row)
+      const err = Math.hypot(back.x - p.x, back.y - p.y)
+      // cell 中心到任意点距离 ≤ 对角线/2 = r·√2/2 < r
+      expect(err).toBeLessThanOrEqual(rg.r)
+    }
+  })
+  it('右/上边界属于越界；左/下边界合法（inBounds）', () => {
+    // 左边界 u=0 → i=0 合法
+    expect(g.inBounds(g.uvToWorld({ u: 0, v: g.h / 2 }))).toBe(true)
+    // 下边界 v=h → j=0 合法
+    expect(g.inBounds(g.uvToWorld({ u: g.w / 2, v: g.h }))).toBe(true)
+    // 右边界 u=w → i=W 越界
+    expect(g.inBounds(g.uvToWorld({ u: g.w, v: g.h / 2 }))).toBe(false)
+    // 上边界 v=0 → j=H 越界
+    expect(g.inBounds(g.uvToWorld({ u: g.w / 2, v: 0 }))).toBe(false)
+    // 远处点越界；非 finite 输入越界
+    expect(g.inBounds({ x: 999, y: 999 })).toBe(false)
+    expect(g.inBounds({ x: Number.NaN, y: 1 })).toBe(false)
+    expect(g.inBounds({ x: 1, y: Number.POSITIVE_INFINITY })).toBe(false)
+  })
+})

@@ -170,6 +170,45 @@ def accept_boot_session(db, robot: Robot, msg: dict, received: datetime) -> bool
         if current and current.ended_at is None:
             current.ended_at = received
         invalidate_old_boot_leases(db, robot, boot_id)
+        # R002-R11 A1（规则7）：boot 切换后旧 boot 的 battery/smoke 归一化视图与
+        # legacy raw 遥测立即失效；新 boot 尚无样本时不得继续显示旧 boot 数值
+        # （视图无 boot 字段，只能随 boot 切换清除；raw battery 若不清除会被
+        # 后续无 battery 的 location/status 用 robot.battery 旧值反复复活）。
+        raw_latest = redis.get(f"robot:{robot.vehicle_id}:latest")
+        if raw_latest:
+            try:
+                old_latest = json.loads(raw_latest)
+            except ValueError:
+                old_latest = None
+            if isinstance(old_latest, dict):
+                cleared = False
+                for key in (
+                    "battery_view",
+                    "smoke_view",
+                    "battery",
+                    "smoke",
+                    "bottom_ir",
+                    "top_ir",
+                    "top_ir_max",
+                    "battery_info",
+                    "smog_status",
+                    "thermal",
+                    "robot_status",
+                ):
+                    if key in old_latest:
+                        old_latest.pop(key)
+                        cleared = True
+                if cleared:
+                    old_latest["boot_id"] = boot_id
+                    # 必须即时写回：同一事务内后续 update_online 会重读 latest 并合并写回，
+                    # 若走 queue_redis_set（提交时才执行），旧视图会被 update_online 的
+                    # 陈旧快照复活（R002-R11 A1 E2E 实测）。
+                    redis.set(
+                        f"robot:{robot.vehicle_id}:latest",
+                        json.dumps(old_latest, ensure_ascii=False),
+                    )
+        robot.battery = None
+        robot.smoke = None
         # WEB-R1C: a reboot voids the confirmed scene load (must be re-loaded + re-confirmed)
         from services.sim_v21 import clear_loaded_scene, interrupt_on_reboot
 

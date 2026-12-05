@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<package format="2">
+  <name>battery_sdk</name>
+  <version>0.0.1</version>
+  <description>POC-only fake message package (R002-R11 Phase C). Field contract matches firebot_bridge.ros_adapter.BATTERY_FIELDS. NEVER for real vehicle.</description>
+  <maintainer email="noreply@example.com">firebot-r002-poc</maintainer>
+  <license>MIT</license>
+  <buildtool_depend>catkin</buildtool_depend>
+  <build_depend>message_generation</build_depend>
+  <build_depend>std_msgs</build_depend>
+  <exec_depend>message_runtime</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+</package>

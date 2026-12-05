@@ -1,8 +1,14 @@
 # REPAIR-SIMULATION-R1 状态锚点
 
-- 更新：2026-12-04（**终态：全部 Phase 0-8 PASS，交付完成**）
+- 更新：2026-12-05（**终态：全部 Phase 0-8 PASS，交付完成；状态锚点 `R1_COMPLETE_WITH_QA_FOLLOWUPS`**）
 - worktree：`C:\Users\13576\Desktop\web_robot_r002` @ `feature/firebot-r002-web-hardware-ready-02`
-- HEAD/base：`0a3dcfc73f26e38daeb92fe13b8453069cfd1ed6`（未 commit/push）
+- HEAD：`1ce986f262b7cc6db40573db14a4be544f658e4b`（OWNER 已于 2026-12-04 16:00 提交并推送 R1 全量；本文件原“未 commit/push”记载 superseded，以 git 为准）
+- R002-R11 A3（2026-12-05）交付卫生：FINAL_REPORT/NEXT_RESUME 明文测试凭据已占位符化；
+  secret scan 记录范围/工具/规则/排除项/退出码（不再白名单为安全）；
+  SHA256SUMS 100% 覆盖全部 payload（修复 manifest/scan 报告未覆盖与 FINAL_REPORT 哈希不符）；
+  交付包重打包为 `artifacts/Firebot_R002_REPAIR_SIMULATION_R1_Delivery_20261205_rev2.zip`（101 成员、CRC PASS、无危险路径）；
+  补齐 PDF 持久化原始证据（`07_report_pdf/`：pytest 2P exit 0 日志 + 真实 API 容器重启前后 PDF 字节级一致）；
+  auth refresh 401 分类（`logs/auth-refresh-401-classification.md`：20/20 为登录态无 refresh cookie 模型的预期拒绝）。
 
 ## 终值
 
@@ -28,7 +34,7 @@
 | 5 地图 DRAFT 渲染与身份边界（R1-MAP-01） | 代码 PASS（SceneMapCanvas data-grid-loaded/元数据证据属性；spec 用例待跑） |
 | 6 单次全链路 Edge→Web（R1-E2E-01） | **PASS**（full_chain_runner 32/32 ALL_PASS：S1-S6 + LAN 命令矩阵；浏览器 spec 在复跑收口） |
 | 7 PDF 404 / Report Asset Persistence（R1-REPORT-01） | PASS（API 2/2 + 既有报告回归 22/22；named volume + READY fast-path 文件核验 + Asset 幂等更新） |
-| 8 终局回归、安全收尾、证据封装 | 进行中（Linux 全量 1073P/1F/2S——1F=CRLF 行尾基线；全量 E2E 在跑） |
+| 8 终局回归、安全收尾、证据封装 | PASS（Linux 全量 1073P/1F/2S——1F=CRLF 行尾基线；全量 E2E 50P/3S/0F；交付 rev2 见文件头） |
 
 ## R1 增量修改（Phase 3 之后新增）
 
