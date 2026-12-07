@@ -3019,6 +3019,7 @@ async function openServerScene(id: string, localImage?: File): Promise<void> {
   applyServer(s)
   sceneId.value = s.scene_id
   selectedId.value = null
+  applyRouteQueryIntent()
   void refreshChecks()
   // 本地未保存备份：仅当备份基于当前服务器 revision 且地图身份一致时才提供恢复
   const b = readBackup(s.scene_id)
@@ -3192,6 +3193,87 @@ onBeforeRouteLeave(() => {
   return window.confirm('场景草稿有未保存修改（已在本机保留备份）。确定离开编辑器吗？')
 })
 
+function focusSlotInViewport(slot: ParkingSlot): void {
+  if (!grid.value || !slot.polygon.length) return
+  adapter.reset()
+  let minX = Infinity
+  let maxX = -Infinity
+  let minY = Infinity
+  let maxY = -Infinity
+  for (const p of slot.polygon) {
+    if (p.x < minX) minX = p.x
+    if (p.x > maxX) maxX = p.x
+    if (p.y < minY) minY = p.y
+    if (p.y > maxY) maxY = p.y
+  }
+  const topLeft = adapter.worldToScreen({ x: minX, y: maxY })
+  const bottomRight = adapter.worldToScreen({ x: maxX, y: minY })
+  const boxW = Math.max(1, Math.abs(bottomRight.x - topLeft.x))
+  const boxH = Math.max(1, Math.abs(bottomRight.y - topLeft.y))
+  const targetRatio = 0.4
+  const zoomCandidate = Math.min((vp.width * targetRatio) / boxW, (vp.height * targetRatio) / boxH)
+  if (Number.isFinite(zoomCandidate) && zoomCandidate > 0) {
+    adapter.setZoom(Math.min(4, Math.max(1, zoomCandidate)))
+  }
+  adapter.centerOn({ x: (minX + maxX) / 2, y: (minY + maxY) / 2 })
+  triggerRef(editor)
+}
+
+let pendingFocusSlotId: string | null = null
+
+function applyRouteQueryIntent(): void {
+  if (!editor.value) return
+  const qSlotId = typeof route.query.slot_id === 'string' ? route.query.slot_id.trim() : ''
+  const qMode = typeof route.query.mode === 'string' ? route.query.mode.trim() : ''
+  if (qSlotId) {
+    const target = editor.value.scene.parking_slots.find((s) => s.slot_id === qSlotId)
+    if (target) {
+      selectedSlotId.value = target.slot_id
+      selectedId.value = null
+      selectedCorridorId.value = null
+      selectedRouteId.value = null
+      pendingFocusSlotId = target.slot_id
+      focusSlotInViewport(target)
+      error.value = ''
+    } else {
+      selectedSlotId.value = null
+      pendingFocusSlotId = null
+      error.value = '该车位不属于当前场景或已删除'
+    }
+    return
+  }
+  pendingFocusSlotId = null
+  if (qMode === 'parking') {
+    if (editor.value.scene.status === 'DRAFT') {
+      clearTools()
+      slotTool.value = 'rect'
+      selectedId.value = null
+      selectedCorridorId.value = null
+      selectedRouteId.value = null
+      error.value = ''
+    } else {
+      cancelSlotTool()
+      error.value = '当前为发布/归档只读版本，不可直接新增车位；请先点击“复制为新草稿”'
+    }
+  }
+}
+
+watch(
+  () => [route.query.scene, route.query.slot_id, route.query.mode],
+  ([nextScene, nextSlotId, nextMode], [prevScene, prevSlotId, prevMode]) => {
+    const id = typeof nextScene === 'string' ? nextScene.trim() : ''
+    if (id && id !== sceneId.value && nextScene !== prevScene) {
+      openServerScene(id).catch((err) => {
+        error.value = `加载场景失败：${apiErrorText(err)}`
+      })
+      return
+    }
+    if (editor.value && (nextSlotId !== prevSlotId || nextMode !== prevMode)) {
+      applyRouteQueryIntent()
+    }
+  },
+)
+
 onMounted(() => {
   window.addEventListener('keydown', onKey)
   window.addEventListener('beforeunload', beforeUnload)
@@ -3207,6 +3289,11 @@ onMounted(() => {
     vp.width = Math.max(320, Math.floor(entry.contentRect.width))
     vp.height = Math.max(320, Math.floor(entry.contentRect.height))
     adapter.setViewport({ ...vp })
+    if (pendingFocusSlotId && editor.value) {
+      const target = editor.value.scene.parking_slots.find((s) => s.slot_id === pendingFocusSlotId)
+      pendingFocusSlotId = null
+      if (target) focusSlotInViewport(target)
+    }
     triggerRef(editor)
   })
 })

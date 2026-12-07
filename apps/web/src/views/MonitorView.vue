@@ -82,7 +82,7 @@ const coverage = ref<DetectionCoverage | null>(null)
 const stopOperation = ref<StopOperation | null>(null)
 const notice = ref('')
 const layerMenuOpen = ref(false)
-const layers = reactive({ route: true, coverage: true, semantic: false, points: true })
+const layers = reactive({ route: true, coverage: true, semantic: false, points: true, slots: true })
 const otherEventsOpen = ref(false)
 const { activeAlarms, primaryAlarm, primaryAlarmId } = usePrimaryAlarm(
   computed(() => monitor.activeRobotAlarms),
@@ -159,6 +159,7 @@ watch(selectedScenePoint, async (point) => {
 // W1 §5.3: V2 slot selection is preview-only (no motion); its associated targets are offered
 // through the slot bar, and the single confirmation path stays the point bar.
 const selectedSceneSlotId = ref<string | null>(null)
+const sceneSlotCount = computed(() => sceneView.value?.scene?.parking_slots?.length ?? 0)
 const selectedSceneSlot = computed(() =>
   sceneView.value?.scene?.parking_slots?.find((s) => s.slot_id === selectedSceneSlotId.value),
 )
@@ -279,11 +280,40 @@ function selectSceneSlot(id: string) {
   selectedSceneSlotId.value = id
 }
 const router = useRouter()
-function openSceneEditorForSlot(): void {
-  if (auth.can('map.edit'))
-    void router.push({ path: '/maps/editor', query: { scene: sceneView.value?.scene?.scene_id } })
-  else toast('无地图编辑权限（map.edit），请联系管理员')
+function openSceneEditorForSlot(slotId?: string | null): void {
+  if (!auth.can('map.edit')) {
+    toast('无地图编辑权限（map.edit），请联系管理员')
+    return
+  }
+  const sceneId = sceneView.value?.scene?.scene_id
+  if (!sceneId) return
+  const targetSlotId = slotId ?? selectedSceneSlotId.value ?? undefined
+  void router.push({
+    path: '/maps/editor',
+    query: targetSlotId ? { scene: sceneId, slot_id: targetSlotId } : { scene: sceneId },
+  })
 }
+function openSceneEditorForParking(): void {
+  if (!auth.can('map.edit')) {
+    toast('无地图编辑权限（map.edit），请联系管理员')
+    return
+  }
+  const sceneId = sceneView.value?.scene?.scene_id
+  if (!sceneId) return
+  void router.push({
+    path: '/maps/editor',
+    query: { scene: sceneId, mode: 'parking' },
+  })
+}
+watch(
+  () => layers.slots,
+  (visible) => {
+    if (!visible) selectedSceneSlotId.value = null
+  },
+)
+watch([() => robot.value?.boot_id ?? null, () => sceneView.value?.scene?.scene_id ?? null], () => {
+  selectedSceneSlotId.value = null
+})
 watch(selectedSlotId, (id) => {
   if (id) selectedScenePointId.value = null
 })
@@ -943,22 +973,43 @@ onUnmounted(() => {
               车位地图
             </button>
           </nav>
+          <div v-if="mapKind === 'scene' && sceneView?.scene" class="scene-slot-toolbar">
+            <span class="scene-slot-summary" data-testid="scene-slot-count">
+              车位 {{ sceneSlotCount
+              }}<template v-if="selectedSceneSlot"> · 已选 {{ selectedSceneSlot.code }}</template>
+            </span>
+            <button
+              v-if="auth.can('map.edit')"
+              type="button"
+              class="text-button"
+              data-testid="scene-add-slot-entry"
+              @click="openSceneEditorForParking"
+            >
+              新增车位
+            </button>
+          </div>
           <div v-if="mapKind !== 'none' && mapKind !== 'loading'" class="map-layer-control">
             <button
               class="layer-trigger"
               type="button"
               aria-label="图层"
+              data-testid="layer-menu-trigger"
               @click="layerMenuOpen = !layerMenuOpen"
             >
               <LayersIcon /><span>图层</span><ChevronDownIcon class="layer-chevron" />
             </button>
-            <div v-if="layerMenuOpen" class="layer-menu">
+            <div v-if="layerMenuOpen" class="layer-menu" data-testid="layer-menu">
               <label><input v-model="layers.route" type="checkbox" /><span>巡检路线</span></label>
               <label v-if="mapKind === 'legacy'"
                 ><input v-model="layers.coverage" type="checkbox" /><span>检测范围</span></label
               >
               <label v-if="mapKind === 'scene'"
                 ><input v-model="layers.points" type="checkbox" /><span>业务点位</span></label
+              >
+              <label v-if="mapKind === 'scene'" data-testid="layer-toggle-slots"
+                ><input v-model="layers.slots" type="checkbox" data-testid="layer-checkbox-slots" /><span
+                  >车位（{{ sceneSlotCount }}）</span
+                ></label
               >
               <label v-else><input v-model="layers.semantic" type="checkbox" /><span>语义点</span></label>
             </div>
@@ -974,6 +1025,7 @@ onUnmounted(() => {
           :selected-slot-id="selectedSceneSlotId"
           :show-route="layers.route"
           :show-points="layers.points"
+          :show-slots="layers.slots"
           @point-click="selectScenePoint($event.point_id)"
           @slot-click="selectSceneSlot($event.slot_id)"
         />
@@ -1045,7 +1097,7 @@ onUnmounted(() => {
           :can-edit="auth.can('map.edit')"
           @cancel="selectedSceneSlotId = null"
           @pick="selectScenePoint($event)"
-          @edit="openSceneEditorForSlot"
+          @edit="openSceneEditorForSlot(selectedSceneSlot.slot_id)"
         />
         <ScenePointBar
           v-if="mapKind === 'scene' && selectedScenePoint"

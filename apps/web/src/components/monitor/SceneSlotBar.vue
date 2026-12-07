@@ -57,6 +57,11 @@ const others = computed(() => props.points.filter((p) => !targets.value.includes
     </div>
     <div v-else class="scene-slot-empty" data-testid="scene-slot-no-targets">
       <small>未配置检测/作业点：该车位不能作为导航目标（不取最近点、不默认车位中心）</small>
+    </div>
+    <div v-if="others.length" class="num">
+      其他关联点位：{{ others.map((p) => `${p.code}(${KIND[p.kind] || p.kind})`).join('、') }}
+    </div>
+    <div class="scene-slot-actions">
       <button
         v-if="canEdit"
         type="button"
@@ -64,13 +69,12 @@ const others = computed(() => props.points.filter((p) => !targets.value.includes
         data-testid="scene-slot-edit"
         @click="$emit('edit')"
       >
-        前往场景编辑器配置
+        编辑车位
+      </button>
+      <button type="button" class="text-button" data-testid="scene-slot-cancel" @click="$emit('cancel')">
+        取消选择
       </button>
     </div>
-    <div v-if="others.length" class="num">
-      其他关联点位：{{ others.map((p) => `${p.code}(${KIND[p.kind] || p.kind})`).join('、') }}
-    </div>
-    <button class="text-button" data-testid="scene-slot-cancel" @click="$emit('cancel')">取消选择</button>
   </div>
 </template>
 
@@ -118,6 +122,11 @@ const others = computed(() => props.points.filter((p) => !targets.value.includes
   align-items: center;
   gap: 8px;
   color: var(--yd-text-2);
+}
+.scene-slot-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
 }
 .num {
   font-variant-numeric: tabular-nums;

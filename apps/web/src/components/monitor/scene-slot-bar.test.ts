@@ -65,9 +65,28 @@ describe('SceneSlotBar (W1 §5.3 preview-only selection)', () => {
     expect(w.emitted('edit')).toHaveLength(1)
   })
 
+  it('shows edit entry even when targets are already configured when canEdit=true', async () => {
+    const w = mount(SceneSlotBar, {
+      props: {
+        parkingSlot: slot(),
+        points: [pt({ point_id: 'p1', code: 'INSP-01', kind: 'INSPECTION' })],
+        canEdit: true,
+      },
+    })
+    expect(w.find('[data-testid="scene-slot-targets"]').exists()).toBe(true)
+    const editBtn = w.find('[data-testid="scene-slot-edit"]')
+    expect(editBtn.exists()).toBe(true)
+    await editBtn.trigger('click')
+    expect(w.emitted('edit')).toHaveLength(1)
+  })
+
   it('hides the edit entry without map.edit permission', () => {
     const w = mount(SceneSlotBar, { props: { parkingSlot: slot(), points: [], canEdit: false } })
     expect(w.find('[data-testid="scene-slot-edit"]').exists()).toBe(false)
+    const wWithTargets = mount(SceneSlotBar, {
+      props: { parkingSlot: slot(), points: [pt()], canEdit: false },
+    })
+    expect(wWithTargets.find('[data-testid="scene-slot-edit"]').exists()).toBe(false)
   })
 
   it('marks a disabled slot as unusable as a task target', () => {
