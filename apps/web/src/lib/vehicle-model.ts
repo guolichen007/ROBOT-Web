@@ -6,11 +6,7 @@
  * 以 URDF 为准；车辆仓库侧注释修正不在本仓库，已登记（见 docs/agent-state）。
  */
 import type { XY } from '@/lib/scene-editor'
-import {
-  VEHICLE_LENGTH_M,
-  VEHICLE_WIDTH_M,
-  vehicleCorners,
-} from '@/lib/operation-geometry'
+import { VEHICLE_LENGTH_M, VEHICLE_WIDTH_M, vehicleCorners } from '@/lib/operation-geometry'
 import type { Pose } from '@/lib/scene-editor'
 
 /** 车头箭头伸出车身前缘的距离（世界米）。 */

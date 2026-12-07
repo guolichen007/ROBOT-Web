@@ -1025,11 +1025,7 @@ onUnmounted(() => {
         />
         <!-- G2-F/G2-E/G2-D：传感器状态 + 任务时间线 + 视频浮窗入口（默认折叠，不挤占 R1C 视频列） -->
         <div class="console-telemetry-strip" data-testid="console-telemetry-strip">
-          <VehicleTelemetryPanel
-            v-if="robot"
-            :robot="robot"
-            :pose-state="consoleScene.poseState.value"
-          />
+          <VehicleTelemetryPanel v-if="robot" :robot="robot" :pose-state="consoleScene.poseState.value" />
           <TaskTimelinePanel :tasks="monitor.activeRobotTasks" />
           <button
             v-if="monitor.activeRobotStreams.length"

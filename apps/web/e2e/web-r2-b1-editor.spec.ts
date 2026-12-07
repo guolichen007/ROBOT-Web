@@ -187,7 +187,16 @@ test('B1 定位点 CRUD 全链路（添加/拖动/属性/负例/搜索/保存重
 
   // 视觉证据
   await page.screenshot({
-    path: join(process.cwd(), '..', '..', 'artifacts', 'R002-R11-20261205', 'phase-b1', 'browser', 'b1-editor-crud.png'),
+    path: join(
+      process.cwd(),
+      '..',
+      '..',
+      'artifacts',
+      'R002-R11-20261205',
+      'phase-b1',
+      'browser',
+      'b1-editor-crud.png',
+    ),
     fullPage: true,
   })
 })

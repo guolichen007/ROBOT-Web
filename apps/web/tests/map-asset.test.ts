@@ -1,11 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  classifyNavAsset,
-  decodePgm,
-  sha256Hex,
-  verifyNavAsset,
-  type PgmRaster,
-} from '@/lib/map-asset'
+import { classifyNavAsset, decodePgm, sha256Hex, verifyNavAsset, type PgmRaster } from '@/lib/map-asset'
 
 function p5(width: number, height: number, maxVal: number, pixels: number[]): Uint8Array {
   const header = new TextEncoder().encode(`P5\n${width} ${height}\n${maxVal}\n`)
@@ -46,7 +40,9 @@ describe('decodePgm P5', () => {
     expect(() => decodePgm(p5(0, 3, 255, []))).toThrow('PGM_DIMENSIONS_INVALID')
     expect(() => decodePgm(p5(2, 3, 0, []))).toThrow('PGM_MAXVAL_INVALID')
     expect(() => decodePgm(p5(2, 3, 255, [1, 2]))).toThrow('PGM_P5_TRUNCATED')
-    expect(() => decodePgm(new Uint8Array([0x50, 0x33, 0x20, 0x31, 0x20, 0x32, 0x20, 0x32, 0x35, 0x35]))).toThrow('NOT_PGM')
+    expect(() =>
+      decodePgm(new Uint8Array([0x50, 0x33, 0x20, 0x31, 0x20, 0x32, 0x20, 0x32, 0x35, 0x35])),
+    ).toThrow('NOT_PGM')
   })
 })
 

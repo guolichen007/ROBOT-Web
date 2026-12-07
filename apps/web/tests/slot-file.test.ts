@@ -91,10 +91,44 @@ describe('exportSlotsEnvelope（§7.4 版本化 envelope）', () => {
 describe('parseSlotsFile 负例（fail-closed）', () => {
   it('坏 JSON / schema 不符 / 版本不支持 / map identity 缺失 / scene_version 非法', () => {
     expect(() => parseSlotsFile('{oops')).toThrow('SLOT_FILE_INVALID_JSON')
-    expect(() => parseSlotsFile(JSON.stringify({ schema: 'other', schema_version: 1, map_identity: {}, scene_version: 1, slots: [] }))).toThrow('SLOT_FILE_SCHEMA_MISMATCH')
-    expect(() => parseSlotsFile(JSON.stringify({ schema: SLOT_FILE_SCHEMA, schema_version: 99, map_identity: {}, scene_version: 1, slots: [] }))).toThrow('SLOT_FILE_VERSION_UNSUPPORTED')
-    expect(() => parseSlotsFile(JSON.stringify({ schema: SLOT_FILE_SCHEMA, schema_version: 1, map_identity: { map_code: '', map_checksum: '' }, scene_version: 1, slots: [] }))).toThrow('SLOT_FILE_MAP_IDENTITY_MISSING')
-    expect(() => parseSlotsFile(JSON.stringify({ schema: SLOT_FILE_SCHEMA, schema_version: 1, map_identity: { map_code: 'x', map_checksum: 'y' }, scene_version: -1, slots: [] }))).toThrow('SLOT_FILE_SCENE_VERSION_INVALID')
+    expect(() =>
+      parseSlotsFile(
+        JSON.stringify({ schema: 'other', schema_version: 1, map_identity: {}, scene_version: 1, slots: [] }),
+      ),
+    ).toThrow('SLOT_FILE_SCHEMA_MISMATCH')
+    expect(() =>
+      parseSlotsFile(
+        JSON.stringify({
+          schema: SLOT_FILE_SCHEMA,
+          schema_version: 99,
+          map_identity: {},
+          scene_version: 1,
+          slots: [],
+        }),
+      ),
+    ).toThrow('SLOT_FILE_VERSION_UNSUPPORTED')
+    expect(() =>
+      parseSlotsFile(
+        JSON.stringify({
+          schema: SLOT_FILE_SCHEMA,
+          schema_version: 1,
+          map_identity: { map_code: '', map_checksum: '' },
+          scene_version: 1,
+          slots: [],
+        }),
+      ),
+    ).toThrow('SLOT_FILE_MAP_IDENTITY_MISSING')
+    expect(() =>
+      parseSlotsFile(
+        JSON.stringify({
+          schema: SLOT_FILE_SCHEMA,
+          schema_version: 1,
+          map_identity: { map_code: 'x', map_checksum: 'y' },
+          scene_version: -1,
+          slots: [],
+        }),
+      ),
+    ).toThrow('SLOT_FILE_SCENE_VERSION_INVALID')
   })
 })
 
@@ -104,7 +138,15 @@ describe('validateSlotsImportFull（map 身份/编号/polygon/越界 fail-closed
     schema_version: 1,
     map_identity: { map_code: 'SIM_GAZEBO_R002', map_checksum: 'sim-gazebo-r002-v1' },
     scene_version: 4,
-    slots: [{ slot_id: 'b2000000-0000-4000-8000-000000000002', code: 'S-02', polygon: rect(0, 0, 2, 2), heading_rad: 0.5, enabled: true }],
+    slots: [
+      {
+        slot_id: 'b2000000-0000-4000-8000-000000000002',
+        code: 'S-02',
+        polygon: rect(0, 0, 2, 2),
+        heading_rad: 0.5,
+        enabled: true,
+      },
+    ],
   }
 
   it('合法内容 → ok，无 error', () => {
@@ -127,9 +169,15 @@ describe('validateSlotsImportFull（map 身份/编号/polygon/越界 fail-closed
     const ed = seededEditor()
     const dup = { ...good, slots: [{ ...good.slots[0], slot_id: 'b3', code: 'S-01' }] }
     expect(validateSlotsImportFull(ed.scene, JSON.stringify(dup), boundsGrid()).ok).toBe(false)
-    const badPoly = { ...good, slots: [{ ...good.slots[0], slot_id: 'b4', code: 'S-03', polygon: rect(0, 0, 2, 2).slice(0, 2) }] }
+    const badPoly = {
+      ...good,
+      slots: [{ ...good.slots[0], slot_id: 'b4', code: 'S-03', polygon: rect(0, 0, 2, 2).slice(0, 2) }],
+    }
     expect(validateSlotsImportFull(ed.scene, JSON.stringify(badPoly), boundsGrid()).ok).toBe(false)
-    const outside = { ...good, slots: [{ ...good.slots[0], slot_id: 'b5', code: 'S-04', polygon: rect(100, 100, 102, 102) }] }
+    const outside = {
+      ...good,
+      slots: [{ ...good.slots[0], slot_id: 'b5', code: 'S-04', polygon: rect(100, 100, 102, 102) }],
+    }
     const r = validateSlotsImportFull(ed.scene, JSON.stringify(outside), boundsGrid())
     expect(r.ok).toBe(false)
     expect(r.issues.some((i) => i.code === 'SLOT_IMPORT_VERTEX_OUTSIDE_NAV_MAP')).toBe(true)
@@ -144,7 +192,15 @@ describe('applySlotsImport（确认后一次写入；质心一致）', () => {
       schema_version: 1,
       map_identity: { map_code: 'SIM_GAZEBO_R002', map_checksum: 'sim-gazebo-r002-v1' },
       scene_version: 4,
-      slots: [{ slot_id: 'b2000000-0000-4000-8000-000000000002', code: 'S-02', polygon: rect(0, 0, 2, 4), heading_rad: 0.25, enabled: true }],
+      slots: [
+        {
+          slot_id: 'b2000000-0000-4000-8000-000000000002',
+          code: 'S-02',
+          polygon: rect(0, 0, 2, 4),
+          heading_rad: 0.25,
+          enabled: true,
+        },
+      ],
     }
     const r = validateSlotsImportFull(ed.scene, JSON.stringify(env), boundsGrid())
     expect(r.ok).toBe(true)

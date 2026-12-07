@@ -810,14 +810,10 @@ def list_scenes(
         query = query.where(MapVersion.status == status)
     if q and q.strip():
         like = f"%{q.strip()}%"
-        query = query.where(
-            or_(Map.code.ilike(like), MapVersion.version.ilike(like))
-        )
+        query = query.where(or_(Map.code.ilike(like), MapVersion.version.ilike(like)))
     total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
     rows = db.execute(
-        query.order_by(MapVersion.created_at.desc())
-        .offset((page - 1) * page_size)
-        .limit(page_size)
+        query.order_by(MapVersion.created_at.desc()).offset((page - 1) * page_size).limit(page_size)
     ).all()
     items = []
     for v, m in rows:

@@ -353,7 +353,7 @@ export function proposeRenumber(
   }))
   proj.sort((a, b) => a.across - b.across)
   const ROW_GAP_M = 1.0
-  const rows: typeof proj[] = []
+  const rows: (typeof proj)[] = []
   let cur: typeof proj = []
   for (const p of proj) {
     if (cur.length && Math.abs(p.across - cur[cur.length - 1].across) > ROW_GAP_M) {

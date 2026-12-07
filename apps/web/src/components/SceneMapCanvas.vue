@@ -403,8 +403,7 @@ watch(
     imageUrl.value = ''
     assetState.value = 'LOADING'
     assetSource.value = 'none'
-    const current = () =>
-      scene.value.scene_id === sceneId && (activeLayer.value?.sha256 ?? null) === layerSha
+    const current = () => scene.value.scene_id === sceneId && (activeLayer.value?.sha256 ?? null) === layerSha
     const layer = activeLayer.value
     if (layer && layerSha) {
       try {
@@ -601,11 +600,7 @@ defineExpose({ vb, follow, layerKind })
         data-testid="pose-track"
       />
 
-      <VehicleModelSprite
-        v-if="isLive && poseModel"
-        :model="poseModel"
-        :label="view.vehicle_id"
-      />
+      <VehicleModelSprite v-if="isLive && poseModel" :model="poseModel" :label="view.vehicle_id" />
       <g
         v-else-if="isPreview && poseUv"
         :transform="`translate(${poseUv.u} ${poseUv.v}) scale(${k})`"
@@ -740,7 +735,8 @@ defineExpose({ vb, follow, layerKind })
     <div class="map-meta" data-testid="map-meta" data-asset-source="assetSource">
       <span>地图 {{ scene.map_code }}</span>
       <span data-testid="map-meta-checksum">
-        校验和 {{ (scene.nav_map.map_checksum ?? '未登记').slice(0, 8) }}{{ scene.nav_map.map_checksum ? '…' : '' }}
+        校验和 {{ (scene.nav_map.map_checksum ?? '未登记').slice(0, 8)
+        }}{{ scene.nav_map.map_checksum ? '…' : '' }}
       </span>
       <span>分辨率 {{ scene.nav_map.resolution_m_per_px }} m/px</span>
       <span
@@ -764,7 +760,11 @@ defineExpose({ vb, follow, layerKind })
     >
       MAP_ASSET_UNAVAILABLE：该场景无可用地图资产（无展示层且无导航底图）
     </div>
-    <div v-else-if="assetState === 'CHECKSUM_MISMATCH'" class="map-warning" data-testid="map-asset-checksum-mismatch">
+    <div
+      v-else-if="assetState === 'CHECKSUM_MISMATCH'"
+      class="map-warning"
+      data-testid="map-asset-checksum-mismatch"
+    >
       底图校验和不符：{{ imageError }}
     </div>
     <div v-else-if="imageError" class="map-warning">{{ imageError }}</div>

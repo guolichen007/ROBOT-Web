@@ -2,14 +2,32 @@
 """Mecanum 平面速度测试：on_odom 必须用 hypot(vx,vy)，纯横移不得得到 linear=0。"""
 from __future__ import annotations
 
+import os
 import sys
+import time
 import types
 from pathlib import Path
+
+os.environ["FIREBOT_LOCATION_PROVIDER"] = "amcl_pose"
+os.environ["FIREBOT_POSE_FRAME_ID"] = "map"
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 # ---- fake ROS message 模块（让 ros_types 能 import 出非 None 的 Odometry 等）----
+class _Stamp:
+    def __init__(self, secs=None, nsecs=0):
+        self.secs = int(time.time()) if secs is None else secs
+        self.nsecs = nsecs
+
+
+class _Header:
+    def __init__(self, frame_id="map", seq=1):
+        self.stamp = _Stamp()
+        self.frame_id = frame_id
+        self.seq = seq
+
+
 class _Vec:
     def __init__(self):
         self.x = 0.0
@@ -45,16 +63,33 @@ class _Pose:
 class _PoseWithCovariance:
     def __init__(self):
         self.pose = _Pose()
+        self.covariance = [0.05] * 36
 
 
 class _PoseWithCovarianceStamped:
     def __init__(self):
+        self.header = _Header(frame_id="map", seq=1)
         self.pose = _PoseWithCovariance()
+
+
+class _PoseStamped:
+    def __init__(self):
+        self.header = _Header(frame_id="map", seq=1)
+        self.pose = _Pose()
 
 
 class _Odometry:
     def __init__(self):
+        self.header = _Header(frame_id="odom", seq=1)
         self.twist = _TwistWithCov()
+
+
+class _OccupancyGrid:
+    pass
+
+
+class _Path:
+    pass
 
 
 class _Float32:
@@ -76,11 +111,14 @@ std_msgs.msg = std_msgs_msg
 nav_msgs = types.ModuleType("nav_msgs")
 nav_msgs_msg = types.ModuleType("nav_msgs.msg")
 nav_msgs_msg.Odometry = _Odometry
+nav_msgs_msg.OccupancyGrid = _OccupancyGrid
+nav_msgs_msg.Path = _Path
 nav_msgs.msg = nav_msgs_msg
 
 geometry_msgs = types.ModuleType("geometry_msgs")
 geometry_msgs_msg = types.ModuleType("geometry_msgs.msg")
 geometry_msgs_msg.PoseWithCovarianceStamped = _PoseWithCovarianceStamped
+geometry_msgs_msg.PoseStamped = _PoseStamped
 geometry_msgs.msg = geometry_msgs_msg
 
 

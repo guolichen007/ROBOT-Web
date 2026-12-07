@@ -208,9 +208,7 @@ function batteryText(): string {
 const shellSmokeText = computed(() => {
   const sel = smokeSelection.value
   if (sel.freshness === 'FRESH' && sel.value != null) return formatSmoke(sel.value, robot.value)
-  return telemetryValueLabel(sel.rawValue, effectiveChannelState('smoke'), (v) =>
-    formatSmoke(v, robot.value),
-  )
+  return telemetryValueLabel(sel.rawValue, effectiveChannelState('smoke'), (v) => formatSmoke(v, robot.value))
 })
 
 const userInitial = computed(() => (auth.user?.display_name || auth.user?.username || '?').slice(0, 1))

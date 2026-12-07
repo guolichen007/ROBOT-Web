@@ -44,9 +44,9 @@ const H = 30
 const GRID = Buffer.concat([
   Buffer.from(`P5\n${W} ${H}\n255\n`),
   Buffer.from(
-    Array.from({ length: H }, (_, row) =>
-      row < 10 ? 254 : row < 20 ? 205 : 0,
-    ).flatMap((v) => Array(W).fill(v)),
+    Array.from({ length: H }, (_, row) => (row < 10 ? 254 : row < 20 ? 205 : 0)).flatMap((v) =>
+      Array(W).fill(v),
+    ),
   ),
 ])
 
@@ -241,15 +241,26 @@ async function saveEvidence(page: Page, name: string): Promise<void> {
       el.id = 'simulated-watermark'
       el.textContent = 'SIMULATED'
       Object.assign(el.style, {
-        position: 'fixed', top: '8px', right: '8px', zIndex: '99999',
-        background: '#b3261e', color: '#ffffff', padding: '4px 10px',
-        fontWeight: '700', fontSize: '14px', borderRadius: '4px', pointerEvents: 'none',
+        position: 'fixed',
+        top: '8px',
+        right: '8px',
+        zIndex: '99999',
+        background: '#b3261e',
+        color: '#ffffff',
+        padding: '4px 10px',
+        fontWeight: '700',
+        fontSize: '14px',
+        borderRadius: '4px',
+        pointerEvents: 'none',
       })
       document.body.appendChild(el)
     }
   })
   await page.screenshot({ path: join(OUT, `${name}.png`) })
-  const aria = await page.locator('body').ariaSnapshot().catch(() => '')
+  const aria = await page
+    .locator('body')
+    .ariaSnapshot()
+    .catch(() => '')
   writeFileSync(join(OUT, `${name}.aria.txt`), aria)
   const meta = {
     name,
@@ -357,19 +368,27 @@ test.describe.serial('WEB-HARDWARE-READY-02 浏览器集成（1920×1080，SIMUL
     composeStop('mock-robot-2')
     mqttPub(`robot/${VEHICLE}/availability`, availability(BOOT))
     mqttPub(`robot/${VEHICLE}/capabilities`, {
-      schema_version: '1.3', message_id: randomUUID(), type: 'capabilities',
-      vehicle_id: VEHICLE, boot_id: BOOT, timestamp: new Date().toISOString(), seq: nextSeq(),
-      protocol_version: '1.3.0', supported_commands: [], sensors: [], media: [],
+      schema_version: '1.3',
+      message_id: randomUUID(),
+      type: 'capabilities',
+      vehicle_id: VEHICLE,
+      boot_id: BOOT,
+      timestamp: new Date().toISOString(),
+      seq: nextSeq(),
+      protocol_version: '1.3.0',
+      supported_commands: [],
+      sensors: [],
+      media: [],
     })
 
     // 任务行：SIM_V21_MISSION（重启 → NEEDS_REVIEW 平台语义），直接入栈 DB（合成数据）
     psql(
       `INSERT INTO tasks (id, task_code, robot_id, type, status, phase, progress, ` +
-      `map_id_snapshot, map_version_snapshot, semantic_revision_snapshot, ` +
-      `target_pose_snapshot_json, parameters_json, created_by, created_at, started_at) ` +
-      `SELECT '${randomUUID()}', '${TASK_CODE}', r.id, 'SIM_V21_MISSION', 'EXECUTING', 'NAVIGATING', 35, ` +
-      `'map-x', 'v1', 1, '{}', '{"mission_id":"r2-e2e-m1"}', u.id, now(), now() ` +
-      `FROM robots r, users u WHERE r.vehicle_id='${VEHICLE}' ORDER BY u.id LIMIT 1`,
+        `map_id_snapshot, map_version_snapshot, semantic_revision_snapshot, ` +
+        `target_pose_snapshot_json, parameters_json, created_by, created_at, started_at) ` +
+        `SELECT '${randomUUID()}', '${TASK_CODE}', r.id, 'SIM_V21_MISSION', 'EXECUTING', 'NAVIGATING', 35, ` +
+        `'map-x', 'v1', 1, '{}', '{"mission_id":"r2-e2e-m1"}', u.id, now(), now() ` +
+        `FROM robots r, users u WHERE r.vehicle_id='${VEHICLE}' ORDER BY u.id LIMIT 1`,
     )
   })
 
@@ -397,33 +416,52 @@ test.describe.serial('WEB-HARDWARE-READY-02 浏览器集成（1920×1080，SIMUL
 
   test('首页控制台 + 传感器独立状态（1920×1080）', async ({ page }) => {
     // 合成传感器数据（BatteryInfo 七字段 / Smog / Thermal / RobotStatus 结构）
-    mqttPub(`robot/${VEHICLE}/sensor`, sensor({
-      battery_info: {
-        battery_percentage: 86.0, battery_voltage: 48.2, battery_current: -2.1,
-        battery_temperature: 31.0, battery_capacity: 18.4, battery_charge_state: 2,
-        battery_cycle_count: 112, source_stamp: null,
-        received_at: new Date().toISOString(),
-      },
-      smog_status: {
-        raw_value: 42, percentage: 0.42, alarm: false,
-        source_stamp: new Date().toISOString(), received_at: new Date().toISOString(),
-      },
-      thermal: { value: 28.5, source_stamp: null, received_at: new Date().toISOString() },
-      robot_status: {
-        control_mode: 3, mode_str: 'ROS', source_stamp: new Date().toISOString(),
-        received_at: new Date().toISOString(),
-      },
-    }))
+    mqttPub(
+      `robot/${VEHICLE}/sensor`,
+      sensor({
+        battery_info: {
+          battery_percentage: 86.0,
+          battery_voltage: 48.2,
+          battery_current: -2.1,
+          battery_temperature: 31.0,
+          battery_capacity: 18.4,
+          battery_charge_state: 2,
+          battery_cycle_count: 112,
+          source_stamp: null,
+          received_at: new Date().toISOString(),
+        },
+        smog_status: {
+          raw_value: 42,
+          percentage: 0.42,
+          alarm: false,
+          source_stamp: new Date().toISOString(),
+          received_at: new Date().toISOString(),
+        },
+        thermal: { value: 28.5, source_stamp: null, received_at: new Date().toISOString() },
+        robot_status: {
+          control_mode: 3,
+          mode_str: 'ROS',
+          source_stamp: new Date().toISOString(),
+          received_at: new Date().toISOString(),
+        },
+      }),
+    )
     mqttPub(`robot/${VEHICLE}/status`, {
-      schema_version: '1.3', message_id: randomUUID(), type: 'status',
-      vehicle_id: VEHICLE, boot_id: BOOT, timestamp: new Date().toISOString(),
-      seq: nextSeq(), mode: 'MANUAL', battery: 86.0,
+      schema_version: '1.3',
+      message_id: randomUUID(),
+      type: 'status',
+      vehicle_id: VEHICLE,
+      boot_id: BOOT,
+      timestamp: new Date().toISOString(),
+      seq: nextSeq(),
+      mode: 'MANUAL',
+      battery: 86.0,
     })
     mqttPub(`robot/${VEHICLE}/location`, location(1.25, 2.4, 0.15))
     await page.waitForTimeout(2500)
     const telemetry = page.getByTestId('vehicle-telemetry')
     await expect(telemetry).toBeVisible()
-    await page.getByTestId('telemetry-toggle').click()  // 展开（默认折叠，不挤占 R1C 布局）
+    await page.getByTestId('telemetry-toggle').click() // 展开（默认折叠，不挤占 R1C 布局）
     // R1-TEL-01：battery_view legacy 86（typed 86 同样本）→ 主值带 % 单位
     await expect(page.getByTestId('telemetry-battery-value')).toHaveText('86 %')
     await expect(page.getByTestId('telemetry-battery-state')).toHaveText('实时')
@@ -504,7 +542,7 @@ test.describe.serial('WEB-HARDWARE-READY-02 浏览器集成（1920×1080，SIMUL
 
   test('任务时间线：EXECUTING → 重启 → NEEDS_REVIEW', async ({ page }) => {
     await expect(page.getByTestId('task-timeline')).toBeVisible()
-    await page.getByTestId('task-timeline-toggle').click()  // 展开（默认折叠）
+    await page.getByTestId('task-timeline-toggle').click() // 展开（默认折叠）
     await expect(page.getByTestId(`task-row-${TASK_CODE}`)).toBeVisible()
     await expect(page.getByTestId(`task-progress-${TASK_CODE}`)).toHaveText('35%')
     // 车辆重启（新 boot availability）→ 平台把进行中的 SIM_V21 任务置为 NEEDS_REVIEW
@@ -543,7 +581,6 @@ test.describe.serial('WEB-HARDWARE-READY-02 浏览器集成（1920×1080，SIMUL
       await saveEvidence(page, '05-video-no-streams')
     }
   })
-
 })
 
 test.describe.serial('REPAIR-SIMULATION-R1 修复验证（1920×1080，SIMULATED）', () => {
@@ -552,7 +589,7 @@ test.describe.serial('REPAIR-SIMULATION-R1 修复验证（1920×1080，SIMULATED
     // 上一 describe 的 afterAll 解绑了控制台且启动了 mock-robot-2：停止它（其 boot 与本
     // spec 的 BOOT 冲突），重新绑定已发布场景 + 重建本 spec 的 boot 心跳
     composeStop('mock-robot-2')
-    activeBoot = randomUUID()  // 旧 BOOT 会话已被测试 5 的 boot 切换终结（不得重建）
+    activeBoot = randomUUID() // 旧 BOOT 会话已被测试 5 的 boot 切换终结（不得重建）
     mqttPub(`robot/${VEHICLE}/availability`, availability(activeBoot))
     await api(request, 'PUT', `/scenes/${publishedSceneId}/console-binding`, { vehicle_id: VEHICLE })
   })
@@ -586,23 +623,41 @@ test.describe.serial('REPAIR-SIMULATION-R1 修复验证（1920×1080，SIMULATED
     await page.waitForTimeout(800)
     // legacy 先到：battery=91 / smoke=88
     mqttPub(`robot/${VEHICLE}/status`, {
-      schema_version: '1.3', message_id: randomUUID(), type: 'status',
-      vehicle_id: VEHICLE, boot_id: activeBoot, timestamp: new Date().toISOString(),
-      seq: nextSeq(), mode: 'MANUAL', battery: 91.0,
+      schema_version: '1.3',
+      message_id: randomUUID(),
+      type: 'status',
+      vehicle_id: VEHICLE,
+      boot_id: activeBoot,
+      timestamp: new Date().toISOString(),
+      seq: nextSeq(),
+      mode: 'MANUAL',
+      battery: 91.0,
     })
     mqttPub(`robot/${VEHICLE}/sensor`, sensor({ smoke: 88 }))
     // typed 后到：battery_percentage=73 / percentage=0.42 raw=42（typed 优先，legacy 不混入）
-    mqttPub(`robot/${VEHICLE}/sensor`, sensor({
-      battery_info: {
-        battery_percentage: 73.0, battery_voltage: 48.2, battery_current: -2.1,
-        battery_temperature: 31.0, battery_capacity: 18.4, battery_charge_state: 2,
-        battery_cycle_count: 112, source_stamp: null, received_at: new Date().toISOString(),
-      },
-      smog_status: {
-        raw_value: 42, percentage: 0.42, alarm: false,
-        source_stamp: new Date().toISOString(), received_at: new Date().toISOString(),
-      },
-    }))
+    mqttPub(
+      `robot/${VEHICLE}/sensor`,
+      sensor({
+        battery_info: {
+          battery_percentage: 73.0,
+          battery_voltage: 48.2,
+          battery_current: -2.1,
+          battery_temperature: 31.0,
+          battery_capacity: 18.4,
+          battery_charge_state: 2,
+          battery_cycle_count: 112,
+          source_stamp: null,
+          received_at: new Date().toISOString(),
+        },
+        smog_status: {
+          raw_value: 42,
+          percentage: 0.42,
+          alarm: false,
+          source_stamp: new Date().toISOString(),
+          received_at: new Date().toISOString(),
+        },
+      }),
+    )
     await page.waitForTimeout(2500)
     await page.getByTestId('telemetry-toggle').click()
     await expect(page.getByTestId('telemetry-battery-value')).toHaveText('73 %')
@@ -630,18 +685,29 @@ test.describe.serial('REPAIR-SIMULATION-R1 修复验证（1920×1080，SIMULATED
     activeBoot = randomUUID()
     mqttPub(`robot/${VEHICLE}/availability`, availability(activeBoot))
     mqttPub(`robot/${VEHICLE}/status`, {
-      schema_version: '1.3', message_id: randomUUID(), type: 'status',
-      vehicle_id: VEHICLE, boot_id: activeBoot, timestamp: new Date().toISOString(),
-      seq: nextSeq(), mode: 'MANUAL',
+      schema_version: '1.3',
+      message_id: randomUUID(),
+      type: 'status',
+      vehicle_id: VEHICLE,
+      boot_id: activeBoot,
+      timestamp: new Date().toISOString(),
+      seq: nextSeq(),
+      mode: 'MANUAL',
     })
     await page.waitForTimeout(2500)
     await expect(page.getByTestId('kpi-battery-value')).toHaveText('未知', { timeout: 10_000 })
     await expect(page.getByTestId('telemetry-battery-value')).toHaveText('未知')
     await expect(page.getByTestId('telemetry-battery-detail')).not.toContainText('73')
     mqttPub(`robot/${VEHICLE}/status`, {
-      schema_version: '1.3', message_id: randomUUID(), type: 'status',
-      vehicle_id: VEHICLE, boot_id: activeBoot, timestamp: new Date().toISOString(),
-      seq: nextSeq(), mode: 'MANUAL', battery: 77.0,
+      schema_version: '1.3',
+      message_id: randomUUID(),
+      type: 'status',
+      vehicle_id: VEHICLE,
+      boot_id: activeBoot,
+      timestamp: new Date().toISOString(),
+      seq: nextSeq(),
+      mode: 'MANUAL',
+      battery: 77.0,
     })
     await page.waitForTimeout(2500)
     await expect(page.getByTestId('kpi-battery-value')).toHaveText('77%', { timeout: 10_000 })
@@ -659,12 +725,21 @@ test.describe.serial('REPAIR-SIMULATION-R1 修复验证（1920×1080，SIMULATED
     // 负例：provider 存在但缺 ros_observed_at → fail-closed 清除可信 pose（停 keepalive 防覆盖）
     stopKeepAlive()
     mqttPub(`robot/${VEHICLE}/location`, {
-      schema_version: '1.3', message_id: randomUUID(), type: 'location',
-      vehicle_id: VEHICLE, boot_id: activeBoot, timestamp: new Date().toISOString(), seq: nextSeq(),
+      schema_version: '1.3',
+      message_id: randomUUID(),
+      type: 'location',
+      vehicle_id: VEHICLE,
+      boot_id: activeBoot,
+      timestamp: new Date().toISOString(),
+      seq: nextSeq(),
       position: { x: 5.0, y: 6.0, theta: 1.2 },
-      site_code: 'DEMO_PARKING', map_code: MAP_CODE, map_version: 'r2-1',
-      map_checksum: MAP_CHECKSUM, frame_id: 'map', localization_status: 'OK',
-      provider: 'amcl_pose',  // 新合同：有 provider 必须带可解析 ROS stamp
+      site_code: 'DEMO_PARKING',
+      map_code: MAP_CODE,
+      map_version: 'r2-1',
+      map_checksum: MAP_CHECKSUM,
+      frame_id: 'map',
+      localization_status: 'OK',
+      provider: 'amcl_pose', // 新合同：有 provider 必须带可解析 ROS stamp
     })
     await expect(page.getByTestId('scene-pose')).not.toContainText('实时', { timeout: 8000 })
     await expect(page.getByTestId('scene-pose')).toContainText(/未知|陈旧|离线/)
@@ -740,10 +815,7 @@ test.describe.serial('REPAIR-SIMULATION-R1 修复验证（1920×1080，SIMULATED
       }))
       expect(dims.w).toBeGreaterThan(0)
       expect(dims.h).toBeGreaterThan(0)
-      await expect(streamBox.getByTestId('video-frame-meta')).toHaveAttribute(
-        'data-level',
-        'FRAME_RECEIVED',
-      )
+      await expect(streamBox.getByTestId('video-frame-meta')).toHaveAttribute('data-level', 'FRAME_RECEIVED')
     }
     await saveEvidence(page, 'r1-03a-dual-first-frame')
 
@@ -766,7 +838,10 @@ test.describe.serial('REPAIR-SIMULATION-R1 修复验证（1920×1080，SIMULATED
     page.off('request', onDelete)
   })
 
-  test('A2-MAP-01：无展示层 → 导航图 RAW 后备渲染（非均匀栅格像素证据）+ DRAFT 不发布', async ({ page, request }) => {
+  test('A2-MAP-01：无展示层 → 导航图 RAW 后备渲染（非均匀栅格像素证据）+ DRAFT 不发布', async ({
+    page,
+    request,
+  }) => {
     // 套件末尾运行时 beforeAll 的 access token 已过期：显式刷新（R002-R11 A2 实测 401）
     token = await getAccessToken(request)
     // --grep 单独运行时不经过第一组 beforeAll：自行解析站点
@@ -777,18 +852,14 @@ test.describe.serial('REPAIR-SIMULATION-R1 修复验证（1920×1080，SIMULATED
     const H2 = 160
     const px = Array.from({ length: H2 }, () => Array(W2).fill(254))
     for (let v = 0; v < H2; v += 1)
-      for (let u = 0; u < W2; u += 1)
-        if (u < 4 || u >= W2 - 4 || v < 4 || v >= H2 - 4) px[v][u] = 0
+      for (let u = 0; u < W2; u += 1) if (u < 4 || u >= W2 - 4 || v < 4 || v >= H2 - 4) px[v][u] = 0
     for (let v = 20; v < 50; v += 1) for (let u = 20; u < 70; u += 1) px[v][u] = 205 // Q1 未知
     for (let v = 20; v < 60; v += 1) for (let u = 120; u < 170; u += 1) px[v][u] = 0 // Q2 障碍
     for (let v = 84; v < 156; v += 1) for (let u = 10; u < 90; u += 1) px[v][u] = 205 // Q3 未知
     for (let v = 84; v < 156; v += 1) for (let u = 45; u < 55; u += 1) px[v][u] = 254 // Q3 通道
     for (let v = 110; v < 130; v += 1) for (let u = 130; u < 160; u += 1) px[v][u] = 0 // Q4 障碍
     for (let v = 76; v < 84; v += 1) for (let u = 10; u < 190; u += 1) px[v][u] = 254 // 横向通道
-    const a2Grid = Buffer.concat([
-      Buffer.from(`P5\n${W2} ${H2}\n255\n`),
-      Buffer.from(px.flat()),
-    ])
+    const a2Grid = Buffer.concat([Buffer.from(`P5\n${W2} ${H2}\n255\n`), Buffer.from(px.flat())])
     const a2Yaml = [
       'image: a2_grid.pgm',
       'resolution: 0.05',
@@ -816,22 +887,44 @@ test.describe.serial('REPAIR-SIMULATION-R1 修复验证（1920×1080，SIMULATED
       map_checksum: A2_CHECKSUM,
     })
     const home = {
-      point_id: randomUUID(), code: 'HOME', kind: 'RETURN_HOME', x: 1, y: 1, yaw: 0,
-      xy_tolerance_m: 0.3, yaw_tolerance_rad: 0.3, taught_from: 'MANUAL_INPUT',
+      point_id: randomUUID(),
+      code: 'HOME',
+      kind: 'RETURN_HOME',
+      x: 1,
+      y: 1,
+      yaw: 0,
+      xy_tolerance_m: 0.3,
+      yaw_tolerance_rad: 0.3,
+      taught_from: 'MANUAL_INPUT',
     }
     const p1 = {
-      point_id: randomUUID(), code: 'P1', kind: 'INSPECTION', x: 2, y: 2, yaw: 0,
-      xy_tolerance_m: 0.3, yaw_tolerance_rad: 0.3, taught_from: 'MANUAL_INPUT',
+      point_id: randomUUID(),
+      code: 'P1',
+      kind: 'INSPECTION',
+      x: 2,
+      y: 2,
+      yaw: 0,
+      xy_tolerance_m: 0.3,
+      yaw_tolerance_rad: 0.3,
+      taught_from: 'MANUAL_INPUT',
     }
     const saved = await api(request, 'PUT', `/scenes/${a2SceneId}`, {
       expected_revision: 2,
       points: [home, p1],
-      routes: [{
-        route_id: randomUUID(), code: 'R1', closed: false,
-        points: [{ point_id: p1.point_id, arrival: 'PASS_THROUGH' }, { point_id: home.point_id, arrival: 'STOP' }],
-        corridor_ids: [],
-      }],
-      parking_slots: [], corridors: [],
+      routes: [
+        {
+          route_id: randomUUID(),
+          code: 'R1',
+          closed: false,
+          points: [
+            { point_id: p1.point_id, arrival: 'PASS_THROUGH' },
+            { point_id: home.point_id, arrival: 'STOP' },
+          ],
+          corridor_ids: [],
+        },
+      ],
+      parking_slots: [],
+      corridors: [],
     })
     expect(saved.status).toBe(200)
     // DRAFT 直绑（不发布）：控制台以草稿预览显示，导航图 RAW 后备必须可辨认
@@ -864,7 +957,8 @@ test.describe.serial('REPAIR-SIMULATION-R1 修复验证（1920×1080，SIMULATED
       for (let i = 0; i < data.length; i += 4) distinct.add(data[i])
       const at = (x: number, y: number) => ctx.getImageData(x, y, 1, 1).data[0]
       return {
-        w, h,
+        w,
+        h,
         distinct: [...distinct].sort(),
         q1Unknown: at(45, 35),
         q2Obstacle: at(145, 40),

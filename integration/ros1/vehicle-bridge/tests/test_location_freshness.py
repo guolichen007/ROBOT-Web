@@ -22,11 +22,13 @@ class _LocCfg:
     map_code = "MAP"
     map_version = "1"
     map_checksum = "sum"
+    pose_frame_id = "map"
 
 
 def _loc(**kw) -> dict:
     base = {
         "position": {"x": 1.0, "y": 2.0, "theta": 0.0},
+        "frame_id": "map",
         "linear": 0.0,
         "angular": 0.0,
         "localization_status": "OK",

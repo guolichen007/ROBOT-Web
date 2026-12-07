@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { SceneEditError, SceneEditor, makePose, proposeRenumber, type ParkingSlot, type SceneState } from '@/lib/scene-editor'
+import {
+  SceneEditError,
+  SceneEditor,
+  makePose,
+  proposeRenumber,
+  type ParkingSlot,
+  type SceneState,
+} from '@/lib/scene-editor'
 
 function blank(status: SceneState['status'] = 'DRAFT'): SceneState {
   return {
@@ -297,16 +304,26 @@ function boundsGrid(): NavMapGrid {
 describe('B1 点位边界合同（§6.3：新增点必须落在地图边界内，越界拒绝，不 clamp）', () => {
   it('addPoint：地图内/左边界/下边界合法；地图外/右边界/上边界拒绝且状态不变', () => {
     const ed = new SceneEditor(blank(), boundsGrid())
-    expect(code(() => ed.addPoint({ kind: 'INSPECTION', code: 'INSP-01', pose: makePose(5, 5, 0) }))).toBe('NO_ERROR')
+    expect(code(() => ed.addPoint({ kind: 'INSPECTION', code: 'INSP-01', pose: makePose(5, 5, 0) }))).toBe(
+      'NO_ERROR',
+    )
     // 左边界 x=-10（col=0）与下边界 y=-10（row=0）合法
-    expect(code(() => ed.addPoint({ kind: 'WAITING', code: 'WAIT-01', pose: makePose(-10, -10, 0) }))).toBe('NO_ERROR')
+    expect(code(() => ed.addPoint({ kind: 'WAITING', code: 'WAIT-01', pose: makePose(-10, -10, 0) }))).toBe(
+      'NO_ERROR',
+    )
     expect(ed.scene.points).toHaveLength(2)
     // 地图外
-    expect(code(() => ed.addPoint({ kind: 'INSPECTION', code: 'INSP-02', pose: makePose(20, 5, 0) }))).toBe('POINT_OUTSIDE_NAV_MAP')
+    expect(code(() => ed.addPoint({ kind: 'INSPECTION', code: 'INSP-02', pose: makePose(20, 5, 0) }))).toBe(
+      'POINT_OUTSIDE_NAV_MAP',
+    )
     // 右边界 x=10（col=400）越界
-    expect(code(() => ed.addPoint({ kind: 'INSPECTION', code: 'INSP-03', pose: makePose(10, 5, 0) }))).toBe('POINT_OUTSIDE_NAV_MAP')
+    expect(code(() => ed.addPoint({ kind: 'INSPECTION', code: 'INSP-03', pose: makePose(10, 5, 0) }))).toBe(
+      'POINT_OUTSIDE_NAV_MAP',
+    )
     // 上边界 y=10（row=400）越界
-    expect(code(() => ed.addPoint({ kind: 'INSPECTION', code: 'INSP-04', pose: makePose(5, 10, 0) }))).toBe('POINT_OUTSIDE_NAV_MAP')
+    expect(code(() => ed.addPoint({ kind: 'INSPECTION', code: 'INSP-04', pose: makePose(5, 10, 0) }))).toBe(
+      'POINT_OUTSIDE_NAV_MAP',
+    )
     expect(ed.scene.points).toHaveLength(2)
     expect(ed.canUndo).toBe(true)
   })

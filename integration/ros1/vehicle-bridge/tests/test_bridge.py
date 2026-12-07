@@ -66,6 +66,8 @@ class _LocCfg:
         self.map_code = "mymap"
         self.map_version = "1"
         self.map_checksum = "d74d60b525f20e08a69857e01cd4fa01d58710b48c61ced1fd7e07737312fe6d"
+        # 与正式 Config.pose_frame_id 同源（默认 map）：样本 frame 不符即拒绝
+        self.pose_frame_id = "map"
 
 
 def main() -> int:
@@ -148,6 +150,8 @@ def main() -> int:
     print("=== location 默认门控 ===")
     s5 = BridgeState()
     s5.set_location({"position": {"x": 1.2, "y": 1.2, "theta": 0.0}})
+    check("缺 frame_id 样本 fail-closed 拒绝", location_uplink.make_location(proto, s5, _LocCfg(True)) is None)
+    s5.set_location({"position": {"x": 1.2, "y": 1.2, "theta": 0.0}, "frame_id": "map"})
     check("默认 location_enabled=false 不发", location_uplink.make_location(proto, s5, _LocCfg(False)) is None)
     msg = location_uplink.make_location(proto, s5, _LocCfg(True))
     check("location_enabled=true 发布", msg is not None and msg["position"]["x"] == 1.2)

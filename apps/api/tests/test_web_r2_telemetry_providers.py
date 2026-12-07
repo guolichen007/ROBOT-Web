@@ -94,10 +94,21 @@ def test_smog_robot_status_thermal_projection() -> None:
     stamp = (received - timedelta(milliseconds=40)).isoformat()
     msg = _sensor(
         boot,
-        smog_status={"raw_value": 42, "percentage": 0.42, "alarm": False,
-                     "source_stamp": stamp, "received_at": received.isoformat()},
-        robot_status={"control_mode": 3, "mode_str": "ROS", "odom_x": 0.42, "odom_y": 0.03,
-                      "source_stamp": stamp, "received_at": received.isoformat()},
+        smog_status={
+            "raw_value": 42,
+            "percentage": 0.42,
+            "alarm": False,
+            "source_stamp": stamp,
+            "received_at": received.isoformat(),
+        },
+        robot_status={
+            "control_mode": 3,
+            "mode_str": "ROS",
+            "odom_x": 0.42,
+            "odom_y": 0.03,
+            "source_stamp": stamp,
+            "received_at": received.isoformat(),
+        },
         thermal={"value": 28.5, "source_stamp": None, "received_at": received.isoformat()},
     )
     with SessionLocal.begin() as db:
@@ -127,6 +138,13 @@ def test_missing_provider_leaves_no_fabricated_keys() -> None:
         robot = db.scalar(select(Robot).where(Robot.vehicle_id == "R002"))
         ingress.handle_sensor(db, robot, _sensor(boot, smoke=0.1), now, now, "CANONICAL_MQTT")
     latest = _latest()
-    for key in ("battery_info", "smog_status", "thermal", "robot_status", "odom_sample",
-                "map_meta", "path_meta"):
+    for key in (
+        "battery_info",
+        "smog_status",
+        "thermal",
+        "robot_status",
+        "odom_sample",
+        "map_meta",
+        "path_meta",
+    ):
         assert key not in latest, key  # 缺 Provider：不填 0/false/空对象

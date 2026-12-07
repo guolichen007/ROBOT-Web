@@ -35,10 +35,9 @@ async function importMap(page: Page): Promise<void> {
   writeFileSync(join(dir, 'b2_slots.yaml'), yamlBytes())
   writeFileSync(join(dir, 'b2_slots.pgm'), pgmBytes())
   await page.goto('/maps/editor')
-  await page.locator('[data-testid="se-import"]').setInputFiles([
-    join(dir, 'b2_slots.yaml'),
-    join(dir, 'b2_slots.pgm'),
-  ])
+  await page
+    .locator('[data-testid="se-import"]')
+    .setInputFiles([join(dir, 'b2_slots.yaml'), join(dir, 'b2_slots.pgm')])
   await expect(page.locator('svg image')).toBeVisible({ timeout: 20_000 })
   await page.waitForURL(/\?scene=/, { timeout: 20_000 })
   await page.waitForTimeout(600)
@@ -90,7 +89,9 @@ test('B2 车位绘制/导出导入/批量编号/DRAFT 不发布 全链路', asyn
   const exportPath = await download.path()
   expect(exportPath).toBeTruthy()
   const exported = JSON.parse(readFileSync(exportPath!, 'utf-8'))
-  const sceneInfo = await (await request.get(`/api/v1/scenes/${sceneId}`, { headers: { Authorization: `Bearer ${token}` } })).json()
+  const sceneInfo = await (
+    await request.get(`/api/v1/scenes/${sceneId}`, { headers: { Authorization: `Bearer ${token}` } })
+  ).json()
   expect(exported.schema).toBe('firebot.parking-slots')
   expect(exported.schema_version).toBe(1)
   expect(exported.map_identity.map_code).toBe(sceneInfo.map_code)
@@ -147,7 +148,9 @@ test('B2 车位绘制/导出导入/批量编号/DRAFT 不发布 全链路', asyn
   const mismatchPath = join(tmpdir(), `b2-mismatch-${Date.now()}.json`)
   writeFileSync(mismatchPath, JSON.stringify(mismatch))
   await page.locator('[data-testid="se-slot-import-input"]').setInputFiles(mismatchPath)
-  await expect(page.locator('[data-testid="se-slot-import-issue-SLOT_IMPORT_MAP_CHECKSUM_MISMATCH"]')).toBeVisible()
+  await expect(
+    page.locator('[data-testid="se-slot-import-issue-SLOT_IMPORT_MAP_CHECKSUM_MISMATCH"]'),
+  ).toBeVisible()
   await expect(page.locator('[data-testid="se-slot-import-confirm"]')).toBeDisabled()
   await page.locator('[data-testid="se-slot-import-cancel"]').click()
   await expect(page.locator('[data-testid="se-slot-import-panel"]')).toHaveCount(0)
@@ -159,21 +162,37 @@ test('B2 车位绘制/导出导入/批量编号/DRAFT 不发布 全链路', asyn
   await page.locator('[data-testid="se-renumber-propose"]').click()
   await expect(page.locator('[data-testid="se-renumber-panel"]')).toContainText('A-01-00')
   await page.locator('[data-testid="se-renumber-confirm"]').click()
-  await expect(page.locator('[data-testid="se-slot-item-A-01-001"]').or(page.locator('[data-testid="se-slot-item-A-01-002"]')).first()).toBeVisible()
+  await expect(
+    page
+      .locator('[data-testid="se-slot-item-A-01-001"]')
+      .or(page.locator('[data-testid="se-slot-item-A-01-002"]'))
+      .first(),
+  ).toBeVisible()
   await page.locator('[data-testid="se-undo"]').click()
   await expect(page.locator('[data-testid="se-slot-item-S-01"]')).toBeVisible()
 
   // 8) 保存后 DRAFT 保持，未发布
   await page.locator('[data-testid="se-save"]').click()
   await expect(page.locator('[data-testid="se-save"]')).toHaveText('保存草稿', { timeout: 15_000 })
-  const after = await request.get(`/api/v1/scenes/${sceneId}`, { headers: { Authorization: `Bearer ${token}` } })
+  const after = await request.get(`/api/v1/scenes/${sceneId}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  })
   const body = await after.json()
   expect(body.status).toBe('DRAFT')
   expect(body.published_at).toBeNull()
 
   // 视觉证据
   await page.screenshot({
-    path: join(process.cwd(), '..', '..', 'artifacts', 'R002-R11-20261205', 'phase-b2', 'browser', 'b2-slots-crud.png'),
+    path: join(
+      process.cwd(),
+      '..',
+      '..',
+      'artifacts',
+      'R002-R11-20261205',
+      'phase-b2',
+      'browser',
+      'b2-slots-crud.png',
+    ),
     fullPage: true,
   })
 })

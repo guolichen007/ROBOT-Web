@@ -15,6 +15,7 @@
   python scripts/r2_pcd_convert.py convert <input.pcd> --out <dir> [选项]
   python scripts/r2_pcd_convert.py --selftest          # 合成 fixture 全链路自检
 """
+
 from __future__ import annotations
 
 import argparse
@@ -87,8 +88,16 @@ def detect_pcd(data: bytes) -> PcdHeader:
             continue
         parts = line.split(None, 1)
         if len(parts) == 2 and parts[0].upper() in {
-            "VERSION", "FIELDS", "SIZE", "TYPE", "COUNT", "WIDTH", "HEIGHT",
-            "VIEWPOINT", "POINTS", "DATA",
+            "VERSION",
+            "FIELDS",
+            "SIZE",
+            "TYPE",
+            "COUNT",
+            "WIDTH",
+            "HEIGHT",
+            "VIEWPOINT",
+            "POINTS",
+            "DATA",
         }:
             header[parts[0].upper()] = parts[1].strip()
     if "DATA" not in header or header["DATA"] not in ("ascii", "binary", "binary_compressed"):
@@ -422,10 +431,21 @@ def run_convert(input_path: Path, out_dir: Path, args: argparse.Namespace) -> in
             "sha256": hashlib.sha256(p.read_bytes()).hexdigest(),
         }
     report = conversion_report(
-        input_path, input_sha, header, len(kept), len(raw),
-        {"z_min": args.z_min, "z_max": args.z_max, "ground_ratio": args.ground_ratio,
-         "grid_size": args.grid_size, "intensity_min": args.intensity_min},
-        warnings, candidates, out_files,
+        input_path,
+        input_sha,
+        header,
+        len(kept),
+        len(raw),
+        {
+            "z_min": args.z_min,
+            "z_max": args.z_max,
+            "ground_ratio": args.ground_ratio,
+            "grid_size": args.grid_size,
+            "intensity_min": args.intensity_min,
+        },
+        warnings,
+        candidates,
+        out_files,
     )
     report_path = out_dir / "conversion-report.json"
     report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
@@ -438,9 +458,16 @@ def gen_fixture(out_path: Path) -> None:
     """合成样例 fixture（确定性随机，非真实场地数据）：两排停车线 + 噪声 + NaN 点。"""
     rng = random.Random(42)
     lines: list[str] = [
-        "VERSION 0.7", "FIELDS x y z intensity", "SIZE 4 4 4 4",
-        "TYPE F F F F", "COUNT 1 1 1 1", "WIDTH 1", "HEIGHT 1",
-        "VIEWPOINT 0 0 0 1 0 0 0", "POINTS 0", "DATA ascii",
+        "VERSION 0.7",
+        "FIELDS x y z intensity",
+        "SIZE 4 4 4 4",
+        "TYPE F F F F",
+        "COUNT 1 1 1 1",
+        "WIDTH 1",
+        "HEIGHT 1",
+        "VIEWPOINT 0 0 0 1 0 0 0",
+        "POINTS 0",
+        "DATA ascii",
     ]
     rows: list[str] = []
     point_count = 0
@@ -477,9 +504,11 @@ def selftest(tmp: Path) -> int:
     gen_fixture(fixture)
     out = tmp / "out"
     rc = run_convert(
-        fixture, out,
-        argparse.Namespace(z_min=None, z_max=None, ground_ratio=0.1,
-                           grid_size=256, intensity_min=180, min_area=12),
+        fixture,
+        out,
+        argparse.Namespace(
+            z_min=None, z_max=None, ground_ratio=0.1, grid_size=256, intensity_min=180, min_area=12
+        ),
     )
     if rc != 0:
         return rc

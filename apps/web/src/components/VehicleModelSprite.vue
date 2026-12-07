@@ -36,7 +36,13 @@ defineProps<{ model: ProjectedModel; label: string }>()
       />
     </g>
     <!-- 车头 / 车尾标记 -->
-    <circle :cx="model.front.u" :cy="model.front.v" r="2.5" class="robot-front-dot" data-testid="robot-front" />
+    <circle
+      :cx="model.front.u"
+      :cy="model.front.v"
+      r="2.5"
+      class="robot-front-dot"
+      data-testid="robot-front"
+    />
     <circle :cx="model.rear.u" :cy="model.rear.v" r="2.5" class="robot-rear-dot" data-testid="robot-rear" />
     <!-- 中心点 -->
     <circle :cx="model.center.u" :cy="model.center.v" r="2" class="robot-center" data-testid="robot-center" />
@@ -51,7 +57,15 @@ defineProps<{ model: ProjectedModel; label: string }>()
       data-testid="robot-arrow"
     />
     <defs>
-      <marker id="robot-arrowhead" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <marker
+        id="robot-arrowhead"
+        viewBox="0 0 8 8"
+        refX="7"
+        refY="4"
+        markerWidth="8"
+        markerHeight="8"
+        orient="auto-start-reverse"
+      >
         <path d="M0,0 L8,4 L0,8 Z" class="robot-arrowhead" />
       </marker>
     </defs>

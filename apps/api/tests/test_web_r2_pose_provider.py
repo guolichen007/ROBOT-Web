@@ -215,7 +215,6 @@ def _assert_trusted_cleared(latest: dict) -> None:
 
 
 def _call_location(ingress, msg: dict) -> dict:
-    boot = msg["boot_id"]
     now = datetime.now(UTC)
     with SessionLocal.begin() as db:
         robot = db.scalar(select(Robot).where(Robot.vehicle_id == "R002"))
@@ -317,17 +316,13 @@ def test_valid_then_missing_stamp_not_live() -> None:
         ),
     )
     assert first["x"] == 28.854
-    quality = pose_quality(
-        _pose_robot(boot), first, "MATCH", now=now, stale_s=30.0
-    )
+    quality = pose_quality(_pose_robot(boot), first, "MATCH", now=now, stale_s=30.0)
     assert quality["state"] == "LIVE", quality
     assert quality["observed_at"] == first["pose_observed_at"]
     second = _call_location(ingress, _location(boot, provider="amcl_pose", seq=8))
     _assert_trusted_cleared(second)
     assert second["pose_reject_reason"] == "POSE_ROS_STAMP_MISSING"
-    quality2 = pose_quality(
-        _pose_robot(boot), second, "MATCH", now=now, stale_s=30.0
-    )
+    quality2 = pose_quality(_pose_robot(boot), second, "MATCH", now=now, stale_s=30.0)
     assert quality2["state"] != "LIVE", quality2
     assert quality2["state"] == "UNKNOWN", quality2
 

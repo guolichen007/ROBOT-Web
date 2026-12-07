@@ -22,8 +22,14 @@ export const EDGE_MARGIN_PX = 8
 export function clampBounds(bounds: FloatingBounds, container: ContainerBounds): FloatingBounds {
   const w = Math.max(FLOATING_MIN_W, Math.min(bounds.w, Math.max(FLOATING_MIN_W, container.w - 16)))
   const h = Math.max(FLOATING_MIN_H, Math.min(bounds.h, Math.max(FLOATING_MIN_H, container.h - 16)))
-  const x = Math.min(Math.max(EDGE_MARGIN_PX, bounds.x), Math.max(EDGE_MARGIN_PX, container.w - w - EDGE_MARGIN_PX))
-  const y = Math.min(Math.max(EDGE_MARGIN_PX, bounds.y), Math.max(EDGE_MARGIN_PX, container.h - h - EDGE_MARGIN_PX))
+  const x = Math.min(
+    Math.max(EDGE_MARGIN_PX, bounds.x),
+    Math.max(EDGE_MARGIN_PX, container.w - w - EDGE_MARGIN_PX),
+  )
+  const y = Math.min(
+    Math.max(EDGE_MARGIN_PX, bounds.y),
+    Math.max(EDGE_MARGIN_PX, container.h - h - EDGE_MARGIN_PX),
+  )
   return { x, y, w, h }
 }
 
@@ -55,10 +61,7 @@ export function resizeBounds(
   dy: number,
   container: ContainerBounds,
 ): FloatingBounds {
-  return snapBounds(
-    clampBounds({ ...bounds, w: bounds.w + dx, h: bounds.h + dy }, container),
-    container,
-  )
+  return snapBounds(clampBounds({ ...bounds, w: bounds.w + dx, h: bounds.h + dy }, container), container)
 }
 
 export function maximizeBounds(container: ContainerBounds): FloatingBounds {

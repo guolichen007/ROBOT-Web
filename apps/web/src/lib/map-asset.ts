@@ -120,10 +120,7 @@ export type AssetVerifyResult =
   | { status: 'CHECKSUM_MISMATCH' | 'UNSUPPORTED' }
 
 /** 导航资产校验：sha 对拍 + 格式分类（原始字节只读） */
-export async function verifyNavAsset(
-  bytes: Uint8Array,
-  declaredSha: string,
-): Promise<AssetVerifyResult> {
+export async function verifyNavAsset(bytes: Uint8Array, declaredSha: string): Promise<AssetVerifyResult> {
   const digest = await sha256Hex(bytes)
   if (!digest || digest !== declaredSha) return { status: 'CHECKSUM_MISMATCH' }
   const kind = classifyNavAsset(bytes)

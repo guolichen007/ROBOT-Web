@@ -169,12 +169,7 @@
         <span v-if="item.has_nav_image" class="num">· 栅格</span>
       </button>
       <div class="se-list-pager" data-testid="se-scene-pager">
-        <button
-          type="button"
-          :disabled="scenePage <= 1"
-          data-testid="se-scene-prev"
-          @click="scenePage -= 1"
-        >
+        <button type="button" :disabled="scenePage <= 1" data-testid="se-scene-prev" @click="scenePage -= 1">
           上一页
         </button>
         <span>第 {{ scenePage }} 页 · 共 {{ sceneTotal }} 条</span>
@@ -793,7 +788,13 @@
           >
             导出车位
           </button>
-          <button type="button" :disabled="!editor" data-testid="se-slot-import" title="导入车位 JSON（先校验预览，确认才写入）" @click="slotImportInput?.click()">
+          <button
+            type="button"
+            :disabled="!editor"
+            data-testid="se-slot-import"
+            title="导入车位 JSON（先校验预览，确认才写入）"
+            @click="slotImportInput?.click()"
+          >
             导入车位
           </button>
           <input
@@ -1459,53 +1460,95 @@
       </template>
     </section>
   </section>
-        <!-- B2 导入 dry-run 预览 -->
-        <div v-if="slotImportResult" class="se-slot-import-panel" data-testid="se-slot-import-panel" role="dialog" aria-label="车位导入预览">
-          <p class="se-meta">
-            导入预览：{{ slotImportResult.envelope?.slots.length ?? 0 }} 个车位 ·
-            map {{ slotImportResult.envelope?.map_identity.map_code ?? '?' }} ·
-            checksum {{ (slotImportResult.envelope?.map_identity.map_checksum ?? '').slice(0, 8) }}…
-          </p>
-          <ul class="se-import-issues">
-            <li v-for="(issue, i) in slotImportResult.issues" :key="i" :class="`level-${issue.level}`" :data-testid="`se-slot-import-issue-${issue.code}`">
-              {{ issue.level.toUpperCase() }} {{ issue.code }} × {{ issue.ref }}
-            </li>
-          </ul>
-          <div class="se-import-actions">
-            <button type="button" :disabled="!slotImportResult.ok" data-testid="se-slot-import-confirm" @click="confirmSlotImport">
-              确认导入（一次撤销可恢复）
-            </button>
-            <button type="button" data-testid="se-slot-import-cancel" @click="slotImportResult = null">取消</button>
-          </div>
-        </div>
-        <!-- B2 批量编号预览 -->
-        <div v-if="renumberOpen" class="se-slot-import-panel" data-testid="se-renumber-panel" role="dialog" aria-label="批量编号预览">
-          <label class="se-meta"
-            >Zone
-            <input v-model="renumberZone" type="text" class="se-zone-input" data-testid="se-renumber-zone" />
-          </label>
-          <label class="se-meta"
-            >排序方向（deg）
-            <input v-model.number="renumberDir" type="number" step="1" class="se-zone-input" data-testid="se-renumber-dir" />
-          </label>
-          <button type="button" data-testid="se-renumber-propose" @click="proposeRenumberNow">生成提案</button>
-          <template v-if="renumberProposal">
-            <ul class="se-import-issues">
-              <li v-for="c in renumberProposal.changes" :key="c.slot_id" data-testid="`se-renumber-change-${c.slot_id}`">
-                {{ c.from }} → {{ c.to }}
-              </li>
-              <li v-for="c in renumberProposal.conflicts" :key="c.slot_id" class="level-warning" :data-testid="`se-renumber-conflict-${c.slot_id}`">
-                冲突 {{ c.to }}（{{ c.reason }}）——跳过
-              </li>
-            </ul>
-            <div class="se-import-actions">
-              <button type="button" :disabled="!renumberProposal.changes.length" data-testid="se-renumber-confirm" @click="confirmRenumber">
-                确认重编号（一次撤销可恢复）
-              </button>
-              <button type="button" data-testid="se-renumber-cancel" @click="renumberProposal = null; renumberOpen = false">取消</button>
-            </div>
-          </template>
-        </div>
+  <!-- B2 导入 dry-run 预览 -->
+  <div
+    v-if="slotImportResult"
+    class="se-slot-import-panel"
+    data-testid="se-slot-import-panel"
+    role="dialog"
+    aria-label="车位导入预览"
+  >
+    <p class="se-meta">
+      导入预览：{{ slotImportResult.envelope?.slots.length ?? 0 }} 个车位 · map
+      {{ slotImportResult.envelope?.map_identity.map_code ?? '?' }} · checksum
+      {{ (slotImportResult.envelope?.map_identity.map_checksum ?? '').slice(0, 8) }}…
+    </p>
+    <ul class="se-import-issues">
+      <li
+        v-for="(issue, i) in slotImportResult.issues"
+        :key="i"
+        :class="`level-${issue.level}`"
+        :data-testid="`se-slot-import-issue-${issue.code}`"
+      >
+        {{ issue.level.toUpperCase() }} {{ issue.code }} × {{ issue.ref }}
+      </li>
+    </ul>
+    <div class="se-import-actions">
+      <button
+        type="button"
+        :disabled="!slotImportResult.ok"
+        data-testid="se-slot-import-confirm"
+        @click="confirmSlotImport"
+      >
+        确认导入（一次撤销可恢复）
+      </button>
+      <button type="button" data-testid="se-slot-import-cancel" @click="slotImportResult = null">取消</button>
+    </div>
+  </div>
+  <!-- B2 批量编号预览 -->
+  <div
+    v-if="renumberOpen"
+    class="se-slot-import-panel"
+    data-testid="se-renumber-panel"
+    role="dialog"
+    aria-label="批量编号预览"
+  >
+    <label class="se-meta"
+      >Zone
+      <input v-model="renumberZone" type="text" class="se-zone-input" data-testid="se-renumber-zone" />
+    </label>
+    <label class="se-meta"
+      >排序方向（deg）
+      <input
+        v-model.number="renumberDir"
+        type="number"
+        step="1"
+        class="se-zone-input"
+        data-testid="se-renumber-dir"
+      />
+    </label>
+    <button type="button" data-testid="se-renumber-propose" @click="proposeRenumberNow">生成提案</button>
+    <template v-if="renumberProposal">
+      <ul class="se-import-issues">
+        <li
+          v-for="c in renumberProposal.changes"
+          :key="c.slot_id"
+          data-testid="`se-renumber-change-${c.slot_id}`"
+        >
+          {{ c.from }} → {{ c.to }}
+        </li>
+        <li
+          v-for="c in renumberProposal.conflicts"
+          :key="c.slot_id"
+          class="level-warning"
+          :data-testid="`se-renumber-conflict-${c.slot_id}`"
+        >
+          冲突 {{ c.to }}（{{ c.reason }}）——跳过
+        </li>
+      </ul>
+      <div class="se-import-actions">
+        <button
+          type="button"
+          :disabled="!renumberProposal.changes.length"
+          data-testid="se-renumber-confirm"
+          @click="confirmRenumber"
+        >
+          确认重编号（一次撤销可恢复）
+        </button>
+        <button type="button" data-testid="se-renumber-cancel" @click="cancelRenumber">取消</button>
+      </div>
+    </template>
+  </div>
 </template>
 
 <script setup lang="ts">
@@ -2289,9 +2332,7 @@ const groups = computed(() => {
     (kind) => ({
       kind,
       label: kindLabel[kind],
-      items: s
-        ? s.points.filter((p) => p.kind === kind && (!q || p.code.toLowerCase().includes(q)))
-        : [],
+      items: s ? s.points.filter((p) => p.kind === kind && (!q || p.code.toLowerCase().includes(q))) : [],
     }),
   )
 })
@@ -2579,7 +2620,11 @@ async function onSlotImportFile(e: Event): Promise<void> {
     const text = await file.text()
     slotImportResult.value = validateSlotsImportFull(editor.value.scene, text, grid.value ?? undefined)
   } catch {
-    slotImportResult.value = { ok: false, envelope: null, issues: [{ code: 'SLOT_FILE_READ_FAILED', ref: file.name, level: 'error' }] }
+    slotImportResult.value = {
+      ok: false,
+      envelope: null,
+      issues: [{ code: 'SLOT_FILE_READ_FAILED', ref: file.name, level: 'error' }],
+    }
   }
 }
 function confirmSlotImport(): void {
@@ -2621,6 +2666,10 @@ function confirmRenumber(): void {
   act(() => {
     editor.value!.applyRenumber(p)
   })
+  renumberProposal.value = null
+  renumberOpen.value = false
+}
+function cancelRenumber(): void {
   renumberProposal.value = null
   renumberOpen.value = false
 }

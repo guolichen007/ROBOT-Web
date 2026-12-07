@@ -30,9 +30,15 @@ TOOL = _tool()
 
 def _ascii_pcd(lines: list[str], points: list[str]) -> bytes:
     header = [
-        "VERSION 0.7", "FIELDS x y z intensity", "SIZE 4 4 4 4",
-        "TYPE F F F F", "COUNT 1 1 1 1", "WIDTH 1", "HEIGHT 1",
-        f"POINTS {len(points)}", "DATA ascii",
+        "VERSION 0.7",
+        "FIELDS x y z intensity",
+        "SIZE 4 4 4 4",
+        "TYPE F F F F",
+        "COUNT 1 1 1 1",
+        "WIDTH 1",
+        "HEIGHT 1",
+        f"POINTS {len(points)}",
+        "DATA ascii",
     ]
     return ("\n".join(header) + "\n" + "\n".join(points) + "\n").encode("ascii")
 
@@ -72,8 +78,10 @@ def test_parse_ascii_and_nan_filter() -> None:
 def test_parse_binary_roundtrip_and_truncation() -> None:
     import struct
 
-    header = ("VERSION 0.7\nFIELDS x y\nSIZE 4 4\nTYPE F F\nCOUNT 1 1\nWIDTH 1\nHEIGHT 1\n"
-              "POINTS 2\nDATA binary\n").encode("ascii")
+    header = (
+        "VERSION 0.7\nFIELDS x y\nSIZE 4 4\nTYPE F F\nCOUNT 1 1\nWIDTH 1\nHEIGHT 1\n"
+        "POINTS 2\nDATA binary\n"
+    ).encode("ascii")
     body = struct.pack("<ff", 1.5, -2.5) + struct.pack("<ff", 3.0, 4.0)
     h, pts = TOOL.parse_pcd(header + body)
     assert len(pts) == 2
@@ -105,9 +113,20 @@ def test_selftest_full_pipeline_and_candidate_status() -> None:
         TOOL.gen_fixture(fixture)
         out = Path(tmp) / "out"
         rc = TOOL.run_convert(
-            fixture, out,
-            type("A", (), {"z_min": None, "z_max": None, "ground_ratio": 0.1,
-                           "grid_size": 128, "intensity_min": 180, "min_area": 8})(),
+            fixture,
+            out,
+            type(
+                "A",
+                (),
+                {
+                    "z_min": None,
+                    "z_max": None,
+                    "ground_ratio": 0.1,
+                    "grid_size": 128,
+                    "intensity_min": 180,
+                    "min_area": 8,
+                },
+            )(),
         )
         assert rc == 0
         report = json.loads((out / "conversion-report.json").read_text(encoding="utf-8"))

@@ -47,7 +47,9 @@ def _report_files_exist(row: PatrolReport) -> bool:
     容器重启 / 资产目录丢失后，DB 行可能仍为 READY 而文件已消失；
     READY fast path 与下载都不得把「文件缺失」当成正常 READY。
     """
-    names = [name for name in (row.pdf_object_name, row.html_object_name, row.xlsx_object_name) if name]
+    names = [
+        name for name in (row.pdf_object_name, row.html_object_name, row.xlsx_object_name) if name
+    ]
     if not names:
         return False
     try:

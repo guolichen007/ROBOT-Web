@@ -3,7 +3,8 @@
 
 只读处理 <artifact_dir>（不改原证据），产出：
   - checksums/SHA256SUMS（全部 payload 文件；排除自身，避免循环哈希）
-  - logs/secret-scan-report.txt（扫描范围/工具/规则/排除项/退出码 + 命中清单【只含路径与规则名，绝不输出值】）
+  - logs/secret-scan-report.txt（扫描范围/工具/规则/排除项/退出码
+    + 命中清单【只含路径与规则名，绝不输出值】）
   - logs/delivery-manifest.txt（交付文件清单：相对路径 + 字节数）
   - 可选 --zip <out.zip>：打包 + CRC 自检 + 校验和覆盖率自检 + 危险路径检查
 
@@ -15,6 +16,7 @@ v2 变更（A3）：
 
 用法：python scripts/r1_build_evidence.py [artifact_dir] [--zip <out.zip>]
 """
+
 from __future__ import annotations
 
 import argparse
@@ -48,7 +50,19 @@ SECRET_PATTERNS: dict[str, re.Pattern[bytes]] = {
 }
 
 SKIP_DIRS = {"node_modules", ".git", "test-results", "playwright-report", "checksums"}
-TEXT_SUFFIXES = {".log", ".txt", ".md", ".json", ".diff", ".yaml", ".yml", ".html", ".ps1", ".py", ".pdf"}
+TEXT_SUFFIXES = {
+    ".log",
+    ".txt",
+    ".md",
+    ".json",
+    ".diff",
+    ".yaml",
+    ".yml",
+    ".html",
+    ".ps1",
+    ".py",
+    ".pdf",
+}
 MAX_SCAN_BYTES = 4 * 1024 * 1024
 
 
@@ -72,9 +86,11 @@ def main() -> int:
     parser.add_argument("artifact_dir", nargs="?", default=None)
     parser.add_argument("--zip", dest="zip_out", default=None)
     args = parser.parse_args()
-    root = Path(args.artifact_dir).resolve() if args.artifact_dir else Path(
-        __file__
-    ).resolve().parents[1] / "artifacts" / "REPAIR-SIMULATION-R1"
+    root = (
+        Path(args.artifact_dir).resolve()
+        if args.artifact_dir
+        else Path(__file__).resolve().parents[1] / "artifacts" / "REPAIR-SIMULATION-R1"
+    )
     root = root.resolve()
     checksums_dir = root / "checksums"
     logs_dir = root / "logs"
@@ -82,7 +98,8 @@ def main() -> int:
     logs_dir.mkdir(parents=True, exist_ok=True)
 
     files = sorted(
-        p for p in root.rglob("*")
+        p
+        for p in root.rglob("*")
         if p.is_file()
         and not any(part in SKIP_DIRS for part in p.relative_to(root).parts)
         and not p.is_symlink()
@@ -120,7 +137,8 @@ def main() -> int:
     ]
     for rule, rel in sorted(hits):
         scan_report.append(f"HIT {rule}: {rel}")
-    (logs_dir / "secret-scan-report.txt").write_text("\n".join(scan_report) + "\n", encoding="utf-8")
+    scan_report_text = "\n".join(scan_report) + "\n"
+    (logs_dir / "secret-scan-report.txt").write_text(scan_report_text, encoding="utf-8")
     print(f"files={len(payload)} secret_hits={len(hits)} checksums={len(checksums)}")
 
     # 3) 打包 + 自检
@@ -142,11 +160,12 @@ def main() -> int:
                 m = re.match(r"^[0-9a-f]{64}\s+(.+)$", line.strip())
                 if m:
                     covered.add(m.group(1))
-            uncovered = [
-                n for n in members if n != "checksums/SHA256SUMS" and n not in covered
-            ]
+            uncovered = [n for n in members if n != "checksums/SHA256SUMS" and n not in covered]
             duplicates = {n for n in members if members.count(n) > 1}
-        print(f"zip={out} members={len(members)} crc_bad={bad} uncovered={uncovered} duplicates={duplicates}")
+        print(
+            f"zip={out} members={len(members)} crc_bad={bad}"
+            f" uncovered={uncovered} duplicates={duplicates}"
+        )
         if bad or uncovered or duplicates:
             return 1
     return 0

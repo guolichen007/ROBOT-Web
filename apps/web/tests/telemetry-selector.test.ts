@@ -37,9 +37,7 @@ function channel(name: string, msAgo = 1000): DataChannel {
 const staleView = (source: 'typed' | 'legacy', value: number | null): TelemetryView =>
   view({ source, value, view_received_at: new Date(NOW - 60_000).toISOString() })
 
-function group(
-  over: Parameters<typeof selectTelemetryGroup>[0],
-): TelemetryGroupSelection {
+function group(over: Parameters<typeof selectTelemetryGroup>[0]): TelemetryGroupSelection {
   return selectTelemetryGroup(over, NOW)
 }
 
@@ -54,23 +52,18 @@ describe('viewFreshness 边界', () => {
     expect(viewFreshness(null, NOW)).toBe('UNKNOWN')
     expect(viewFreshness(view({ view_received_at: null }), NOW)).toBe('UNKNOWN')
     expect(viewFreshness(view({ view_received_at: 'not-a-date' }), NOW)).toBe('UNKNOWN')
-    expect(
-      viewFreshness(view({ view_received_at: new Date(NOW + 60_000).toISOString() }), NOW),
-    ).toBe('UNKNOWN')
+    expect(viewFreshness(view({ view_received_at: new Date(NOW + 60_000).toISOString() }), NOW)).toBe(
+      'UNKNOWN',
+    )
   })
 
   it('窗口内 FRESH；超出窗口 STALE；恰好等于窗口 FRESH', () => {
-    expect(viewFreshness(view({ view_received_at: new Date(NOW - 1000).toISOString() }), NOW)).toBe(
-      'FRESH',
-    )
+    expect(viewFreshness(view({ view_received_at: new Date(NOW - 1000).toISOString() }), NOW)).toBe('FRESH')
     expect(
       viewFreshness(view({ view_received_at: new Date(NOW - CHANNEL_STALE_MS).toISOString() }), NOW),
     ).toBe('FRESH')
     expect(
-      viewFreshness(
-        view({ view_received_at: new Date(NOW - CHANNEL_STALE_MS - 1).toISOString() }),
-        NOW,
-      ),
+      viewFreshness(view({ view_received_at: new Date(NOW - CHANNEL_STALE_MS - 1).toISOString() }), NOW),
     ).toBe('STALE')
   })
 })

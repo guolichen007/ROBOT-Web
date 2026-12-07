@@ -254,9 +254,7 @@ describe('TaskTimelinePanel（G2-E 面板渲染）', () => {
   it('NEEDS_REVIEW 高亮且不等于成功，进度显示 —（不伪造）', () => {
     const wrapper = mount(TaskTimelinePanel, {
       props: {
-        tasks: [
-          { ...TASK_BASE, status: 'NEEDS_REVIEW', phase: 'WAITING_FOR_REVIEW', progress: 100 },
-        ],
+        tasks: [{ ...TASK_BASE, status: 'NEEDS_REVIEW', phase: 'WAITING_FOR_REVIEW', progress: 100 }],
       },
     })
     const status = wrapper.get('[data-testid="task-status-T-001"]')
@@ -271,8 +269,15 @@ describe('TaskTimelinePanel（G2-E 面板渲染）', () => {
       props: {
         tasks: [
           { ...TASK_BASE, status: 'SUCCEEDED', progress: 100 },
-          { ...TASK_BASE, id: '00000000-0000-4000-8000-000000000002', task_code: 'T-002',
-            status: 'FAILED', phase: 'LOCALIZATION_LOST', progress: 0, failure_code: 'LOCALIZATION_LOST' },
+          {
+            ...TASK_BASE,
+            id: '00000000-0000-4000-8000-000000000002',
+            task_code: 'T-002',
+            status: 'FAILED',
+            phase: 'LOCALIZATION_LOST',
+            progress: 0,
+            failure_code: 'LOCALIZATION_LOST',
+          },
         ],
       },
     })

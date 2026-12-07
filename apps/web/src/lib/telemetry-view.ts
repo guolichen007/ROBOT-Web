@@ -30,10 +30,7 @@ export function channelValueText(value: number | string | null | undefined): str
   return String(value)
 }
 
-export function taskProgressText(task: {
-  status: string
-  progress: number | null | undefined
-}): string {
+export function taskProgressText(task: { status: string; progress: number | null | undefined }): string {
   // 不伪造百分比：非 EXECUTING / progress 缺失 / 非有限数一律显示 —
   if (task.status !== 'EXECUTING' || task.progress === null || task.progress === undefined) {
     return '—'
@@ -161,8 +158,7 @@ export function selectSensorTelemetry(opts: SelectSensorTelemetryOptions): Telem
           ? 'legacy'
           : 'none'
     if (freshness === 'FRESH') {
-      const value =
-        typeof view.value === 'number' && Number.isFinite(view.value) ? view.value : null
+      const value = typeof view.value === 'number' && Number.isFinite(view.value) ? view.value : null
       return {
         ...base,
         source,
@@ -224,8 +220,7 @@ export interface TelemetryGroupInput {
   legacyFreshSmoke?: boolean | null
 }
 
-const isFreshTyped = (s: TelemetrySensorSelection) =>
-  s.source === 'typed' && s.freshness === 'FRESH'
+const isFreshTyped = (s: TelemetrySensorSelection) => s.source === 'typed' && s.freshness === 'FRESH'
 
 /**
  * 页面级组选择：任一通道新鲜 typed → typed 组；否则 legacy 组 / none。

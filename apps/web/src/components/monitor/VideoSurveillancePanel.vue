@@ -37,9 +37,7 @@ const cards = computed(() =>
           :active="true"
           prominent
         />
-        <p v-else class="video-floating-owner" data-testid="video-floating-owner">
-          已在视频浮窗播放
-        </p>
+        <p v-else class="video-floating-owner" data-testid="video-floating-owner">已在视频浮窗播放</p>
       </div>
     </div>
   </section>

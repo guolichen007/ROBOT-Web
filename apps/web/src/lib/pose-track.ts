@@ -39,9 +39,7 @@ export function pushPoseTrack(
   max: number = POSE_TRACK_MAX_POINTS,
 ): PoseTrackState {
   if (sample.state !== 'LIVE') return track
-  const identityKey = [sample.boot_id, sample.map_code, sample.map_checksum, sample.frame_id].join(
-    '|',
-  )
+  const identityKey = [sample.boot_id, sample.map_code, sample.map_checksum, sample.frame_id].join('|')
   const currentKey = [track.boot_id, track.map_code, track.map_checksum, track.frame_id].join('|')
   if (track.points.length === 0 || identityKey !== currentKey) {
     // 首点或身份边界：轨迹重置（不跨 boot/map/frame）

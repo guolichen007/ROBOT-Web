@@ -23,7 +23,12 @@ function view(vehicleId: string, pose: Partial<ConsoleView['pose']> = {}): Conso
     draft_preview: false,
     binding: null,
     scene: null,
-    map_identity: { vehicle: { map_code: 'corp', map_version: 'v1', map_checksum: 'ck-1' }, scene: null, state: 'MATCH', reason: null },
+    map_identity: {
+      vehicle: { map_code: 'corp', map_version: 'v1', map_checksum: 'ck-1' },
+      scene: null,
+      state: 'MATCH',
+      reason: null,
+    },
     pose: {
       state: 'LIVE',
       reasons: [],
@@ -59,9 +64,14 @@ function harness() {
     template: '<div />',
   })
   const wrapper = mount(Comp)
-  return { wrapper, vehicle, tick, get api() {
-    return api
-  } }
+  return {
+    wrapper,
+    vehicle,
+    tick,
+    get api() {
+      return api
+    },
+  }
 }
 
 describe('useConsoleScene（G2-C：WS 增量 + 切车清理 + 轨迹边界）', () => {

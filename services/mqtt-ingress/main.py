@@ -557,8 +557,13 @@ def handle_status(
 
 
 def touch_sample_channel(
-    db, robot: Robot, channel_name: str, sample: dict, source_ts: datetime,
-    received: datetime, source_kind: str,
+    db,
+    robot: Robot,
+    channel_name: str,
+    sample: dict,
+    source_ts: datetime,
+    received: datetime,
+    source_kind: str,
 ) -> dict:
     """typed 结构化样本的字段通道新鲜度。
 
@@ -589,9 +594,7 @@ def touch_sample_channel(
         "quality": "GOOD",
         "source_kind": source_kind,
         "last_source_timestamp": (
-            channel.last_source_timestamp.isoformat()
-            if channel.last_source_timestamp
-            else None
+            channel.last_source_timestamp.isoformat() if channel.last_source_timestamp else None
         ),
         "last_received_at": received.isoformat(),
     }

@@ -130,15 +130,11 @@ def _restore_robots_after_test():
                 "online_state": r.online_state,
                 "battery": r.battery,
             }
-            for r in db.scalars(
-                select(Robot).where(Robot.vehicle_id.in_(["R001", "R002"]))
-            ).all()
+            for r in db.scalars(select(Robot).where(Robot.vehicle_id.in_(["R001", "R002"]))).all()
         }
     yield
     with SessionLocal.begin() as db:
-        for robot in db.scalars(
-            select(Robot).where(Robot.vehicle_id.in_(["R001", "R002"]))
-        ).all():
+        for robot in db.scalars(select(Robot).where(Robot.vehicle_id.in_(["R001", "R002"]))).all():
             snap = before.get(robot.vehicle_id)
             if snap is None:
                 continue
@@ -202,19 +198,34 @@ def test_full_chain_location_sensor_status_to_redis_db_ws(client) -> None:
                 "sensor",
                 11,
                 battery_info={
-                    "battery_percentage": 86.0, "battery_voltage": 48.2, "battery_current": -2.1,
-                    "battery_temperature": 31.0, "battery_capacity": 18.4,
-                    "battery_charge_state": 2, "battery_cycle_count": 112,
-                    "source_stamp": None, "received_at": datetime.now(UTC).isoformat(),
+                    "battery_percentage": 86.0,
+                    "battery_voltage": 48.2,
+                    "battery_current": -2.1,
+                    "battery_temperature": 31.0,
+                    "battery_capacity": 18.4,
+                    "battery_charge_state": 2,
+                    "battery_cycle_count": 112,
+                    "source_stamp": None,
+                    "received_at": datetime.now(UTC).isoformat(),
                 },
-                smog_status={"raw_value": 42, "percentage": 0.42, "alarm": False,
-                             "source_stamp": ros_obs.isoformat(),
-                             "received_at": datetime.now(UTC).isoformat()},
-                thermal={"value": 28.5, "source_stamp": None,
-                         "received_at": datetime.now(UTC).isoformat()},
-                robot_status={"control_mode": 3, "mode_str": "ROS",
-                              "source_stamp": ros_obs.isoformat(),
-                              "received_at": datetime.now(UTC).isoformat()},
+                smog_status={
+                    "raw_value": 42,
+                    "percentage": 0.42,
+                    "alarm": False,
+                    "source_stamp": ros_obs.isoformat(),
+                    "received_at": datetime.now(UTC).isoformat(),
+                },
+                thermal={
+                    "value": 28.5,
+                    "source_stamp": None,
+                    "received_at": datetime.now(UTC).isoformat(),
+                },
+                robot_status={
+                    "control_mode": 3,
+                    "mode_str": "ROS",
+                    "source_stamp": ros_obs.isoformat(),
+                    "received_at": datetime.now(UTC).isoformat(),
+                },
             ),
         )
         latest = _latest("R002")
@@ -357,13 +368,20 @@ def test_vehicle_claimed_needs_review_rejected_and_task_lifecycle() -> None:
         db.flush()
         task_id = task.id
     for seq, (status, phase, progress) in enumerate(
-        (("accepted", "QUEUED", 0), ("executing", "NAVIGATING", 35),
-         ("completed", "DONE", 100)), start=6
+        (("accepted", "QUEUED", 0), ("executing", "NAVIGATING", 35), ("completed", "DONE", 100)),
+        start=6,
     ):
         _publish(
             "robot/R002/task_status",
-            _base(boot, "task_status", seq, task_id=task_id, status=status,
-                  phase=phase, progress=progress),
+            _base(
+                boot,
+                "task_status",
+                seq,
+                task_id=task_id,
+                status=status,
+                phase=phase,
+                progress=progress,
+            ),
         )
     with SessionLocal() as db:
         task = db.get(Task, task_id)
@@ -371,7 +389,6 @@ def test_vehicle_claimed_needs_review_rejected_and_task_lifecycle() -> None:
         assert task.progress == 100
         assert task.completed_at is not None
         events = db.scalars(
-            select(TaskEvent).where(TaskEvent.task_id == task_id)
-            .order_by(TaskEvent.created_at)
+            select(TaskEvent).where(TaskEvent.task_id == task_id).order_by(TaskEvent.created_at)
         ).all()
         assert [e.status for e in events] == ["ACCEPTED", "EXECUTING", "SUCCEEDED"]

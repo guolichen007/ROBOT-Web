@@ -21,9 +21,7 @@ import {
 const monitor = useMonitorStore()
 const { now } = useSystemClock()
 const nowMs = computed(() => now.value?.getTime() ?? Date.now())
-const freshness = computed(() =>
-  agentFreshness(monitor.robot, monitor.connected, nowMs.value),
-)
+const freshness = computed(() => agentFreshness(monitor.robot, monitor.connected, nowMs.value))
 const simulated = computed(() => monitor.robot?.simulation?.simulated === true)
 
 const telemetry = computed(() => {
@@ -130,11 +128,9 @@ const cards = computed(() => {
       :data-freshness="card.freshness"
     >
       <span>{{ card.label }}</span>
-      <strong
-        :data-unknown="card.value === '--' ? 'true' : 'false'"
-        :data-testid="`kpi-${card.key}-value`"
-        >{{ card.value === '--' ? '未知' : card.value }}</strong
-      >
+      <strong :data-unknown="card.value === '--' ? 'true' : 'false'" :data-testid="`kpi-${card.key}-value`">{{
+        card.value === '--' ? '未知' : card.value
+      }}</strong>
       <small>{{
         card.value === '--'
           ? '无数据'

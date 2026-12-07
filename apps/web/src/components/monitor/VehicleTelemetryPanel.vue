@@ -126,8 +126,7 @@ const rows = computed<Row[]>(() => {
 
   const thermalChannel = channels.value.thermal
   const thermalState = channelLiveState(thermalChannel, now.value)
-  const thermalValue =
-    thermalState === 'LIVE' ? channelValueText(robot.thermal?.value ?? null) : '未知'
+  const thermalValue = thermalState === 'LIVE' ? channelValueText(robot.thermal?.value ?? null) : '未知'
   const thermalDetail = robot.thermal
     ? `接收 ${robot.thermal.received_at ?? '未知'}`
     : '热成像 Provider 未上报'
@@ -151,7 +150,13 @@ const rows = computed<Row[]>(() => {
   const edgeState: ChannelLiveState =
     robot.online_state === 'ONLINE'
       ? channelLiveState(
-          { channel: 'edge', support_state: 'CONNECTED', quality: 'GOOD', source_kind: 'PLATFORM', last_received_at: robot.server_received_at ?? robot.last_seen_at ?? null },
+          {
+            channel: 'edge',
+            support_state: 'CONNECTED',
+            quality: 'GOOD',
+            source_kind: 'PLATFORM',
+            last_received_at: robot.server_received_at ?? robot.last_seen_at ?? null,
+          },
           now.value,
         )
       : 'UNKNOWN'
@@ -160,9 +165,27 @@ const rows = computed<Row[]>(() => {
   return [
     { key: 'battery', label: '电池', state: batteryState, value: batteryValue, detail: batteryDetail },
     { key: 'smoke', label: '烟雾', state: smokeState, value: smokeValue, detail: smokeDetail },
-    { key: 'thermal', label: '热成像', state: thermalState, value: `${thermalValue}${thermalState === 'LIVE' ? ' ℃' : ''}`, detail: thermalDetail },
-    { key: 'localization', label: '定位', state: poseChannelState, value: poseLabel[pose] ?? '未知', detail: `状态 ${pose}` },
-    { key: 'edge', label: '边缘链路', state: edgeState, value: edgeValue, detail: `最后接收 ${robot.server_received_at ?? '未知'}` },
+    {
+      key: 'thermal',
+      label: '热成像',
+      state: thermalState,
+      value: `${thermalValue}${thermalState === 'LIVE' ? ' ℃' : ''}`,
+      detail: thermalDetail,
+    },
+    {
+      key: 'localization',
+      label: '定位',
+      state: poseChannelState,
+      value: poseLabel[pose] ?? '未知',
+      detail: `状态 ${pose}`,
+    },
+    {
+      key: 'edge',
+      label: '边缘链路',
+      state: edgeState,
+      value: edgeValue,
+      detail: `最后接收 ${robot.server_received_at ?? '未知'}`,
+    },
   ]
 })
 </script>
@@ -174,11 +197,17 @@ const rows = computed<Row[]>(() => {
       <tbody>
         <tr v-for="row in rows" :key="row.key" :data-testid="`telemetry-${row.key}`">
           <th scope="row">{{ row.label }}</th>
-          <td class="telemetry-state" :class="`state-${row.state.toLowerCase()}`" :data-testid="`telemetry-${row.key}-state`">
+          <td
+            class="telemetry-state"
+            :class="`state-${row.state.toLowerCase()}`"
+            :data-testid="`telemetry-${row.key}-state`"
+          >
             {{ CHANNEL_STATE_LABEL[row.state] }}
           </td>
           <td class="telemetry-value" :data-testid="`telemetry-${row.key}-value`">{{ row.value }}</td>
-          <td class="telemetry-detail" :title="row.detail" :data-testid="`telemetry-${row.key}-detail`">{{ row.detail }}</td>
+          <td class="telemetry-detail" :title="row.detail" :data-testid="`telemetry-${row.key}-detail`">
+            {{ row.detail }}
+          </td>
         </tr>
       </tbody>
     </table>

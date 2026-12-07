@@ -8,7 +8,14 @@
  * - 稳定 slot_id 与显示编号分离：导入时 slot_id 保留原值（仅当与当前场景冲突时提示，
  *   绝不静默改写编号）。
  */
-import { makePose, normalizeYaw, polygonCentroid, validatePolygonRing, type SceneState, type XY } from '@/lib/scene-editor'
+import {
+  makePose,
+  normalizeYaw,
+  polygonCentroid,
+  validatePolygonRing,
+  type SceneState,
+  type XY,
+} from '@/lib/scene-editor'
 import type { NavMapGrid } from '@/lib/nav-map'
 
 export const SLOT_FILE_SCHEMA = 'firebot.parking-slots'
@@ -72,9 +79,16 @@ export function parseSlotsFile(text: string): SlotFileEnvelope {
   if (e.schema_version !== SLOT_FILE_SCHEMA_VERSION)
     throw new Error(`SLOT_FILE_VERSION_UNSUPPORTED: ${String(e.schema_version)}`)
   const m = e.map_identity
-  if (!m || typeof m.map_code !== 'string' || !m.map_code || typeof m.map_checksum !== 'string' || !m.map_checksum)
+  if (
+    !m ||
+    typeof m.map_code !== 'string' ||
+    !m.map_code ||
+    typeof m.map_checksum !== 'string' ||
+    !m.map_checksum
+  )
     throw new Error('SLOT_FILE_MAP_IDENTITY_MISSING')
-  if (!Number.isInteger(e.scene_version) || e.scene_version < 0) throw new Error('SLOT_FILE_SCENE_VERSION_INVALID')
+  if (!Number.isInteger(e.scene_version) || e.scene_version < 0)
+    throw new Error('SLOT_FILE_SCENE_VERSION_INVALID')
   if (!Array.isArray(e.slots)) throw new Error('SLOT_FILE_SLOTS_INVALID')
   return e
 }
@@ -88,10 +102,18 @@ export function validateSlotsImport(
   const issues: SlotImportIssue[] = []
   const nav = scene.nav_map
   if (envelope.map_identity.map_code !== nav.map_code) {
-    issues.push({ code: 'SLOT_IMPORT_MAP_CODE_MISMATCH', ref: envelope.map_identity.map_code, level: 'error' })
+    issues.push({
+      code: 'SLOT_IMPORT_MAP_CODE_MISMATCH',
+      ref: envelope.map_identity.map_code,
+      level: 'error',
+    })
   }
   if (envelope.map_identity.map_checksum !== nav.map_checksum) {
-    issues.push({ code: 'SLOT_IMPORT_MAP_CHECKSUM_MISMATCH', ref: envelope.map_identity.map_checksum.slice(0, 8), level: 'error' })
+    issues.push({
+      code: 'SLOT_IMPORT_MAP_CHECKSUM_MISMATCH',
+      ref: envelope.map_identity.map_checksum.slice(0, 8),
+      level: 'error',
+    })
   }
   const existing = new Map(scene.parking_slots.map((s) => [s.slot_id, s]))
   const existingCodes = new Set(scene.parking_slots.map((s) => s.code))
@@ -113,7 +135,8 @@ export function validateSlotsImport(
           Array.isArray(s.polygon) &&
           current.polygon.length === s.polygon.length &&
           current.polygon.every((v, k) => v.x === s.polygon[k]?.x && v.y === s.polygon[k]?.y)
-        if (!same) issues.push({ code: 'SLOT_IMPORT_SLOT_ID_CONFLICT', ref: s.slot_id.slice(0, 8), level: 'error' })
+        if (!same)
+          issues.push({ code: 'SLOT_IMPORT_SLOT_ID_CONFLICT', ref: s.slot_id.slice(0, 8), level: 'error' })
       }
     }
     if (!s.code || typeof s.code !== 'string') {
@@ -128,8 +151,7 @@ export function validateSlotsImport(
       }
     }
     try {
-      if (!Array.isArray(s.polygon) || s.polygon.length < 3)
-        throw new Error('POLYGON_TOO_FEW_VERTICES')
+      if (!Array.isArray(s.polygon) || s.polygon.length < 3) throw new Error('POLYGON_TOO_FEW_VERTICES')
       validatePolygonRing(s.polygon, ref)
     } catch (err) {
       issues.push({ code: (err as Error).message.split(':')[0], ref, level: 'error' })
@@ -138,7 +160,9 @@ export function validateSlotsImport(
       issues.push({ code: 'SLOT_IMPORT_HEADING_INVALID', ref, level: 'error' })
     }
     if (grid && Array.isArray(s.polygon)) {
-      const outside = s.polygon.filter((v) => !Number.isFinite(v?.x) || !Number.isFinite(v?.y) || !grid.contains({ x: v.x, y: v.y }))
+      const outside = s.polygon.filter(
+        (v) => !Number.isFinite(v?.x) || !Number.isFinite(v?.y) || !grid.contains({ x: v.x, y: v.y }),
+      )
       if (outside.length > 0) {
         issues.push({ code: 'SLOT_IMPORT_VERTEX_OUTSIDE_NAV_MAP', ref, level: 'error' })
       }
@@ -148,13 +172,21 @@ export function validateSlotsImport(
 }
 
 /** 导入校验结果（error 存在 → 不写入；warning 仅提示）。 */
-export function validateSlotsImportFull(scene: SceneState, text: string, grid?: NavMapGrid): SlotImportValidation {
+export function validateSlotsImportFull(
+  scene: SceneState,
+  text: string,
+  grid?: NavMapGrid,
+): SlotImportValidation {
   try {
     const envelope = parseSlotsFile(text)
     const issues = validateSlotsImport(scene, envelope, grid)
     return { ok: issues.every((i) => i.level !== 'error'), envelope, issues }
   } catch (err) {
-    return { ok: false, envelope: null, issues: [{ code: (err as Error).message, ref: 'file', level: 'error' }] }
+    return {
+      ok: false,
+      envelope: null,
+      issues: [{ code: (err as Error).message, ref: 'file', level: 'error' }],
+    }
   }
 }
 

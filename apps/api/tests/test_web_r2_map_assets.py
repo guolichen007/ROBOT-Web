@@ -39,31 +39,21 @@ def test_list_pagination_search_and_status_filter(client, auth):
     d2, _ = _full_scene(client, auth)
     pub = _publish(client, auth, d1).json()
 
-    listed = client.get(
-        "/api/v1/scenes", headers=auth, params={"page": 1, "page_size": 1}
-    ).json()
+    listed = client.get("/api/v1/scenes", headers=auth, params={"page": 1, "page_size": 1}).json()
     assert listed["total"] >= 2
     assert listed["page_size"] == 1 and len(listed["items"]) == 1
-    page2 = client.get(
-        "/api/v1/scenes", headers=auth, params={"page": 2, "page_size": 1}
-    ).json()
+    page2 = client.get("/api/v1/scenes", headers=auth, params={"page": 2, "page_size": 1}).json()
     assert page2["items"][0]["scene_id"] != listed["items"][0]["scene_id"]
 
     # 搜索：map_code 模糊匹配命中；不存在的关键词为空
-    found = client.get(
-        "/api/v1/scenes", headers=auth, params={"q": "SIM_GZ"}
-    ).json()
+    found = client.get("/api/v1/scenes", headers=auth, params={"q": "SIM_GZ"}).json()
     assert found["total"] >= 2
     assert all("SIM_GZ" in x["map_code"] for x in found["items"])
-    none = client.get(
-        "/api/v1/scenes", headers=auth, params={"q": "no-such-scene-zzz"}
-    ).json()
+    none = client.get("/api/v1/scenes", headers=auth, params={"q": "no-such-scene-zzz"}).json()
     assert none["total"] == 0 and none["items"] == []
 
     # 状态筛选：PUBLISHED 命中发布版、不命中未发布版
-    published = client.get(
-        "/api/v1/scenes", headers=auth, params={"status": "PUBLISHED"}
-    ).json()
+    published = client.get("/api/v1/scenes", headers=auth, params={"status": "PUBLISHED"}).json()
     assert any(x["scene_id"] == pub["scene_id"] for x in published["items"])
     assert all(x["status"] == "PUBLISHED" for x in published["items"])
     assert all(x["scene_id"] != d2["scene_id"] for x in published["items"])

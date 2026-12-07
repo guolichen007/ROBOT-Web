@@ -97,7 +97,7 @@ export function useConsoleScene(
       view.value = null
       error.value = ''
       fetchedAt.value = 0
-      track.value = emptyPoseTrack()  // 切车清空旧轨迹（不跨车绘制）
+      track.value = emptyPoseTrack() // 切车清空旧轨迹（不跨车绘制）
       void refresh()
     },
     { immediate: true },

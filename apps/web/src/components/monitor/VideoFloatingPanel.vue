@@ -51,7 +51,12 @@ function onTitlePointerDown(event: PointerEvent): void {
   ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
   const onMove = (move: PointerEvent) => {
     if (!dragStart) return
-    bounds.value = dragBounds(dragStart.b, move.clientX - dragStart.px, move.clientY - dragStart.py, containerSize())
+    bounds.value = dragBounds(
+      dragStart.b,
+      move.clientX - dragStart.px,
+      move.clientY - dragStart.py,
+      containerSize(),
+    )
   }
   const onUp = () => {
     dragStart = null
@@ -68,7 +73,12 @@ function onResizePointerDown(event: PointerEvent): void {
   event.preventDefault()
   const onMove = (move: PointerEvent) => {
     if (!resizeStart) return
-    bounds.value = resizeBounds(resizeStart.b, move.clientX - resizeStart.px, move.clientY - resizeStart.py, containerSize())
+    bounds.value = resizeBounds(
+      resizeStart.b,
+      move.clientX - resizeStart.px,
+      move.clientY - resizeStart.py,
+      containerSize(),
+    )
   }
   const onUp = () => {
     resizeStart = null
@@ -134,10 +144,20 @@ onBeforeUnmount(() => {
       >
         <span class="video-float-label">视频浮窗 · {{ vehicleId }}</span>
         <span class="video-float-actions" @pointerdown.stop>
-          <button type="button" :aria-label="minimized ? '还原' : '最小化'" data-testid="video-float-minimize" @click.stop="toggleMinimize">
+          <button
+            type="button"
+            :aria-label="minimized ? '还原' : '最小化'"
+            data-testid="video-float-minimize"
+            @click.stop="toggleMinimize"
+          >
             <RemoveIcon />
           </button>
-          <button type="button" :aria-label="maximized ? '还原' : '最大化'" data-testid="video-float-maximize" @click.stop="toggleMaximize">
+          <button
+            type="button"
+            :aria-label="maximized ? '还原' : '最大化'"
+            data-testid="video-float-maximize"
+            @click.stop="toggleMaximize"
+          >
             <FullscreenExitIcon v-if="maximized" />
             <FullscreenIcon v-else />
           </button>

@@ -102,7 +102,9 @@ def test_legacy_battery_view_then_typed_wins_no_mixing() -> None:
     t0 = datetime.now(UTC)
     with SessionLocal.begin() as db:
         robot = db.scalar(select(Robot).where(Robot.vehicle_id == "R002"))
-        INGRESS.handle_status(db, robot, _status(boot, 91.0), t0 - timedelta(seconds=1), t0, "CANONICAL_MQTT")
+        INGRESS.handle_status(
+            db, robot, _status(boot, 91.0), t0 - timedelta(seconds=1), t0, "CANONICAL_MQTT"
+        )
     view = _latest()["battery_view"]
     assert view["value"] == 91.0 and view["source"] == "legacy" and view["detail"] is None
     # typed 73 到达 → typed 优先
@@ -110,8 +112,12 @@ def test_legacy_battery_view_then_typed_wins_no_mixing() -> None:
     with SessionLocal.begin() as db:
         robot = db.scalar(select(Robot).where(Robot.vehicle_id == "R002"))
         INGRESS.handle_sensor(
-            db, robot, _sensor(boot, battery_info=_typed_battery(73.0, t1)),
-            t1 - timedelta(seconds=1), t1, "CANONICAL_MQTT",
+            db,
+            robot,
+            _sensor(boot, battery_info=_typed_battery(73.0, t1)),
+            t1 - timedelta(seconds=1),
+            t1,
+            "CANONICAL_MQTT",
         )
     view = _latest()["battery_view"]
     assert view["value"] == 73.0 and view["source"] == "typed"
@@ -120,7 +126,9 @@ def test_legacy_battery_view_then_typed_wins_no_mixing() -> None:
     t2 = t1 + timedelta(seconds=5)
     with SessionLocal.begin() as db:
         robot = db.scalar(select(Robot).where(Robot.vehicle_id == "R002"))
-        INGRESS.handle_status(db, robot, _status(boot, 92.0), t2 - timedelta(seconds=1), t2, "CANONICAL_MQTT")
+        INGRESS.handle_status(
+            db, robot, _status(boot, 92.0), t2 - timedelta(seconds=1), t2, "CANONICAL_MQTT"
+        )
     view = _latest()["battery_view"]
     assert view["value"] == 73.0 and view["source"] == "typed", view
     assert view["detail"]["battery_voltage"] == 48.2
@@ -132,10 +140,16 @@ def test_typed_battery_missing_percentage_no_fallback() -> None:
     t0 = datetime.now(UTC)
     with SessionLocal.begin() as db:
         robot = db.scalar(select(Robot).where(Robot.vehicle_id == "R002"))
-        INGRESS.handle_status(db, robot, _status(boot, 91.0), t0 - timedelta(seconds=1), t0, "CANONICAL_MQTT")
+        INGRESS.handle_status(
+            db, robot, _status(boot, 91.0), t0 - timedelta(seconds=1), t0, "CANONICAL_MQTT"
+        )
         INGRESS.handle_sensor(
-            db, robot, _sensor(boot, battery_info=_typed_battery(None, t0)),
-            t0 - timedelta(seconds=1), t0, "CANONICAL_MQTT",
+            db,
+            robot,
+            _sensor(boot, battery_info=_typed_battery(None, t0)),
+            t0 - timedelta(seconds=1),
+            t0,
+            "CANONICAL_MQTT",
         )
     view = _latest()["battery_view"]
     assert view["source"] == "typed"
@@ -149,15 +163,21 @@ def test_typed_view_expires_then_legacy_takes_over_detail_cleared() -> None:
     with SessionLocal.begin() as db:
         robot = db.scalar(select(Robot).where(Robot.vehicle_id == "R002"))
         INGRESS.handle_sensor(
-            db, robot, _sensor(boot, battery_info=_typed_battery(73.0, t0)),
-            t0 - timedelta(seconds=1), t0, "CANONICAL_MQTT",
+            db,
+            robot,
+            _sensor(boot, battery_info=_typed_battery(73.0, t0)),
+            t0 - timedelta(seconds=1),
+            t0,
+            "CANONICAL_MQTT",
         )
     assert _latest()["battery_view"]["source"] == "typed"
     # 31s 后 legacy 到达 → typed 过期，legacy 接管且旧 detail 清除
     t1 = t0 + timedelta(seconds=31)
     with SessionLocal.begin() as db:
         robot = db.scalar(select(Robot).where(Robot.vehicle_id == "R002"))
-        INGRESS.handle_status(db, robot, _status(boot, 91.0), t1 - timedelta(seconds=1), t1, "CANONICAL_MQTT")
+        INGRESS.handle_status(
+            db, robot, _status(boot, 91.0), t1 - timedelta(seconds=1), t1, "CANONICAL_MQTT"
+        )
     view = _latest()["battery_view"]
     assert view["value"] == 91.0 and view["source"] == "legacy" and view["detail"] is None, view
 
@@ -179,8 +199,12 @@ def test_smoke_view_matrix_typed_legacy_switch() -> None:
     with SessionLocal.begin() as db:
         robot = db.scalar(select(Robot).where(Robot.vehicle_id == "R002"))
         INGRESS.handle_sensor(
-            db, robot, _sensor(boot, smog_status=_typed_smog(t1)),
-            t1 - timedelta(seconds=1), t1, "CANONICAL_MQTT",
+            db,
+            robot,
+            _sensor(boot, smog_status=_typed_smog(t1)),
+            t1 - timedelta(seconds=1),
+            t1,
+            "CANONICAL_MQTT",
         )
     view = _latest()["smoke_view"]
     assert view["value"] == 0.42 and view["source"] == "typed"
@@ -211,7 +235,9 @@ def test_location_legacy_battery_enters_view() -> None:
     t0 = datetime.now(UTC)
     with SessionLocal.begin() as db:
         robot = db.scalar(select(Robot).where(Robot.vehicle_id == "R002"))
-        INGRESS.handle_location(db, robot, _location(boot, 77.0, t0), t0, t0, source_kind="CANONICAL")
+        INGRESS.handle_location(
+            db, robot, _location(boot, 77.0, t0), t0, t0, source_kind="CANONICAL"
+        )
     view = _latest()["battery_view"]
     assert view["value"] == 77.0 and view["source"] == "legacy"
 
@@ -226,9 +252,7 @@ def test_boot_switch_clears_old_boot_telemetry_views_then_new_boot_legacy_enters
     with SessionLocal.begin() as db:
         robot = db.scalar(select(Robot).where(Robot.vehicle_id == "R002"))
         # 先建立 boot1 会话，避免 DB 中 robot.boot_id 为空导致 cleanup 分支被跳过
-        assert INGRESS.accept_boot_session(
-            db, robot, {"boot_id": boot1, "type": "heartbeat"}, t0
-        )
+        assert INGRESS.accept_boot_session(db, robot, {"boot_id": boot1, "type": "heartbeat"}, t0)
         INGRESS.handle_sensor(
             db,
             robot,
@@ -243,9 +267,7 @@ def test_boot_switch_clears_old_boot_telemetry_views_then_new_boot_legacy_enters
     t1 = t0 + timedelta(seconds=2)
     with SessionLocal.begin() as db:
         robot = db.scalar(select(Robot).where(Robot.vehicle_id == "R002"))
-        assert INGRESS.accept_boot_session(
-            db, robot, {"boot_id": boot2, "type": "heartbeat"}, t1
-        )
+        assert INGRESS.accept_boot_session(db, robot, {"boot_id": boot2, "type": "heartbeat"}, t1)
         assert robot.battery is None
     latest = _latest()
     assert "battery_view" not in latest, latest
@@ -271,9 +293,7 @@ def test_boot_switch_clear_survives_update_online_in_same_tx() -> None:
     t0 = datetime.now(UTC)
     with SessionLocal.begin() as db:
         robot = db.scalar(select(Robot).where(Robot.vehicle_id == "R002"))
-        assert INGRESS.accept_boot_session(
-            db, robot, {"boot_id": boot1, "type": "heartbeat"}, t0
-        )
+        assert INGRESS.accept_boot_session(db, robot, {"boot_id": boot1, "type": "heartbeat"}, t0)
         INGRESS.handle_sensor(
             db,
             robot,
