@@ -37,6 +37,7 @@ from app.modules.reports.router import router as reports_router
 from app.modules.robots.router import router as robots_router
 from app.modules.scene_plans.router import router as scene_plans_router
 from app.modules.scenes.console import router as scene_console_router
+from app.modules.scenes.mapping_sessions import router as mapping_sessions_router
 from app.modules.scenes.missions import router as scene_missions_router
 from app.modules.scenes.operation import router as scene_operation_router
 from app.modules.scenes.router import router as scenes_router
@@ -128,6 +129,7 @@ for router in (
     system_router,
     auth_router,
     robots_router,
+    mapping_sessions_router,
     commands_router,
     vehicle_agent_router,
     maps_router,

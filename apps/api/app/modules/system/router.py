@@ -430,10 +430,14 @@ def monitor_snapshot(
     # WEB-R1-MIN：地图站点与普通账号可见范围使用同一个“运营站点”定义。
     site = (
         db.scalar(select(Site).where(Site.active.is_(True)).order_by(Site.code))
-        if unrestricted(auth.permissions)
-        else operating_site(db)
+        if unrestricted(auth)
+        else (
+            db.scalar(select(Site).where(Site.id.in_(auth.site_ids)).order_by(Site.code))
+            if auth.site_ids
+            else None
+        )
     )
-    visible = scoped_robot_ids(db, auth.permissions)
+    visible = scoped_robot_ids(db, auth)
     map_row = (
         # WEB-R1B: a map with an active (published) version wins; a draft-only V2.1 import
         # must never displace the operating map just because its code sorts first.
@@ -550,7 +554,7 @@ def monitor_snapshot(
         .where(FireEvent.state.not_in({"RESOLVED", "CLOSED", "DISMISSED"}))
         .order_by(severity_order.desc(), state_order.desc(), FireEvent.last_seen_at.desc())
     )
-    alarm_clause = alarm_scope_clause(db, auth.permissions)
+    alarm_clause = alarm_scope_clause(db, auth)
     if alarm_clause is not None:
         alarm_query = alarm_query.where(alarm_clause)
     alarms = db.scalars(alarm_query).all()

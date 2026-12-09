@@ -44,7 +44,7 @@ def find_robot(db, robot_id: str, auth: AuthContext | None = None) -> Robot:
     robot = db.scalar(select(Robot).where(or_(Robot.id == robot_id, Robot.vehicle_id == robot_id)))
     if not robot:
         raise HTTPException(404, "机器人不存在")
-    if auth is not None and not robot_visible(db, auth.permissions, robot):
+    if auth is not None and not robot_visible(db, auth, robot):
         raise HTTPException(404, "机器人不存在")
     return robot
 
@@ -55,7 +55,7 @@ def list_robots(
     auth: AuthContext = Depends(require_permission("robot.read")),
 ) -> list[dict]:
     query = select(Robot).order_by(Robot.vehicle_id)
-    visible = scoped_robot_ids(db, auth.permissions)
+    visible = scoped_robot_ids(db, auth)
     if visible is not None:
         query = query.where(Robot.id.in_(visible or {""}))
     return [serialize_model(row) for row in db.scalars(query).all()]

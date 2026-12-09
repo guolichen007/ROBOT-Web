@@ -231,7 +231,7 @@ def list_tasks(
     end: datetime | None = None,
 ) -> list[dict]:
     query = select(Task).order_by(Task.created_at.desc()).limit(min(limit, 1000))
-    visible = scoped_robot_ids(db, auth.permissions)
+    visible = scoped_robot_ids(db, auth)
     if visible is not None:
         query = query.where(Task.robot_id.in_(visible or {""}))
     if robot_id:
@@ -299,7 +299,7 @@ def task_detail(
     auth: AuthContext = Depends(require_permission("robot.read")),
 ) -> dict:
     row = db.get(Task, task_id)
-    visible = scoped_robot_ids(db, auth.permissions)
+    visible = scoped_robot_ids(db, auth)
     if not row or (visible is not None and row.robot_id not in visible):
         raise HTTPException(404, "任务不存在")
     result = task_view(db, row)
@@ -605,7 +605,7 @@ def cancel_task(
     if cached:
         return cached.response_json
     row = db.get(Task, task_id)
-    visible = scoped_robot_ids(db, auth.permissions)
+    visible = scoped_robot_ids(db, auth)
     if not row or (visible is not None and row.robot_id not in visible):
         raise HTTPException(404, "任务不存在")
     if row.status in {"SUCCEEDED", "FAILED", "CANCELLED"}:

@@ -530,7 +530,7 @@ def scoped_mission(db, mission_id: str, auth, *, lock: bool = False) -> tuple[Ta
     )
     task = db.scalar(query)
     robot = db.get(Robot, task.robot_id) if task is not None else None
-    if task is None or robot is None or not robot_visible(db, auth.permissions, robot):
+    if task is None or robot is None or not robot_visible(db, auth, robot):
         raise PlatformError("MISSION_NOT_FOUND", "任务不存在", status_code=404)
     if lock:
         db.execute(select(Robot.id).where(Robot.id == robot.id).with_for_update())

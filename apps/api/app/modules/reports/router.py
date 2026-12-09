@@ -63,7 +63,7 @@ def list_reports(
     db: DbSession, auth: AuthContext = Depends(require_permission("patrol.report.read"))
 ) -> list[dict]:
     query = select(PatrolReport).order_by(PatrolReport.created_at.desc())
-    visible = scoped_robot_ids(db, auth.permissions)
+    visible = scoped_robot_ids(db, auth)
     if visible is not None:
         query = query.join(Task, Task.id == PatrolReport.task_id).where(
             Task.robot_id.in_(visible or {""})
@@ -72,7 +72,7 @@ def list_reports(
 
 
 def _assert_task_in_scope(db, auth: AuthContext, task: Task | None) -> None:
-    visible = scoped_robot_ids(db, auth.permissions)
+    visible = scoped_robot_ids(db, auth)
     if task is not None and visible is not None and task.robot_id not in visible:
         raise PlatformError("RESOURCE_NOT_FOUND", "任务不存在", status_code=404)
 

@@ -255,7 +255,7 @@ def plan_view(db: Session, plan: PatrolPlan, *, detail: bool = False) -> dict[st
 def _get_plan(db: Session, auth: AuthContext, plan_id: str) -> PatrolPlan:
     plan = db.get(PatrolPlan, plan_id)
     robot = db.get(Robot, plan.robot_id) if plan else None
-    if not plan or not robot or not robot_visible(db, auth.permissions, robot):
+    if not plan or not robot or not robot_visible(db, auth, robot):
         raise PlatformError("RESOURCE_NOT_FOUND", "巡检计划不存在", status_code=404)
     return plan
 
@@ -292,7 +292,7 @@ def list_plans(
     q: str | None = None,
 ) -> list[dict]:
     query = select(PatrolPlan).order_by(PatrolPlan.updated_at.desc())
-    visible = scoped_robot_ids(db, auth.permissions)
+    visible = scoped_robot_ids(db, auth)
     if visible is not None:
         query = query.where(PatrolPlan.robot_id.in_(visible or {""}))
     if status:
@@ -312,7 +312,7 @@ def plan_options(
 ) -> dict:
     """表单选项：已登记车辆 + 每辆车所在站点已发布地图上的已有路线（不自动选择）。"""
     robot_query = select(Robot).order_by(Robot.vehicle_id)
-    visible = scoped_robot_ids(db, auth.permissions)
+    visible = scoped_robot_ids(db, auth)
     if visible is not None:
         robot_query = robot_query.where(Robot.id.in_(visible or {""}))
     robots = []

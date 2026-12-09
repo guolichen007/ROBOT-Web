@@ -47,14 +47,22 @@ from app.modules.navigation.route_builder import (
 
 PERMISSIONS = {
     "robot.read": "查看机器人",
+    "robot.telemetry.read": "查看机器人遥测",
+    "robot.location.read": "查看机器人位置",
+    "robot.manage": "管理机器人",
+    "site.manage": "管理场地",
+    "media.live.read": "查看可见光视频",
+    "media.thermal.read": "查看红外视频",
     "robot.control.manual": "手动控制",
     "robot.control.stop": "停止运动",
     "robot.control.estop": "软件急停",
     "robot.control.reset_estop": "复位软件急停",
     "robot.control.force_release": "强制释放租约",
     "robot.control.task": "机器人任务控制",
+    "task.read": "查看任务",
     "patrol.create": "创建巡检任务",
-    "patrol.report.read": "查看和下载巡检报告",
+    "patrol.report.read": "查看巡检报告",
+    "patrol.report.export": "导出巡检报告",
     "extinguish.create": "创建灭火任务",
     "alarm.read": "查看报警",
     "alarm.ack": "确认报警",
@@ -62,10 +70,20 @@ PERMISSIONS = {
     "alarm.dismiss": "排除报警",
     "alarm.resolve": "解决报警",
     "map.read": "查看地图",
-    "map.edit": "编辑地图",
+    "map.edit": "编辑地图（旧兼容）",
+    "map.asset.upload": "上传建图资产",
+    "map.edit.parking": "编辑车位",
+    "map.edit.points": "编辑点位",
+    "map.edit.routes": "编辑巡检路线与走廊",
+    "map.display.edit": "编辑展示层与首页绑定",
     "map.publish": "发布地图",
+    "map.history.read": "查看历史地图",
+    "history.read": "查看业务历史",
+    "asset.export": "下载原始资产与诊断导出",
     "user.manage": "管理用户",
     "role.manage": "管理角色",
+    "permission.assign": "分配个体权限覆盖",
+    "scope.manage": "管理数据访问范围",
     "audit.read": "查看审计",
     "settings.manage": "管理设置",
 }
@@ -75,9 +93,12 @@ ROLE_GRANTS = {
     "administrator": list(PERMISSIONS),
     "dispatcher": [
         "robot.read",
+        "robot.telemetry.read",
+        "robot.location.read",
         "robot.control.stop",
         "robot.control.estop",
         "robot.control.task",
+        "task.read",
         "patrol.create",
         "patrol.report.read",
         "extinguish.create",
@@ -91,18 +112,38 @@ ROLE_GRANTS = {
     ],
     "operator": [
         "robot.read",
+        "robot.telemetry.read",
+        "robot.location.read",
+        "media.live.read",
+        "media.thermal.read",
         "robot.control.manual",
         "robot.control.stop",
         "robot.control.estop",
         "robot.control.reset_estop",
+        "task.read",
         "patrol.create",
         "patrol.report.read",
         "alarm.read",
         "alarm.ack",
         "map.read",
     ],
-    "viewer": ["robot.read", "alarm.read", "map.read", "patrol.report.read"],
-    "auditor": ["robot.read", "alarm.read", "map.read", "audit.read", "patrol.report.read"],
+    "viewer": [
+        "robot.read",
+        "robot.telemetry.read",
+        "robot.location.read",
+        "alarm.read",
+        "map.read",
+        "patrol.report.read",
+    ],
+    "auditor": [
+        "robot.read",
+        "alarm.read",
+        "map.read",
+        "history.read",
+        "map.history.read",
+        "audit.read",
+        "patrol.report.read",
+    ],
 }
 
 
@@ -161,18 +202,25 @@ def seed() -> None:
                 password_hash=hash_password(password),
                 display_name=settings.bootstrap_admin_display_name,
                 must_change_password=True,
+                scope_mode="GLOBAL",
             )
             db.add(admin)
             db.flush()
-        if not db.execute(
-            select(user_roles).where(
-                user_roles.c.user_id == admin.id,
-                user_roles.c.role_id == role_rows["super_admin"].id,
-            )
-        ).first():
             db.execute(
                 insert(user_roles).values(user_id=admin.id, role_id=role_rows["super_admin"].id)
             )
+        else:
+            # Idempotent re-seed: do NOT resurrect explicitly revoked roles/overrides/scopes.
+            # Only ensure bootstrap admin has GLOBAL if it still holds super_admin and was seeded
+            # before migration 0015 (token_version == 0 and no explicit site/vehicle scopes).
+            has_super = db.execute(
+                select(user_roles).where(
+                    user_roles.c.user_id == admin.id,
+                    user_roles.c.role_id == role_rows["super_admin"].id,
+                )
+            ).first()
+            if has_super and int(admin.token_version or 0) == 0 and admin.scope_mode != "GLOBAL":
+                admin.scope_mode = "GLOBAL"
 
         if not settings.seed_demo:
             print("seed completed: roles and bootstrap admin (demo data disabled)")

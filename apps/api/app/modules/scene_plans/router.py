@@ -451,7 +451,7 @@ def _visible_robot(db: Session, auth: AuthContext, vehicle_id: str) -> Robot:
     robot = db.scalar(
         select(Robot).where((Robot.vehicle_id == vehicle_id) | (Robot.id == vehicle_id))
     )
-    if robot is None or not robot_visible(db, auth.permissions, robot):
+    if robot is None or not robot_visible(db, auth, robot):
         raise PlatformError(
             "PLAN_ROBOT_REQUIRED", "请选择已登记且在本站点范围内的执行车辆", status_code=422
         )
@@ -460,7 +460,7 @@ def _visible_robot(db: Session, auth: AuthContext, vehicle_id: str) -> Robot:
 
 def _get(db: Session, auth: AuthContext, plan_id: str, *, lock: bool = False) -> ScenePatrolPlan:
     plan = db.get(ScenePatrolPlan, plan_id, with_for_update=lock)
-    sites = allowed_site_ids(db, auth.permissions)
+    sites = allowed_site_ids(db, auth)
     if plan is None or (sites is not None and plan.site_id not in sites):
         raise PlatformError("RESOURCE_NOT_FOUND", "巡检计划不存在", status_code=404)
     return plan
@@ -483,7 +483,7 @@ def _resolve(
     version, map_row, manifest = _published_scene(db, payload.scene_id)
     if map_row.site_id != robot.site_id:
         raise PlatformError("PLAN_SCENE_SITE_MISMATCH", "车辆与场景不属于同一站点", status_code=422)
-    sites = allowed_site_ids(db, auth.permissions)
+    sites = allowed_site_ids(db, auth)
     if sites is not None and map_row.site_id not in sites:
         raise PlatformError("SCENE_NOT_FOUND", "场景不存在", status_code=404)
     if payload.expected_scene_digest != version.scene_digest:
@@ -601,7 +601,7 @@ def list_plans(
     q: str | None = None,
 ) -> list[dict]:
     query = select(ScenePatrolPlan).order_by(ScenePatrolPlan.updated_at.desc()).limit(500)
-    sites = allowed_site_ids(db, auth.permissions)
+    sites = allowed_site_ids(db, auth)
     if sites is not None:
         query = query.where(ScenePatrolPlan.site_id.in_(sites or {""}))
     if status:
@@ -623,7 +623,7 @@ def plan_options(
     db: DbSession, auth: AuthContext = Depends(require_permission("robot.read"))
 ) -> dict:
     """可选车辆与 PUBLISHED 场景（站点范围内）。草稿/归档场景不出现在候选中。"""
-    sites = allowed_site_ids(db, auth.permissions)
+    sites = allowed_site_ids(db, auth)
     robots = db.scalars(select(Robot).order_by(Robot.vehicle_id)).all()
     scenes = db.execute(
         select(MapVersion, Map)
@@ -664,7 +664,7 @@ def scene_routes(
 ) -> dict:
     """已发布场景的路线快照候选（只读，来自不可变场景资产）。"""
     version, map_row, manifest = _published_scene(db, scene_id)
-    sites = allowed_site_ids(db, auth.permissions)
+    sites = allowed_site_ids(db, auth)
     if sites is not None and map_row.site_id not in sites:
         raise PlatformError("SCENE_NOT_FOUND", "场景不存在", status_code=404)
     return {

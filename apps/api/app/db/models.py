@@ -6,7 +6,9 @@ from uuid import uuid4
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
+    CheckConstraint,
     Column,
     DateTime,
     Float,
@@ -19,6 +21,7 @@ from sqlalchemy import (
     Table,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -73,12 +76,73 @@ class User(Base):
     # WEB-R1-MIN：权限 / 状态 / 密码变化时递增；访问令牌、WS 票据、媒体票据携带该值，
     # 不一致即失效（旧会话不可继续越权使用）。
     token_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # R002 B1: explicit scope mode ('ASSIGNED' | 'GLOBAL'), never inferred from settings.manage
+    scope_mode: Mapped[str] = mapped_column(
+        String(16), default="ASSIGNED", server_default="ASSIGNED"
+    )
+    employee_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    department_label: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    contact: Mapped[str | None] = mapped_column(String(128), nullable=True)
     deactivated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     deactivated_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
     )
+    __table_args__ = (
+        CheckConstraint("scope_mode IN ('ASSIGNED', 'GLOBAL')", name="ck_users_scope_mode"),
+    )
+
+
+class UserPermissionOverride(Base):
+    """R002 B1: explicit per-user ALLOW/DENY permission override."""
+
+    __tablename__ = "user_permission_overrides"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_str)
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    permission_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("permissions.id", ondelete="CASCADE"), index=True
+    )
+    effect: Mapped[str] = mapped_column(String(8))
+    updated_by: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+    __table_args__ = (
+        UniqueConstraint("user_id", "permission_id", name="uq_user_permission_override"),
+        CheckConstraint("effect IN ('ALLOW', 'DENY')", name="ck_user_perm_override_effect"),
+    )
+
+
+class UserSiteScope(Base):
+    """R002 B1: explicit user-to-site data scope."""
+
+    __tablename__ = "user_site_scopes"
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    site_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("sites.id", ondelete="CASCADE"), primary_key=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class UserVehicleScope(Base):
+    """R002 B1: explicit user-to-robot data scope."""
+
+    __tablename__ = "user_vehicle_scopes"
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    robot_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("robots.id", ondelete="CASCADE"), primary_key=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class Role(Base):
@@ -130,6 +194,21 @@ class Map(Base):
     code: Mapped[str] = mapped_column(String(64))
     name: Mapped[str] = mapped_column(String(128))
     active_version_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    # R002 B1: independent session map identity; internal code is 'm-'+32hex while
+    # source_map_code retains the user/vehicle-reported map code without reusing old Maps.
+    mapping_session_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("mapping_sessions.id", use_alter=True, name="fk_maps_mapping_session_id"),
+        nullable=True,
+        unique=True,
+    )
+    source_map_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    robot_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("robots.id", use_alter=True, name="fk_maps_robot_id"),
+        nullable=True,
+        index=True,
+    )
     __table_args__ = (UniqueConstraint("site_id", "code", name="uq_map_site_code"),)
 
 
@@ -498,6 +577,83 @@ class Robot(Base):
     loaded_scene_boot_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     latest_scene_load_id: Mapped[str | None] = mapped_column(
         String(36), ForeignKey("scene_load_requests.load_id", use_alter=True), nullable=True
+    )
+    # R002 B1: authoritative current mapping session pointer & monotonic context fence
+    current_mapping_session_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey(
+            "mapping_sessions.id",
+            use_alter=True,
+            name="fk_robots_current_mapping_session_id",
+        ),
+        nullable=True,
+    )
+    context_revision: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+
+
+class RobotConfigSnapshot(Base):
+    """R002 B1: immutable vehicle configuration/calibration snapshot bound to a MappingSession."""
+
+    __tablename__ = "robot_config_snapshots"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_str)
+    robot_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("robots.id", ondelete="CASCADE"), index=True
+    )
+    vehicle_template_version: Mapped[str] = mapped_column(
+        String(64), default="firebot_ros1_standard_v1"
+    )
+    config_sha256: Mapped[str] = mapped_column(String(64), index=True)
+    config_json: Mapped[dict[str, Any]] = mapped_column(JsonType, default=dict)
+    created_by: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class MappingSession(Base):
+    """R002 B1: independent per-entry/per-job mapping session with strict lifecycle & CAS."""
+
+    __tablename__ = "mapping_sessions"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_str)
+    robot_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("robots.id", ondelete="CASCADE"), index=True
+    )
+    site_id: Mapped[str] = mapped_column(String(36), ForeignKey("sites.id"), index=True)
+    boot_id: Mapped[str] = mapped_column(String(64))
+    entry_event_id: Mapped[str] = mapped_column(String(128))
+    frame_instance_id: Mapped[str] = mapped_column(String(64), unique=True)
+    config_snapshot_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("robot_config_snapshots.id"), nullable=True
+    )
+    status: Mapped[str] = mapped_column(String(24), default="CREATED", server_default="CREATED")
+    session_revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    manifest_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    manifest_json: Mapped[dict[str, Any]] = mapped_column(JsonType, default=dict)
+    request_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    validation_diagnostics_json: Mapped[list[dict[str, Any]]] = mapped_column(
+        JsonType, default=list
+    )
+    created_by: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    sealed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    validated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    close_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    __table_args__ = (
+        UniqueConstraint("robot_id", "entry_event_id", name="uq_mapping_session_robot_entry"),
+        CheckConstraint(
+            "status IN ('CREATED','CAPTURING','SEALED','UPLOADING','INGESTED',"
+            "'VALIDATING','VALIDATED','REJECTED','ABORTED','CLOSED')",
+            name="ck_mapping_sessions_status",
+        ),
+        Index(
+            "uq_mapping_sessions_one_active_per_robot",
+            "robot_id",
+            unique=True,
+            postgresql_where=text("status NOT IN ('REJECTED','ABORTED','CLOSED')"),
+        ),
     )
 
 
@@ -877,6 +1033,16 @@ class Task(Base):
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     failure_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
     failure_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # R002 B1: frozen historical attribution (never follows later vehicle site moves)
+    site_id_snapshot: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("sites.id"), nullable=True, index=True
+    )
+    mapping_session_id_snapshot: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("mapping_sessions.id"), nullable=True, index=True
+    )
+    attribution_state: Mapped[str] = mapped_column(
+        String(24), default="LEGACY_UNRESOLVED", server_default="LEGACY_UNRESOLVED"
+    )
 
 
 class TaskEvent(Base):
@@ -1098,6 +1264,16 @@ class FireEvent(Base):
     sensor_snapshot_json: Mapped[dict[str, Any]] = mapped_column(JsonType, default=dict)
     media_snapshot_json: Mapped[dict[str, Any]] = mapped_column(JsonType, default=dict)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # R002 B1: frozen historical attribution
+    site_id_snapshot: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("sites.id"), nullable=True, index=True
+    )
+    mapping_session_id_snapshot: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("mapping_sessions.id"), nullable=True, index=True
+    )
+    attribution_state: Mapped[str] = mapped_column(
+        String(24), default="LEGACY_UNRESOLVED", server_default="LEGACY_UNRESOLVED"
+    )
 
 
 class TelemetrySample(Base):

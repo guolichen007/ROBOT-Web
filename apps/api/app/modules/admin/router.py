@@ -19,6 +19,15 @@ from app.core.idempotency import lookup, store
 from app.core.security import hash_password
 from app.core.serialization import serialize_model
 from app.core.websocket import release_user_leases
+from app.modules.admin.authz_service import (
+    apply_user_authorization,
+    assert_can_manage_existing_user,
+    count_other_recoverable_super_admins,
+    invalidate_user_sessions,
+    is_user_visible_to_admin,
+    lock_authz_governance,
+    user_authorization_view,
+)
 from app.db.models import (
     AppSetting,
     AuditLog,
@@ -81,8 +90,26 @@ class SettingInput(BaseModel):
     value: dict
 
 
+class OverrideItemInput(BaseModel):
+    code: str = Field(min_length=1, max_length=96)
+    effect: str = Field(min_length=1, max_length=16)
+
+
+class UserAuthorizationInput(BaseModel):
+    expected_authz_revision: int = Field(ge=0)
+    role_codes: list[str] = Field(min_length=1, max_length=6)
+    overrides: list[OverrideItemInput] = Field(default_factory=list)
+    scope_mode: str = Field(default="ASSIGNED")
+    site_ids: list[str] = Field(default_factory=list)
+    robot_ids: list[str] = Field(default_factory=list)
+    reason: str = Field(default="", max_length=500)
+
+
 class UserProfileInput(BaseModel):
     display_name: str = Field(min_length=1, max_length=128)
+    employee_code: str | None = Field(default=None, max_length=64)
+    department_label: str | None = Field(default=None, max_length=128)
+    contact: str | None = Field(default=None, max_length=128)
 
 
 class RoleAssignInput(BaseModel):
@@ -114,21 +141,8 @@ def user_roles_of(db: Session, user_id: str) -> list[str]:
 
 
 def public_user(db: Session, user: User) -> dict:
-    """账号对外视图：绝不包含 password_hash / token_version。"""
-    return {
-        "id": user.id,
-        "username": user.username,
-        "display_name": user.display_name,
-        "status": user.status,
-        "must_change_password": user.must_change_password,
-        "roles": user_roles_of(db, user.id),
-        "last_login_at": user.last_login_at.isoformat() if user.last_login_at else None,
-        "locked_until": user.locked_until.isoformat() if user.locked_until else None,
-        "deactivated_at": user.deactivated_at.isoformat() if user.deactivated_at else None,
-        "deactivated_by": user.deactivated_by,
-        "created_at": user.created_at.isoformat() if user.created_at else None,
-        "updated_at": user.updated_at.isoformat() if user.updated_at else None,
-    }
+    """账号对外视图：绝不包含 password_hash / token_version 原始凭据，包含完整授权视图。"""
+    return user_authorization_view(db, user)
 
 
 def _actor_roles(db: Session, auth: AuthContext) -> set[str]:
@@ -159,12 +173,7 @@ def assert_can_grant(db: Session, auth: AuthContext, role_codes: set[str]) -> No
 
 
 def _assert_can_manage_target(db: Session, auth: AuthContext, target: User) -> None:
-    if "super_admin" in user_roles_of(db, target.id) and "super_admin" not in _actor_roles(
-        db, auth
-    ):
-        raise PlatformError(
-            "USER_MANAGE_FORBIDDEN", "只有超级管理员可以管理超级管理员账号", status_code=403
-        )
+    assert_can_manage_existing_user(db, auth, target)
 
 
 def active_admin_count(db: Session, exclude_user_id: str | None = None) -> int:
@@ -180,19 +189,11 @@ def active_admin_count(db: Session, exclude_user_id: str | None = None) -> int:
 
 
 def _lock_users(db: Session) -> None:
-    # 串行化“最后管理员”判断，避免两个管理员同时互相停用。
-    if db.get_bind().dialect.name == "postgresql":
-        db.execute(select(User.id).with_for_update())
+    lock_authz_governance(db)
 
 
 def invalidate_sessions(db: Session, user: User) -> None:
-    """权限/状态/密码变化：令旧访问令牌、刷新会话、WS、媒体票据全部失效。"""
-    user.token_version = int(user.token_version or 0) + 1
-    db.execute(
-        update(RefreshSession)
-        .where(RefreshSession.user_id == user.id, RefreshSession.revoked_at.is_(None))
-        .values(revoked_at=datetime.now(UTC))
-    )
+    invalidate_user_sessions(db, user)
 
 
 def _get_user(db: Session, user_id: str) -> User:
@@ -216,7 +217,11 @@ def users(
         query = query.where(User.username.ilike(like) | User.display_name.ilike(like))
     if status:
         query = query.where(User.status == status)
-    rows = [public_user(db, x) for x in db.scalars(query).all()]
+    rows = [
+        public_user(db, x)
+        for x in db.scalars(query).all()
+        if is_user_visible_to_admin(db, auth, x)
+    ]
     if role:
         rows = [row for row in rows if role in row["roles"]]
     return rows
@@ -226,7 +231,37 @@ def users(
 def user_detail(
     user_id: str, db: DbSession, auth: AuthContext = Depends(require_permission("user.manage"))
 ) -> dict:
-    return public_user(db, _get_user(db, user_id))
+    user = _get_user(db, user_id)
+    if not is_user_visible_to_admin(db, auth, user):
+        raise PlatformError("RESOURCE_NOT_FOUND", "用户不存在", status_code=404)
+    return public_user(db, user)
+
+
+@router.put("/users/{user_id}/authorization")
+def update_user_authorization(
+    user_id: str,
+    payload: UserAuthorizationInput,
+    request: Request,
+    db: DbSession,
+    auth: AuthContext = Depends(require_permission("user.manage")),
+) -> dict:
+    view, changed = apply_user_authorization(
+        db,
+        auth=auth,
+        target_user_id=user_id,
+        expected_authz_revision=payload.expected_authz_revision,
+        role_codes=payload.role_codes,
+        overrides=[item.model_dump() for item in payload.overrides],
+        scope_mode=payload.scope_mode,
+        site_ids=payload.site_ids,
+        robot_ids=payload.robot_ids,
+        reason=payload.reason,
+        audit_meta=request_meta(request),
+    )
+    db.commit()
+    if changed:
+        release_user_leases(user_id, "PERMISSION_CHANGED")
+    return view
 
 
 @router.post("/users", status_code=201)
@@ -341,6 +376,16 @@ def _set_roles(
         raise PlatformError(
             "LAST_ADMIN_PROTECTED", "不能移除系统中最后一个有效管理员的管理员角色", status_code=409
         )
+    if (
+        user.status == "ACTIVE"
+        and "super_admin" in before
+        and "super_admin" not in wanted
+        and user.scope_mode == "GLOBAL"
+        and count_other_recoverable_super_admins(db, exclude_user_id=user.id) == 0
+    ):
+        raise PlatformError(
+            "LAST_ADMIN_PROTECTED", "不能移除系统中最后一个可恢复平台的有效超级管理员", status_code=409
+        )
     roles = db.scalars(select(Role).where(Role.code.in_(wanted))).all()
     db.execute(delete(user_roles).where(user_roles.c.user_id == user.id))
     for role_row in roles:
@@ -404,6 +449,15 @@ def set_user_status(
     ):
         raise PlatformError(
             "LAST_ADMIN_PROTECTED", "不能停用系统中最后一个有效管理员", status_code=409
+        )
+    if (
+        payload.status == "DISABLED"
+        and "super_admin" in user_roles_of(db, user.id)
+        and user.scope_mode == "GLOBAL"
+        and count_other_recoverable_super_admins(db, exclude_user_id=user.id) == 0
+    ):
+        raise PlatformError(
+            "LAST_ADMIN_PROTECTED", "不能停用系统中最后一个可恢复平台的有效超级管理员", status_code=409
         )
     user.status = payload.status
     if payload.status == "DISABLED":

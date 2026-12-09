@@ -26,12 +26,21 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.audit import write_audit
 from app.core.config import get_settings
-from app.core.dependencies import AuthContext, DbSession, request_meta, require_permission
+from app.core.dependencies import (
+    AuthContext,
+    DbSession,
+    recheck_authz_in_tx,
+    request_meta,
+    require_any_permission,
+    require_permission,
+)
 from app.core.errors import PlatformError
+from app.core.scope import allowed_site_ids, assert_robot_visible
 from app.db.models import (
     Asset,
     Map,
     MapVersion,
+    MappingSession,
     Robot,
     SceneCorridor,
     SceneDisplayLayer,
@@ -204,7 +213,15 @@ def scene_payload(db, version: MapVersion) -> dict[str, Any]:
     return {
         "scene_id": version.id,
         "map_id": version.map_id,
+        "site_id": map_row.site_id if map_row else None,
         "map_code": map_row.code if map_row else None,
+        "source_map_code": (
+            map_row.source_map_code
+            if map_row and map_row.source_map_code
+            else (map_row.code if map_row else None)
+        ),
+        "mapping_session_id": map_row.mapping_session_id if map_row else None,
+        "robot_id": map_row.robot_id if map_row else None,
         "version": version.version,
         "status": version.status,
         "storage_version": version.storage_version,
@@ -330,15 +347,23 @@ def _store_asset(
 async def import_nav_map(
     request: Request,
     db: DbSession,
-    auth: AuthContext = Depends(require_permission("map.edit")),
+    auth: AuthContext = Depends(require_any_permission("map.asset.upload", "map.edit")),
     site_id: str = Form(...),
     map_code: str = Form(..., pattern=CODE),
     version: str = Form(..., pattern=r"^[A-Za-z0-9_.-]{1,32}$"),
     yaml_file: UploadFile = File(...),
     image_file: UploadFile = File(...),
+    mapping_session_id: str | None = Form(default=None),
+    expected_session_revision: int | None = Form(default=None),
+    expected_context_revision: int | None = Form(default=None),
 ) -> dict:
     """YAML + PGM/PNG → new DRAFT scene (storage_version=2). Server-side validation is final."""
     settings = get_settings()
+    sites = allowed_site_ids(db, auth)
+    if sites is not None and site_id not in sites:
+        # Check if user has direct robot access via mapping_session_id; otherwise 404
+        if not mapping_session_id:
+            raise PlatformError("SITE_NOT_FOUND", "站点不存在", status_code=404)
     if db.get(Site, site_id) is None:
         raise PlatformError("SITE_NOT_FOUND", "站点不存在", status_code=404)
     yaml_bytes = await yaml_file.read(64 * 1024 + 1)
@@ -365,6 +390,9 @@ async def import_nav_map(
             yaml_file.filename or "map.yaml",
             yaml_bytes,
             written,
+            mapping_session_id=mapping_session_id,
+            expected_session_revision=expected_session_revision,
+            expected_context_revision=expected_context_revision,
         )
     except BaseException:
         # WEB-R1C: any failure before commit (duplicate version, DB error, write error) removes
@@ -389,25 +417,94 @@ def _import_tx(
     yaml_name,
     yaml_bytes,
     written: list[Path],
+    *,
+    mapping_session_id: str | None = None,
+    expected_session_revision: int | None = None,
+    expected_context_revision: int | None = None,
 ) -> dict:
-    # duplicate (site, map, version) is refused BEFORE anything is written
-    map_row = db.scalar(select(Map).where(Map.site_id == site_id, Map.code == map_code))
-    if map_row is not None and db.scalar(
-        select(MapVersion.id).where(MapVersion.map_id == map_row.id, MapVersion.version == version)
-    ):
-        raise PlatformError("SCENE_VERSION_EXISTS", "该地图版本号已存在", status_code=409)
-    if map_row is None:
-        # concurrent first imports of the same map race here: the loser re-reads the winner's
-        # row inside a savepoint instead of failing the whole request (found by R1C race test)
-        try:
-            with db.begin_nested():
-                map_row = Map(site_id=site_id, code=map_code, name=map_code)
-                db.add(map_row)
-                db.flush()
-        except IntegrityError:
-            map_row = db.scalar(select(Map).where(Map.site_id == site_id, Map.code == map_code))
-            if map_row is None:
-                raise
+    session_row: MappingSession | None = None
+    if mapping_session_id:
+        # R002 B1 (01 §2.1): Independent session map identity. NEVER reuse a legacy Map
+        # by (site_id, map_code). Lock order: Authz -> Robot -> MappingSession.
+        actor_ctx = recheck_authz_in_tx(db, auth)
+        session_row = db.get(MappingSession, mapping_session_id)
+        if not session_row:
+            raise PlatformError("RESOURCE_NOT_FOUND", "建图会话不存在", status_code=404)
+        robot_stmt = select(Robot).where(Robot.id == session_row.robot_id)
+        if db.get_bind().dialect.name == "postgresql":
+            robot_stmt = robot_stmt.with_for_update()
+        robot_row = db.scalar(robot_stmt)
+        if not robot_row:
+            raise PlatformError("RESOURCE_NOT_FOUND", "机器人不存在", status_code=404)
+        assert_robot_visible(db, actor_ctx, robot_row)
+
+        sess_stmt = select(MappingSession).where(MappingSession.id == mapping_session_id)
+        if db.get_bind().dialect.name == "postgresql":
+            sess_stmt = sess_stmt.with_for_update()
+        session_row = db.scalar(sess_stmt)
+        if not session_row:
+            raise PlatformError("RESOURCE_NOT_FOUND", "建图会话不存在", status_code=404)
+        if session_row.site_id != site_id:
+            raise PlatformError("SESSION_SITE_MISMATCH", "站点与建图会话归属不一致", status_code=409)
+        if session_row.status in ("REJECTED", "ABORTED", "CLOSED"):
+            raise PlatformError("SESSION_TERMINAL", "已终态建图会话拒绝导入地图", status_code=409)
+        if robot_row.current_mapping_session_id != session_row.id:
+            raise PlatformError("SESSION_NOT_CURRENT", "建图会话已非当前活动会话", status_code=409)
+        if (
+            expected_session_revision is not None
+            and int(session_row.session_revision or 1) != expected_session_revision
+        ):
+            raise PlatformError("SESSION_REVISION_CONFLICT", "建图会话版本冲突", status_code=409)
+        if (
+            expected_context_revision is not None
+            and int(robot_row.context_revision or 0) != expected_context_revision
+        ):
+            raise PlatformError("CONTEXT_REVISION_CONFLICT", "车辆上下文版本冲突", status_code=409)
+
+        internal_code = f"m-{session_row.id.replace('-', '')}"
+        map_row = db.scalar(select(Map).where(Map.mapping_session_id == session_row.id))
+        if map_row is not None and db.scalar(
+            select(MapVersion.id).where(MapVersion.map_id == map_row.id, MapVersion.version == version)
+        ):
+            raise PlatformError("SCENE_VERSION_EXISTS", "该地图版本号已存在", status_code=409)
+        if map_row is None:
+            map_row = Map(
+                site_id=site_id,
+                code=internal_code,
+                name=map_code,
+                source_map_code=map_code,
+                mapping_session_id=session_row.id,
+                robot_id=session_row.robot_id,
+            )
+            db.add(map_row)
+            db.flush()
+        if session_row.status in ("CAPTURING", "SEALED", "UPLOADING"):
+            session_row.status = "INGESTED"
+            session_row.session_revision = int(session_row.session_revision or 1) + 1
+    else:
+        # Legacy compatibility mode (preserved for existing non-session callers)
+        map_row = db.scalar(select(Map).where(Map.site_id == site_id, Map.code == map_code))
+        if map_row is not None and db.scalar(
+            select(MapVersion.id).where(MapVersion.map_id == map_row.id, MapVersion.version == version)
+        ):
+            raise PlatformError("SCENE_VERSION_EXISTS", "该地图版本号已存在", status_code=409)
+        if map_row is None:
+            # concurrent first imports of the same map race here: the loser re-reads the winner's
+            # row inside a savepoint instead of failing the whole request (found by R1C race test)
+            try:
+                with db.begin_nested():
+                    map_row = Map(
+                        site_id=site_id,
+                        code=map_code,
+                        name=map_code,
+                        source_map_code=map_code,
+                    )
+                    db.add(map_row)
+                    db.flush()
+            except IntegrityError:
+                map_row = db.scalar(select(Map).where(Map.site_id == site_id, Map.code == map_code))
+                if map_row is None:
+                    raise
     image_asset = _store_asset(db, auth, image_name, image_bytes, f"image/x-{raster.fmt}", written)
     yaml_asset = _store_asset(db, auth, yaml_name, yaml_bytes, "text/yaml", written)
     row = MapVersion(

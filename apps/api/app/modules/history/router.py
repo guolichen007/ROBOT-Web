@@ -115,7 +115,7 @@ def task_rows(
 ) -> list[dict[str, Any]]:
     _require(auth, "robot.read")
     query = select(Task).order_by(Task.created_at.desc())
-    visible = scoped_robot_ids(db, auth.permissions)
+    visible = scoped_robot_ids(db, auth)
     if visible is not None:
         query = query.where(Task.robot_id.in_(visible or {""}))
     if robot_id:
@@ -152,7 +152,7 @@ def plan_preview_rows(
         .join(PatrolPlan, PatrolPlan.id == PatrolSchedule.patrol_plan_id)
         .order_by(PatrolScheduleOccurrence.created_at.desc())
     )
-    visible = scoped_robot_ids(db, auth.permissions)
+    visible = scoped_robot_ids(db, auth)
     if visible is not None:
         query = query.where(PatrolPlan.robot_id.in_(visible or {""}))
     if robot_id:
@@ -191,7 +191,7 @@ def alarm_rows(
 ) -> list[dict[str, Any]]:
     _require(auth, "alarm.read")
     query = select(FireEvent).order_by(FireEvent.last_seen_at.desc())
-    clause = alarm_scope_clause(db, auth.permissions)
+    clause = alarm_scope_clause(db, auth)
     if clause is not None:
         query = query.where(clause)
     if robot_id:
@@ -215,7 +215,7 @@ def audit_scope_filters(db, auth: AuthContext) -> list:
     """P1-02 审计范围：持 settings.manage 的管理员看全部；其他 audit.read 账号只看
     (a) 本站点车辆关联的记录，(b) 自己本人的操作记录。
     robot_id 为空的全局人员 / 认证 / 导出审计（他人的 USER_* / AUTH_* 等）不再放行。"""
-    visible = scoped_robot_ids(db, auth.permissions)
+    visible = scoped_robot_ids(db, auth)
     if visible is None:
         return []
     return [AuditLog.robot_id.in_(visible or {""}) | (AuditLog.user_id == auth.user.id)]
@@ -293,7 +293,7 @@ def plan_previews(
 def commands(db: DbSession, auth: CurrentAuth, limit: int = 1000) -> list[dict]:
     _require(auth, "robot.read")
     query = select(Command).order_by(Command.issued_at.desc()).limit(min(limit, EXPORT_MAX_ROWS))
-    visible = scoped_robot_ids(db, auth.permissions)
+    visible = scoped_robot_ids(db, auth)
     if visible is not None:
         query = query.where(Command.robot_id.in_(visible or {""}))
     return [serialize_model(x) for x in db.scalars(query).all()]

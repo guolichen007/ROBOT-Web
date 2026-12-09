@@ -59,7 +59,8 @@ class WsScope:
 
 def session_identity_valid(user_id: str, token_version: int) -> tuple[bool, WsScope | None]:
     """复核账号仍 ACTIVE、未改密码/权限；返回最新权限范围。"""
-    from app.core.dependencies import load_permissions
+    from app.core.dependencies import build_auth_context
+    from app.core.scope import scoped_robot_ids
 
     with SessionLocal() as db:
         user = db.get(User, user_id)
@@ -70,25 +71,31 @@ def session_identity_valid(user_id: str, token_version: int) -> tuple[bool, WsSc
             or user.must_change_password
         ):
             return False, None
-        permissions = load_permissions(db, user.id)
-        if "robot.read" not in permissions and "alarm.read" not in permissions:
+        ctx = build_auth_context(db, user)
+        if "robot.read" not in ctx.permissions and "alarm.read" not in ctx.permissions:
             return False, None
-        try:
-            sites = allowed_site_ids(db, permissions)
-        except PlatformError:
-            return False, None  # 运营站点配置错误：普通账号实时连接 fail-closed
-        if sites is None:
+        if ctx.scope_mode == "GLOBAL":
             return True, WsScope(None, None)
-        robots = db.execute(
-            select(Robot.id, Robot.vehicle_id).where(Robot.site_id.in_(sites))
-        ).all()
-        slot_ids = set(
-            db.scalars(
-                select(ParkingSlot.id)
-                .join(MapVersion, MapVersion.id == ParkingSlot.map_version_id)
-                .join(Map, Map.id == MapVersion.map_id)
-                .where(Map.site_id.in_(sites))
+        visible_robots = scoped_robot_ids(db, ctx) or set()
+        robots = (
+            db.execute(
+                select(Robot.id, Robot.vehicle_id).where(Robot.id.in_(visible_robots))
             ).all()
+            if visible_robots
+            else []
+        )
+        sites = allowed_site_ids(db, ctx) or set()
+        slot_ids = (
+            set(
+                db.scalars(
+                    select(ParkingSlot.id)
+                    .join(MapVersion, MapVersion.id == ParkingSlot.map_version_id)
+                    .join(Map, Map.id == MapVersion.map_id)
+                    .where(Map.site_id.in_(sites))
+                ).all()
+            )
+            if sites
+            else set()
         )
         scope = WsScope({row.id for row in robots}, slot_ids)
         scope.vehicle_ids = {row.vehicle_id for row in robots}

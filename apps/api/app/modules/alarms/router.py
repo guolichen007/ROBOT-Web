@@ -56,7 +56,7 @@ ACTIVE_ALARM_STATES = {"NEW", "ACKNOWLEDGED", "CONFIRMED", "DISPATCHED", "IN_PRO
 
 def get_visible_alarm(db, auth: AuthContext, alarm_id: str) -> FireEvent:
     row = db.get(FireEvent, alarm_id)
-    if not row or not alarm_visible(db, auth.permissions, row):
+    if not row or not alarm_visible(db, auth, row):
         raise HTTPException(404, "火情不存在")
     return row
 
@@ -90,7 +90,7 @@ def list_alarms(
     limit: int = 300,
 ) -> list[dict]:
     query = select(FireEvent).order_by(FireEvent.last_seen_at.desc()).limit(min(limit, 1000))
-    clause = alarm_scope_clause(db, auth.permissions)
+    clause = alarm_scope_clause(db, auth)
     if clause is not None:
         query = query.where(clause)
     if state:
@@ -263,7 +263,7 @@ def manual_alarm(
     if cached:
         return cached.response_json
     slot = db.get(ParkingSlot, payload.parking_slot_id)
-    sites = allowed_site_ids(db, auth.permissions)
+    sites = allowed_site_ids(db, auth)
     if not slot or (sites is not None and slot_site_id(db, slot.id) not in sites):
         raise HTTPException(404, "车位不存在")
     version = db.get(MapVersion, slot.map_version_id)

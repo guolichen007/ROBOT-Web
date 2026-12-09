@@ -717,7 +717,7 @@ def list_patrol_plans(
 ) -> list[dict]:
     rows = []
     query = select(PatrolPlan).order_by(PatrolPlan.code)
-    visible = scoped_robot_ids(db, auth.permissions)
+    visible = scoped_robot_ids(db, auth)
     if visible is not None:
         query = query.where(PatrolPlan.robot_id.in_(visible or {""}))
     for plan in db.scalars(query).all():
@@ -799,7 +799,7 @@ def create_schedule(
     if not plan:
         raise PlatformError("RESOURCE_NOT_FOUND", "巡检计划不存在", status_code=404)
     owner = db.get(Robot, plan.robot_id)
-    if not owner or not robot_visible(db, auth.permissions, owner):
+    if not owner or not robot_visible(db, auth, owner):
         raise PlatformError("RESOURCE_NOT_FOUND", "巡检计划不存在", status_code=404)
     if plan.execution_mode == "PREVIEW_ONLY" and payload.enabled:
         raise PlatformError(
