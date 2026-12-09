@@ -119,6 +119,17 @@ def decode_media_ticket(token: str) -> dict:
     return payload
 
 
+def _camera_permission(camera_type: str | None) -> str:
+    cam = (camera_type or "").upper()
+    if "THERMAL" in cam or "IR" in cam:
+        return "media.thermal.read"
+    return "media.live.read"
+
+
+def _has_camera_permission(permissions: set[str], camera_type: str | None) -> bool:
+    return _camera_permission(camera_type) in permissions
+
+
 @router.get("/streams")
 def streams(
     db: DbSession,
@@ -136,7 +147,11 @@ def streams(
         if not robot or not robot_visible(db, auth, robot):
             raise PlatformError("RESOURCE_NOT_FOUND", "机器人不存在", status_code=404)
         query = query.where(StreamRegistry.robot_id == robot.id)
-    return [serialize_model(x) for x in db.scalars(query).all()]
+    return [
+        serialize_model(x)
+        for x in db.scalars(query).all()
+        if _has_camera_permission(auth.permissions, x.camera_type)
+    ]
 
 
 @router.post("/tickets")
@@ -149,6 +164,14 @@ def media_ticket(
     owner = db.get(Robot, stream.robot_id) if stream else None
     if not stream or not owner or not robot_visible(db, auth, owner):
         raise PlatformError("RESOURCE_NOT_FOUND", "媒体流不存在", status_code=404)
+    needed = _camera_permission(stream.camera_type)
+    if needed not in auth.permissions:
+        raise PlatformError(
+            "PERMISSION_DENIED",
+            f"查看该类型视频需要 {needed} 权限",
+            status_code=403,
+            details={"permission": needed, "camera": stream.camera_type},
+        )
     token = encode_media_ticket(
         user_id=auth.user.id,
         robot_id=stream.robot_id,
@@ -198,6 +221,8 @@ def authorize_media(payload: MediaAuthRequest, db: DbSession) -> dict:
     owner = db.get(Robot, stream.robot_id)
     if not owner or not robot_visible(db, user_ctx, owner):
         raise PlatformError("PERMISSION_DENIED", "媒体流不在账号站点范围内", status_code=403)
+    if not _has_camera_permission(user_ctx.permissions, stream.camera_type):
+        raise PlatformError("PERMISSION_DENIED", "账号无权查看该类型视频", status_code=403)
     return {"authorized": True, "action": payload.action, "stream_id": stream.stream_id}
 
 

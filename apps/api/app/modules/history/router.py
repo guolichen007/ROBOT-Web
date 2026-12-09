@@ -11,7 +11,7 @@ from sqlalchemy import select
 
 from app.core.audit import write_audit
 from app.core.dependencies import AuthContext, CurrentAuth, DbSession, request_meta
-from app.core.scope import alarm_scope_clause, scoped_robot_ids
+from app.core.scope import alarm_scope_clause, scoped_robot_ids, task_scope_clause
 from app.core.serialization import serialize_model
 from app.db.models import (
     AuditLog,
@@ -115,9 +115,9 @@ def task_rows(
 ) -> list[dict[str, Any]]:
     _require(auth, "robot.read")
     query = select(Task).order_by(Task.created_at.desc())
-    visible = scoped_robot_ids(db, auth)
-    if visible is not None:
-        query = query.where(Task.robot_id.in_(visible or {""}))
+    clause = task_scope_clause(db, auth)
+    if clause is not None:
+        query = query.where(clause)
     if robot_id:
         query = query.where(Task.robot_id == find_robot(db, robot_id, auth).id)
     if status:

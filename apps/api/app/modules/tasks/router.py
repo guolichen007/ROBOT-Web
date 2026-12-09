@@ -18,7 +18,7 @@ from app.core.dependencies import (
 from app.core.errors import PlatformError
 from app.core.events import append_event, get_redis
 from app.core.idempotency import lookup, store
-from app.core.scope import scoped_robot_ids
+from app.core.scope import alarm_visible, scoped_robot_ids, task_scope_clause, task_visible
 from app.core.serialization import serialize_model
 from app.core.vehicle_mode import assert_legacy_task_allowed
 from app.db.models import (
@@ -119,6 +119,23 @@ def target_snapshot(
     return slot, version, pose, trajectory.path_json if trajectory else None
 
 
+RESERVED_TASK_PARAM_KEYS = frozenset(
+    {
+        "task_id",
+        "task_code",
+        "target_pose",
+        "map_id",
+        "map_version",
+        "semantic_revision",
+        "trajectory",
+        "robot_id",
+        "site_id",
+        "fire_event_id",
+        "mapping_session_id",
+    }
+)
+
+
 def create_task(
     *,
     task_type: str,
@@ -129,12 +146,13 @@ def create_task(
     db,
     auth: AuthContext,
 ) -> dict:
+    # R002 B2: Authorize robot visibility FIRST, BEFORE any idempotency replay!
+    robot = find_robot(db, payload.robot_id, auth)
     endpoint = f"/tasks/{task_type.lower()}"
     body = payload.model_dump()
     cached = lookup(db, actor_id=auth.user.id, endpoint=endpoint, key=key, payload=body)
     if cached:
         return cached.response_json
-    robot = find_robot(db, payload.robot_id, auth)
     assert_legacy_task_allowed(robot)  # WEB-R4 P0-01
     if task_type == "EXTINGUISH":
         mode = payload.parameters.get("extinguish_mode")
@@ -144,7 +162,20 @@ def create_task(
                 "灭火任务必须明确选择处理方式",
                 details={"allowed": list(EXTINGUISH_MODES)},
             )
+    if payload.fire_event_id:
+        fire = db.get(FireEvent, payload.fire_event_id)
+        if not fire or not alarm_visible(db, auth, fire):
+            raise HTTPException(404, "火情不存在")
+        if fire.robot_id and fire.robot_id != robot.id:
+            raise PlatformError(
+                "FIRE_EVENT_ROBOT_MISMATCH",
+                "火情不属于当前目标车辆，禁止跨车接替",
+                status_code=409,
+            )
     slot, version, pose, trajectory = target_snapshot(db, robot, payload, task_type)
+    safe_client_params = {
+        k: v for k, v in (payload.parameters or {}).items() if k not in RESERVED_TASK_PARAM_KEYS
+    }
     row = Task(
         task_code=task_code(),
         robot_id=robot.id,
@@ -159,8 +190,11 @@ def create_task(
         map_version_snapshot=version.version,
         semantic_revision_snapshot=version.semantic_revision,
         trajectory_snapshot_json=trajectory,
-        parameters_json=payload.parameters,
+        parameters_json=safe_client_params,
         created_by=auth.user.id,
+        site_id_snapshot=robot.site_id,
+        mapping_session_id_snapshot=robot.current_mapping_session_id,
+        attribution_state="FROZEN",
     )
     db.add(row)
     db.flush()
@@ -172,6 +206,7 @@ def create_task(
         cmd=task_type.lower(),
         task_id=row.id,
         params={
+            **safe_client_params,
             "task_id": row.id,
             "task_code": row.task_code,
             "target_pose": pose,
@@ -179,7 +214,6 @@ def create_task(
             "map_version": version.version,
             "semantic_revision": version.semantic_revision,
             "trajectory": trajectory,
-            **payload.parameters,
         },
         priority=70 if task_type == "EXTINGUISH" else 50,
     )
@@ -231,9 +265,9 @@ def list_tasks(
     end: datetime | None = None,
 ) -> list[dict]:
     query = select(Task).order_by(Task.created_at.desc()).limit(min(limit, 1000))
-    visible = scoped_robot_ids(db, auth)
-    if visible is not None:
-        query = query.where(Task.robot_id.in_(visible or {""}))
+    clause = task_scope_clause(db, auth)
+    if clause is not None:
+        query = query.where(clause)
     if robot_id:
         query = query.where(Task.robot_id == find_robot(db, robot_id, auth).id)
     if status:
@@ -299,8 +333,7 @@ def task_detail(
     auth: AuthContext = Depends(require_permission("robot.read")),
 ) -> dict:
     row = db.get(Task, task_id)
-    visible = scoped_robot_ids(db, auth)
-    if not row or (visible is not None and row.robot_id not in visible):
+    if not row or not task_visible(db, auth, row):
         raise HTTPException(404, "任务不存在")
     result = task_view(db, row)
     result["events"] = [
@@ -605,8 +638,7 @@ def cancel_task(
     if cached:
         return cached.response_json
     row = db.get(Task, task_id)
-    visible = scoped_robot_ids(db, auth)
-    if not row or (visible is not None and row.robot_id not in visible):
+    if not row or not task_visible(db, auth, row):
         raise HTTPException(404, "任务不存在")
     if row.status in {"SUCCEEDED", "FAILED", "CANCELLED"}:
         raise HTTPException(409, "任务已处于终态")

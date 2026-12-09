@@ -572,30 +572,63 @@ def monitor_snapshot(
     tasks = db.scalars(task_query).all()
 
     def version_rows(model):
-        if not version_id:
+        if not version_id or "map.read" not in auth.permissions:
             return []
         return [
             serialize_model(x)
             for x in db.scalars(select(model).where(model.map_version_id == version_id)).all()
         ]
 
+    # R002 B2 (AUTH-31): prune response fields strictly by functional permissions
+    can_map = "map.read" in auth.permissions
+    can_alarm = "alarm.read" in auth.permissions
+    can_task = "task.read" in auth.permissions
+    can_loc = "robot.location.read" in auth.permissions
+    can_tel = "robot.telemetry.read" in auth.permissions
+    can_live = "media.live.read" in auth.permissions
+    can_thermal = "media.thermal.read" in auth.permissions
+
+    from app.modules.scenes.mapping_sessions import build_vehicle_context
+
+    for robot, state in zip(robots, latest, strict=False):
+        state["vehicle_context"] = build_vehicle_context(db, robot)
+        if not can_loc:
+            for k in ("x", "y", "theta", "pose", "localization_status"):
+                state.pop(k, None)
+        if not can_tel:
+            state["data_channels"] = {}
+            state["preview_alarms"] = []
+            state.pop("battery", None)
+        if not (can_live or can_thermal):
+            state["media"] = []
+
+    raw_streams = db.scalars(stream_query).all()
+    filtered_streams = []
+    for st in raw_streams:
+        cam = (st.camera_type or "").upper()
+        if "THERMAL" in cam or "IR" in cam:
+            if can_thermal:
+                filtered_streams.append(serialize_model(st))
+        elif can_live:
+            filtered_streams.append(serialize_model(st))
+
     return {
         "snapshot_watermark": current_watermark(),
         "site": serialize_model(site) if site else None,
-        "map": serialize_model(map_row) if map_row else None,
-        "map_version": serialize_model(version) if version else None,
+        "map": serialize_model(map_row) if (map_row and can_map) else None,
+        "map_version": serialize_model(version) if (version and can_map) else None,
         "parking_slots": version_rows(ParkingSlot),
         "inspection_points": version_rows(InspectionPoint),
         "extinguish_points": version_rows(ExtinguishPoint),
         "trajectories": version_rows(Trajectory),
         "navigation_presets": version_rows(NavigationPreset),
         "robots": latest,
-        "alarms": [serialize_model(x) for x in alarms],
-        "tasks": [serialize_model(x) for x in tasks],
-        "commands": [serialize_model(x) for x in db.scalars(command_query).all()],
+        "alarms": [serialize_model(x) for x in alarms] if can_alarm else [],
+        "tasks": [serialize_model(x) for x in tasks] if can_task else [],
+        "commands": [serialize_model(x) for x in db.scalars(command_query).all()] if can_task else [],
         "operation_context": build_operation_context(db, robots[0]) if robots else None,
         "operation_contexts": {
             robot.vehicle_id: build_operation_context(db, robot) for robot in robots
         },
-        "streams": [serialize_model(x) for x in db.scalars(stream_query).all()],
+        "streams": filtered_streams,
     }

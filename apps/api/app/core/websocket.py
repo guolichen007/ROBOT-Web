@@ -31,34 +31,92 @@ STREAM_BLOCK_MS = 1_000
 SESSION_RECHECK_SECONDS = 2.0
 
 
-class WsScope:
-    """单个 WS 连接的站点可见范围（None = 不限）。"""
+EXEMPT_CONTROL_EVENTS = frozenset({"heartbeat", "resync_required", "session_revoked"})
 
-    def __init__(self, robot_ids: set[str] | None, slot_ids: set[str] | None) -> None:
+# R002 B2 (AUTH-23..26): explicit event_type -> required functional permission registry.
+# Any unknown event_type is denied fail-closed.
+EVENT_REQUIRED_PERMISSION: dict[str, str] = {
+    "robot.pose": "robot.location.read",
+    "robot.location": "robot.location.read",
+    "location.updated": "robot.location.read",
+    "telemetry.updated": "robot.telemetry.read",
+    "robot.telemetry": "robot.telemetry.read",
+    "sensor.updated": "robot.telemetry.read",
+    "robot.status": "robot.read",
+    "robot.availability": "robot.read",
+    "robot.updated": "robot.read",
+    "alarm.created": "alarm.read",
+    "alarm.updated": "alarm.read",
+    "fire.alarm": "alarm.read",
+    "task.created": "task.read",
+    "task.updated": "task.read",
+    "command.ack": "task.read",
+    "scene.updated": "map.read",
+    "scene.published": "map.read",
+    "scene.loaded": "map.read",
+    "mapping_session.updated": "map.read",
+}
+
+
+class WsScope:
+    """单个 WS 连接的权威权限 + 数据范围过滤（GLOBAL 仍逐事件校验功能权限）。"""
+
+    def __init__(
+        self,
+        robot_ids: set[str] | None,
+        slot_ids: set[str] | None,
+        *,
+        permissions: set[str] | None = None,
+        robot_to_vehicle: dict[str, str] | None = None,
+    ) -> None:
         self.robot_ids = robot_ids
         self.slot_ids = slot_ids
-        self.vehicle_ids: set[str] = set()
+        self.permissions: set[str] = set(permissions or ())
+        self.robot_to_vehicle: dict[str, str] = dict(robot_to_vehicle or {})
+        self.vehicle_to_robot: dict[str, str] = {v: k for k, v in self.robot_to_vehicle.items()}
+        self.vehicle_ids: set[str] = set(self.robot_to_vehicle.values())
 
     def allows(self, event: dict) -> bool:
-        if self.robot_ids is None:
+        event_type = str(event.get("event_type") or "").strip()
+        if event_type in EXEMPT_CONTROL_EVENTS:
             return True
+        required_perm = EVENT_REQUIRED_PERMISSION.get(event_type)
+        if not required_perm:
+            return False  # AUTH-24: unknown event_type denied fail-closed
+        if required_perm not in self.permissions:
+            return False  # AUTH-23 & AUTH-25: functional permission checked even for GLOBAL
         data = event.get("data")
         if not isinstance(data, dict):
-            return True
+            return False
         robot_id = data.get("robot_id")
-        vehicle_id = data.get("vehicle_id")
-        if robot_id:
-            return robot_id in self.robot_ids or robot_id in self.vehicle_ids
-        if vehicle_id:
-            return vehicle_id in self.vehicle_ids
+        vehicle_id = data.get("vehicle_id") or data.get("robot_vehicle_id")
         slot_id = data.get("parking_slot_id")
+        if not robot_id and not vehicle_id and not slot_id:
+            return False  # AUTH-24: missing resource identity denied fail-closed
+        # Conflicting multi-ID check (AUTH-24)
+        if robot_id and vehicle_id and self.robot_to_vehicle:
+            expected_vid = self.robot_to_vehicle.get(str(robot_id))
+            if expected_vid is not None and expected_vid != str(vehicle_id):
+                return False
+            expected_rid = self.vehicle_to_robot.get(str(vehicle_id))
+            if expected_rid is not None and expected_rid != str(robot_id):
+                return False
+        if self.robot_ids is None:
+            return True
+        if robot_id:
+            if str(robot_id) not in self.robot_ids and str(robot_id) not in self.vehicle_ids:
+                return False
+        if vehicle_id:
+            if str(vehicle_id) not in self.vehicle_ids:
+                return False
         if slot_id and self.slot_ids is not None:
-            return slot_id in self.slot_ids
+            if str(slot_id) not in self.slot_ids:
+                return False
         return True
 
 
 def session_identity_valid(user_id: str, token_version: int) -> tuple[bool, WsScope | None]:
-    """复核账号仍 ACTIVE、未改密码/权限；返回最新权限范围。"""
+    """复核账号仍 ACTIVE、未改密码/权限；返回最新权限与资源范围。"""
     from app.core.dependencies import build_auth_context
     from app.core.scope import scoped_robot_ids
 
@@ -74,16 +132,14 @@ def session_identity_valid(user_id: str, token_version: int) -> tuple[bool, WsSc
         ctx = build_auth_context(db, user)
         if "robot.read" not in ctx.permissions and "alarm.read" not in ctx.permissions:
             return False, None
+        all_robots = db.execute(select(Robot.id, Robot.vehicle_id)).all()
+        all_r2v = {str(r.id): str(r.vehicle_id) for r in all_robots}
         if ctx.scope_mode == "GLOBAL":
-            return True, WsScope(None, None)
+            return True, WsScope(
+                None, None, permissions=ctx.permissions, robot_to_vehicle=all_r2v
+            )
         visible_robots = scoped_robot_ids(db, ctx) or set()
-        robots = (
-            db.execute(
-                select(Robot.id, Robot.vehicle_id).where(Robot.id.in_(visible_robots))
-            ).all()
-            if visible_robots
-            else []
-        )
+        r2v = {rid: all_r2v[rid] for rid in visible_robots if rid in all_r2v}
         sites = allowed_site_ids(db, ctx) or set()
         slot_ids = (
             set(
@@ -97,8 +153,12 @@ def session_identity_valid(user_id: str, token_version: int) -> tuple[bool, WsSc
             if sites
             else set()
         )
-        scope = WsScope({row.id for row in robots}, slot_ids)
-        scope.vehicle_ids = {row.vehicle_id for row in robots}
+        scope = WsScope(
+            set(r2v.keys()),
+            slot_ids,
+            permissions=ctx.permissions,
+            robot_to_vehicle=r2v,
+        )
         return True, scope
 
 
@@ -224,6 +284,18 @@ async def monitor_socket(websocket: WebSocket, ticket: str, after: str = "0-0") 
             if not rows:
                 await websocket.send_json({"event_type": "heartbeat", "stream_id": cursor})
                 continue
+            # R002 B2: recheck authz generation before flushing every batch
+            valid, refreshed = await asyncio.to_thread(
+                session_identity_valid, identity["user_id"], token_version
+            )
+            if not valid or refreshed is None:
+                await websocket.send_json(
+                    {"event_type": "session_revoked", "reason": "SESSION_INVALIDATED"}
+                )
+                await websocket.close(code=4401)
+                break
+            scope = refreshed
+            last_check = loop.time()
             for _, events in rows:
                 for stream_id, fields in events:
                     sid = str(stream_id)

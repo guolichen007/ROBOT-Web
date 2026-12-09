@@ -35,7 +35,7 @@ from app.core.dependencies import (
     require_permission,
 )
 from app.core.errors import PlatformError
-from app.core.scope import allowed_site_ids, assert_robot_visible
+from app.core.scope import allowed_site_ids, assert_robot_visible, map_visible
 from app.db.models import (
     Asset,
     Map,
@@ -551,20 +551,27 @@ def _import_tx(
     return scene_payload(db, row)
 
 
+def _assert_scene_visible(db, auth: AuthContext, version: MapVersion) -> MapVersion:
+    map_row = db.get(Map, version.map_id)
+    if not map_row or not map_visible(db, auth, map_row):
+        raise PlatformError("SCENE_NOT_FOUND", "场景不存在", status_code=404)
+    return version
+
+
 @router.get("/{scene_id}")
 def read_scene(
-    scene_id: str, db: DbSession, _: AuthContext = Depends(require_permission("map.read"))
+    scene_id: str, db: DbSession, auth: AuthContext = Depends(require_permission("map.read"))
 ) -> dict:
-    return scene_payload(db, _v2(db, scene_id))
+    return scene_payload(db, _assert_scene_visible(db, auth, _v2(db, scene_id)))
 
 
 @router.get("/{scene_id}/nav-image")
 def nav_image(
-    scene_id: str, db: DbSession, _: AuthContext = Depends(require_permission("map.read"))
+    scene_id: str, db: DbSession, auth: AuthContext = Depends(require_permission("map.read"))
 ):
     from fastapi.responses import FileResponse
 
-    version = _v2(db, scene_id)
+    version = _assert_scene_visible(db, auth, _v2(db, scene_id))
     asset = db.get(Asset, version.nav_image_asset_id) if version.nav_image_asset_id else None
     if asset is None:
         raise PlatformError("NAV_IMAGE_MISSING", "导航地图图像缺失", status_code=404)
@@ -715,17 +722,155 @@ def _write_children(db, scene_id: str, payload: SaveIn, taught: dict[str, str]) 
             )
 
 
+def _assert_scene_put_diff_authorized(db, auth: AuthContext, scene_id: str, payload: SaveIn) -> None:
+    """AUTH-29 & R6-04: Inside the CAS lock, compare existing vs target scene children by UID
+    and require matching fine-grained permission for every added/modified/deleted category."""
+    if "map.edit" in auth.permissions:
+        return  # Legacy full-edit compatibility permission
+
+    old_slots = {
+        s.slot_uid: (
+            s.code,
+            s.polygon_json,
+            round(float(s.center_x), 6),
+            round(float(s.center_y), 6),
+            round(float(s.center_yaw), 6),
+            bool(s.enabled),
+        )
+        for s in db.scalars(
+            select(SceneParkingSlot).where(SceneParkingSlot.map_version_id == scene_id)
+        ).all()
+    }
+    new_slots = {
+        s.slot_id: (
+            s.code,
+            [{"x": v.x, "y": v.y} for v in s.polygon],
+            round(float(s.center_x), 6),
+            round(float(s.center_y), 6),
+            round(float(s.center_yaw), 6),
+            bool(s.enabled),
+        )
+        for s in payload.parking_slots
+    }
+    if old_slots != new_slots and "map.edit.parking" not in auth.permissions:
+        raise PlatformError(
+            "PERMISSION_DENIED",
+            "修改或删除车位需要 map.edit.parking 权限",
+            status_code=403,
+            details={"permission": "map.edit.parking"},
+        )
+
+    old_points = {
+        p.point_uid: (
+            p.code,
+            p.kind,
+            round(float(p.x), 6),
+            round(float(p.y), 6),
+            round(float(p.yaw), 6),
+            p.xy_tolerance_m,
+            p.yaw_tolerance_rad,
+            p.slot_uid,
+        )
+        for p in db.scalars(
+            select(ScenePoint).where(ScenePoint.map_version_id == scene_id)
+        ).all()
+    }
+    new_points = {
+        p.point_id: (
+            p.code,
+            p.kind,
+            round(float(p.x), 6),
+            round(float(p.y), 6),
+            round(float(p.yaw), 6),
+            p.xy_tolerance_m,
+            p.yaw_tolerance_rad,
+            p.slot_id,
+        )
+        for p in payload.points
+    }
+    if old_points != new_points and "map.edit.points" not in auth.permissions:
+        raise PlatformError(
+            "PERMISSION_DENIED",
+            "修改或删除点位需要 map.edit.points 权限",
+            status_code=403,
+            details={"permission": "map.edit.points"},
+        )
+
+    old_route_pts: dict[str, list[tuple[str, str]]] = {}
+    for rp in db.scalars(
+        select(SceneRoutePoint)
+        .where(SceneRoutePoint.map_version_id == scene_id)
+        .order_by(SceneRoutePoint.route_uid, SceneRoutePoint.seq)
+    ).all():
+        old_route_pts.setdefault(rp.route_uid, []).append((rp.point_uid, rp.arrival))
+    old_route_corrs: dict[str, list[str]] = {}
+    for rc in db.scalars(
+        select(SceneRouteCorridor)
+        .where(SceneRouteCorridor.map_version_id == scene_id)
+        .order_by(SceneRouteCorridor.route_uid, SceneRouteCorridor.seq)
+    ).all():
+        old_route_corrs.setdefault(rc.route_uid, []).append(rc.corridor_uid)
+    old_routes = {
+        r.route_uid: (
+            r.code,
+            bool(r.closed),
+            old_route_pts.get(r.route_uid, []),
+            old_route_corrs.get(r.route_uid, []),
+        )
+        for r in db.scalars(
+            select(SceneRoute).where(SceneRoute.map_version_id == scene_id)
+        ).all()
+    }
+    new_routes = {
+        r.route_id: (
+            r.code,
+            bool(r.closed),
+            [(ref.point_id, ref.arrival) for ref in r.points],
+            list(r.corridor_ids),
+        )
+        for r in payload.routes
+    }
+    old_corridors = {
+        c.corridor_uid: (c.code, c.kind, c.centerline_json, round(float(c.width_m), 6))
+        for c in db.scalars(
+            select(SceneCorridor).where(SceneCorridor.map_version_id == scene_id)
+        ).all()
+    }
+    new_corridors = {
+        c.corridor_id: (
+            c.code,
+            c.kind,
+            [{"x": v.x, "y": v.y} for v in c.centerline],
+            round(float(c.width_m), 6),
+        )
+        for c in payload.corridors
+    }
+    if (old_routes != new_routes or old_corridors != new_corridors) and (
+        "map.edit.routes" not in auth.permissions
+    ):
+        raise PlatformError(
+            "PERMISSION_DENIED",
+            "修改或删除巡检路线/走廊需要 map.edit.routes 权限",
+            status_code=403,
+            details={"permission": "map.edit.routes"},
+        )
+
+
 @router.put("/{scene_id}")
 def save_scene(
     scene_id: str,
     payload: SaveIn,
     request: Request,
     db: DbSession,
-    auth: AuthContext = Depends(require_permission("map.edit")),
+    auth: AuthContext = Depends(
+        require_any_permission("map.edit", "map.edit.parking", "map.edit.points", "map.edit.routes")
+    ),
 ) -> dict:
     """Full draft save in ONE transaction, guarded by expected_revision (no silent overwrite)."""
-    _v2(db, scene_id)
+    version = _assert_scene_visible(db, auth, _v2(db, scene_id))
     _validate(payload)
+    # Lock draft version row and check UID-level diff authorization inside the same tx
+    _assert_scene_put_diff_authorized(db, auth, version.id, payload)
     taught: dict[str, str] = {
         uid: source
         for uid, source in db.execute(

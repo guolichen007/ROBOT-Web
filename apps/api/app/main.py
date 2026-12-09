@@ -155,7 +155,81 @@ for router in (
 
 asset_root = Path(settings.asset_root)
 asset_root.mkdir(parents=True, exist_ok=True)
-app.mount("/assets", StaticFiles(directory=asset_root), name="assets")
+
+
+@app.get("/assets/{object_name}")
+def download_authorized_asset(object_name: str, request: Request):
+    """R002 B2 (AUTH-30): Never serve raw assets unauthenticated. Requires asset.export
+    and an authoritative business reference (MapVersion/SceneDisplayLayer/PatrolReport)
+    inside the caller's authorized scope; shared physical blobs never share logical authz."""
+    from fastapi.responses import FileResponse
+    from sqlalchemy import or_, select
+
+    from app.core.dependencies import get_auth_context
+    from app.core.scope import map_visible, task_visible
+    from app.db.models import Asset, Map, MapVersion, PatrolReport, SceneDisplayLayer, Task
+    from app.db.session import SessionLocal
+
+    auth_header = request.headers.get("authorization", "")
+    if not auth_header.lower().startswith("bearer "):
+        raise PlatformError("AUTH_REQUIRED", "访问原始资产必须提供有效认证令牌", status_code=401)
+    token = auth_header.split(" ", 1)[1].strip()
+    with SessionLocal() as db:
+        auth = get_auth_context(request, token, db)
+        if "asset.export" not in auth.permissions:
+            raise PlatformError("PERMISSION_DENIED", "下载原始资产需要 asset.export 权限", status_code=403)
+        asset = db.scalar(select(Asset).where(Asset.object_name == object_name))
+        if not asset:
+            raise PlatformError("RESOURCE_NOT_FOUND", "资产不存在", status_code=404)
+        authorized = False
+        # Check MapVersion references
+        mvs = db.scalars(
+            select(MapVersion).where(
+                or_(
+                    MapVersion.background_asset_id == asset.id,
+                    MapVersion.nav_image_asset_id == asset.id,
+                    MapVersion.nav_yaml_asset_id == asset.id,
+                    MapVersion.scene_asset_id == asset.id,
+                )
+            )
+        ).all()
+        for mv in mvs:
+            m = db.get(Map, mv.map_id)
+            if m and map_visible(db, auth, m):
+                authorized = True
+                break
+        if not authorized:
+            layers = db.scalars(
+                select(SceneDisplayLayer).where(SceneDisplayLayer.asset_id == asset.id)
+            ).all()
+            for layer in layers:
+                mv = db.get(MapVersion, layer.map_version_id)
+                m = db.get(Map, mv.map_id) if mv else None
+                if m and map_visible(db, auth, m):
+                    authorized = True
+                    break
+        if not authorized:
+            reports = db.scalars(
+                select(PatrolReport).where(
+                    or_(
+                        PatrolReport.html_asset_id == asset.id,
+                        PatrolReport.pdf_asset_id == asset.id,
+                        PatrolReport.xlsx_asset_id == asset.id,
+                    )
+                )
+            ).all()
+            for rep in reports:
+                t = db.get(Task, rep.task_id)
+                if t and task_visible(db, auth, t):
+                    authorized = True
+                    break
+        if not authorized:
+            raise PlatformError("RESOURCE_NOT_FOUND", "资产不存在", status_code=404)
+        root = asset_root.resolve()
+        target = (root / asset.object_name).resolve()
+        if root not in target.parents or not target.exists():
+            raise PlatformError("RESOURCE_NOT_FOUND", "资产文件缺失", status_code=404)
+        return FileResponse(target, media_type=asset.mime_type or "application/octet-stream", filename=asset.original_filename)
 
 
 @app.websocket("/ws/v1/monitor")
