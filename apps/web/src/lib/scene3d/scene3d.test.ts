@@ -3,6 +3,7 @@ import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 import SceneViewport3D from '@/components/scene3d/SceneViewport3D.vue'
 import { parseGlbBinary } from '@/lib/scene3d/glb-loader'
+import { parsePcdBinaryToLod } from '@/lib/scene3d/pcd-loader'
 import {
   MAP_TO_GLTF_R,
   ROUND5_ORIGIN_XYZ,
@@ -14,7 +15,9 @@ import {
 } from '@/lib/scene3d/math'
 
 const FIXTURE_GLB =
+  process.env.R002_GLB_FIXTURE ||
   'C:\\Users\\13576\\.gemini\\antigravity\\brain\\528b91c3-64e8-466d-808e-1e1d84a73ac5\\scratch\\r002_pkg\\fixtures\\observed_scene_candidate.glb'
+const FIXTURE_PCD = process.env.R002_PCD_FIXTURE || ''
 
 describe('R002 B5 VIS-01..03 (R6-11..13, WEB-08, WEB-11, WEB-12)', () => {
   it('R6-11: Round5 world<->glTF coordinate transform & 361 yaw vectors have zero roundtrip drift', () => {
@@ -143,5 +146,45 @@ describe('R002 B5 VIS-01..03 (R6-11..13, WEB-08, WEB-11, WEB-12)', () => {
     }
     expect(wrapper.text()).toContain('Triangles: 10432')
     wrapper.unmount()
+  })
+
+  it('R3 GLB negative contract: rejects unsupported extensionsRequired and external URIs', () => {
+    const makeGlb = (jsonObj: object) => {
+      const jsonBytes = new TextEncoder().encode(JSON.stringify(jsonObj))
+      const pad = (4 - (jsonBytes.length % 4)) % 4
+      const jsonLen = jsonBytes.length + pad
+      const binLen = 4
+      const total = 12 + 8 + jsonLen + 8 + binLen
+      const buf = new ArrayBuffer(total)
+      const v = new DataView(buf)
+      v.setUint32(0, 0x46546c67, true)
+      v.setUint32(4, 2, true)
+      v.setUint32(8, total, true)
+      v.setUint32(12, jsonLen, true)
+      v.setUint32(16, 0x4e4f534a, true)
+      new Uint8Array(buf, 20, jsonBytes.length).set(jsonBytes)
+      for (let i = 0; i < pad; i++) new Uint8Array(buf)[20 + jsonBytes.length + i] = 0x20
+      const binOff = 20 + jsonLen
+      v.setUint32(binOff, binLen, true)
+      v.setUint32(binOff + 4, 0x004e4942, true)
+      return buf
+    }
+    expect(() =>
+      parseGlbBinary(makeGlb({ extensionsRequired: ['KHR_draco_mesh_compression'] })),
+    ).toThrow(/GLB_UNSUPPORTED_EXTENSION/)
+    expect(() =>
+      parseGlbBinary(makeGlb({ buffers: [{ uri: 'http://evil.example/a.bin', byteLength: 4 }] })),
+    ).toThrow(/GLB_EXTERNAL_URI_FORBIDDEN/)
+  })
+
+  it('R3 real outdoor_3d_loc.pcd binary parser & 0.5m voxel LOD', () => {
+    if (!FIXTURE_PCD || !fs.existsSync(FIXTURE_PCD)) return
+    const buf = fs.readFileSync(FIXTURE_PCD)
+    const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength)
+    const lod = parsePcdBinaryToLod(ab, { voxelSizeM: 0.5 })
+    expect(lod.rawPointCount).toBe(1108597)
+    expect(lod.validFiniteCount).toBeGreaterThan(1000000)
+    expect(lod.lodPointCount).toBeGreaterThan(5000)
+    expect(lod.lodPointCount).toBeLessThanOrEqual(250000)
   })
 })

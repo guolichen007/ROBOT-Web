@@ -33,8 +33,13 @@ const GLB_MAGIC = 0x46546c67 // 'glTF'
 const CHUNK_JSON = 0x4e4f534a // 'JSON'
 const CHUNK_BIN = 0x004e4942 // 'BIN\0'
 const MAX_GLB_BYTES = 50 * 1024 * 1024
+const MAX_GLB_VERTICES = 2_000_000
+const MAX_GLB_TRIANGLES = 2_000_000
 
 interface GltfJson {
+  extensionsRequired?: string[]
+  buffers?: Array<{ uri?: string; byteLength: number }>
+  images?: Array<{ uri?: string }>
   meshes?: Array<{
     name?: string
     primitives?: Array<{
@@ -96,6 +101,17 @@ export function parseGlbBinary(buffer: ArrayBuffer, forceDoubleSidedCandidates =
   if (!jsonChunk || binOffset < 0) {
     throw new Error('GLB_MISSING_CHUNKS')
   }
+  // R3 hardening (01 §3): reject unsupported required extensions (e.g. Draco/meshopt)
+  // and external URIs so untrusted/unsupported GLB fails closed to 2D rather than rendering fake geometry.
+  if (Array.isArray(jsonChunk.extensionsRequired) && jsonChunk.extensionsRequired.length > 0) {
+    throw new Error(`GLB_UNSUPPORTED_EXTENSION:${jsonChunk.extensionsRequired[0]}`)
+  }
+  if ((jsonChunk.buffers ?? []).some((b) => typeof b.uri === 'string' && b.uri.length > 0)) {
+    throw new Error('GLB_EXTERNAL_URI_FORBIDDEN')
+  }
+  if ((jsonChunk.images ?? []).some((img) => typeof img.uri === 'string' && img.uri.length > 0)) {
+    throw new Error('GLB_EXTERNAL_URI_FORBIDDEN')
+  }
 
   const accessors = jsonChunk.accessors ?? []
   const bufferViews = jsonChunk.bufferViews ?? []
@@ -120,6 +136,7 @@ export function parseGlbBinary(buffer: ArrayBuffer, forceDoubleSidedCandidates =
 
       const posBase = binOffset + (posBv.byteOffset ?? 0) + (posAcc.byteOffset ?? 0)
       const stride = posBv.byteStride ?? 12
+      if (posAcc.count > MAX_GLB_VERTICES) throw new Error('GLB_VERTEX_LIMIT_EXCEEDED')
       const positions = new Float32Array(posAcc.count * 3)
       const minB: [number, number, number] = [Infinity, Infinity, Infinity]
       const maxB: [number, number, number] = [-Infinity, -Infinity, -Infinity]
@@ -130,6 +147,9 @@ export function parseGlbBinary(buffer: ArrayBuffer, forceDoubleSidedCandidates =
         const x = view.getFloat32(pOff, true)
         const y = view.getFloat32(pOff + 4, true)
         const z = view.getFloat32(pOff + 8, true)
+        if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) {
+          throw new Error('GLB_NON_FINITE_VERTEX')
+        }
         positions[i * 3] = x
         positions[i * 3 + 1] = y
         positions[i * 3 + 2] = z
@@ -163,6 +183,9 @@ export function parseGlbBinary(buffer: ArrayBuffer, forceDoubleSidedCandidates =
         } else {
           throw new Error('GLB_UNSUPPORTED_INDEX_TYPE')
         }
+        for (let i = 0; i < idxAcc.count; i++) {
+          if (indices[i] >= posAcc.count) throw new Error('GLB_INDEX_OUT_OF_BOUNDS')
+        }
       } else {
         indices = new Uint32Array(posAcc.count)
         for (let i = 0; i < posAcc.count; i++) indices[i] = i
@@ -170,6 +193,7 @@ export function parseGlbBinary(buffer: ArrayBuffer, forceDoubleSidedCandidates =
 
       const triCount = Math.floor(indices.length / 3)
       totalTriangles += triCount
+      if (totalTriangles > MAX_GLB_TRIANGLES) throw new Error('GLB_TRIANGLE_LIMIT_EXCEEDED')
       for (let k = 0; k < 3; k++) {
         if (minB[k] < globalMin[k]) globalMin[k] = minB[k]
         if (maxB[k] > globalMax[k]) globalMax[k] = maxB[k]
