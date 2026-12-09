@@ -18,6 +18,7 @@ from app.core.dependencies import (
 from app.core.errors import PlatformError
 from app.core.events import append_event, get_redis, queue_redis_delete
 from app.core.idempotency import lookup, store
+from app.core.scope import scoped_robot_ids
 from app.core.serialization import serialize_model
 from app.core.vehicle_mode import assert_legacy_task_allowed
 from app.db.models import Command, Robot, RobotMotionProfile
@@ -31,6 +32,62 @@ from app.modules.commands.service import (
 from app.modules.robots.router import active_lease, end_lease, find_robot
 
 router = APIRouter(prefix="/api/v1", tags=["commands"])
+
+MANUAL_PUBLISH_LUA = """
+local lease_raw = redis.call('GET', KEYS[1])
+if not lease_raw then
+    return {'LEASE_MISSING', -1}
+end
+local lease = cjson.decode(lease_raw)
+if lease['lease_id'] ~= ARGV[1] or lease['control_session_id'] ~= ARGV[2] or lease['user_id'] ~= ARGV[3] then
+    return {'LEASE_MISMATCH', -1}
+end
+local seq = tonumber(ARGV[4])
+local ttl = tonumber(ARGV[5])
+local last_raw = redis.call('GET', KEYS[2])
+local last_seq = -1
+if last_raw then
+    last_seq = tonumber(last_raw)
+end
+if seq <= last_seq then
+    return {'OUT_OF_ORDER', last_seq}
+end
+redis.call('SETEX', KEYS[2], ttl, tostring(seq))
+redis.call('EXPIRE', KEYS[1], ttl)
+redis.call('PUBLISH', ARGV[6], ARGV[7])
+return {'OK', seq}
+"""
+
+
+def atomic_manual_publish(
+    redis,
+    *,
+    robot_id: str,
+    lease_id: str,
+    control_session_id: str,
+    user_id: str,
+    seq: int,
+    ttl_seconds: int,
+    channel: str,
+    payload_json: str,
+) -> tuple[str, int]:
+    """C08/C09: Single atomic Redis Lua check+seq-update+renew+publish.
+    Never resurrects a revoked lease and prevents concurrent out-of-order seq regression."""
+    res = redis.eval(
+        MANUAL_PUBLISH_LUA,
+        2,
+        f"manual:lease:{robot_id}",
+        f"manual:lastseq:{lease_id}",
+        lease_id,
+        control_session_id,
+        user_id,
+        str(seq),
+        str(ttl_seconds),
+        channel,
+        payload_json,
+    )
+    status_str = res[0].decode() if isinstance(res[0], bytes) else str(res[0])
+    return status_str, int(res[1])
 
 
 class ManualCommand(BaseModel):
@@ -80,9 +137,6 @@ def manual(
         raise PlatformError("MANUAL_LEASE_INVALID", "manual lease 无效或已过期")
     if lease["control_session_id"] != payload.control_session_id:
         raise PlatformError("MANUAL_LEASE_INVALID", "manual control session 不匹配")
-    last_seq = int(redis.get(f"manual:lastseq:{payload.lease_id}") or -1)
-    if payload.seq <= last_seq:
-        return {"accepted": False, "reason": "DUPLICATE_OR_OUT_OF_ORDER", "last_seq": last_seq}
     command = build_command_payload(
         robot=robot,
         operator_id=auth.user.id,
@@ -94,9 +148,21 @@ def manual(
         control_session_id=payload.control_session_id,
         seq=payload.seq,
     )
-    redis.setex(f"manual:lastseq:{payload.lease_id}", 30, payload.seq)
-    redis.expire(f"manual:lease:{robot.id}", get_settings().manual_lease_ttl_seconds)
-    redis.publish("firebot:manual_commands", json.dumps(command, ensure_ascii=False))
+    lua_status, lua_seq = atomic_manual_publish(
+        redis,
+        robot_id=robot.id,
+        lease_id=payload.lease_id,
+        control_session_id=payload.control_session_id,
+        user_id=auth.user.id,
+        seq=payload.seq,
+        ttl_seconds=get_settings().manual_lease_ttl_seconds,
+        channel="firebot:manual_commands",
+        payload_json=json.dumps(command, ensure_ascii=False),
+    )
+    if lua_status in ("LEASE_MISSING", "LEASE_MISMATCH"):
+        raise PlatformError("MANUAL_LEASE_INVALID", "manual lease 无效或已撤销")
+    if lua_status == "OUT_OF_ORDER":
+        return {"accepted": False, "reason": "DUPLICATE_OR_OUT_OF_ORDER", "last_seq": lua_seq}
     return {
         "accepted": True,
         "expires_at": command["expires_at"],
@@ -302,10 +368,16 @@ def return_dock(
 
 
 @router.get("/commands")
-def list_commands(db: DbSession, auth: CurrentAuth, limit: int = 200) -> list[dict]:
-    rows = db.scalars(
-        select(Command).order_by(Command.issued_at.desc()).limit(min(limit, 1000))
-    ).all()
+def list_commands(
+    db: DbSession,
+    auth: AuthContext = Depends(require_permission("task.read")),
+    limit: int = 200,
+) -> list[dict]:
+    query = select(Command).order_by(Command.issued_at.desc()).limit(min(limit, 1000))
+    visible = scoped_robot_ids(db, auth)
+    if visible is not None:
+        query = query.where(Command.robot_id.in_(visible or {""}))
+    rows = db.scalars(query).all()
     return [serialize_model(row) for row in rows]
 
 

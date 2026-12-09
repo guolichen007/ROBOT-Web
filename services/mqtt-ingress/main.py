@@ -1096,6 +1096,12 @@ def handle_capabilities(db, robot: Robot, msg: dict, received: datetime) -> None
     queue_event(db, "vehicle.capabilities", {"vehicle_id": robot.vehicle_id, **values})
 
 
+TERMINAL_COMMAND_STATUSES = frozenset(
+    {"SUCCEEDED", "FAILED", "CANCELLED", "ACK_REJECTED", "ACK_UNSUPPORTED", "EXPIRED"}
+)
+TERMINAL_TASK_STATUSES = frozenset({"SUCCEEDED", "FAILED", "CANCELLED"})
+
+
 def handle_ack(db, robot: Robot, msg: dict, received: datetime) -> None:
     command = db.scalar(
         select(Command).where(Command.command_id == msg["command_id"], Command.robot_id == robot.id)
@@ -1106,7 +1112,7 @@ def handle_ack(db, robot: Robot, msg: dict, received: datetime) -> None:
             extra={"vehicle_id": robot.vehicle_id, "command_id": msg["command_id"]},
         )
         return
-    if command.ack_at:
+    if command.ack_at or command.lifecycle_status in TERMINAL_COMMAND_STATUSES:
         return
     command.ack_at = received
     command.ack_status = msg["status"]
@@ -1135,6 +1141,27 @@ def handle_task_status(db, robot: Robot, msg: dict, received: datetime) -> None:
         "failed": "FAILED",
         "cancelled": "CANCELLED",
     }[msg["status"]]
+    # CTL-P1B (C24): Terminal irreversibility & event_revision monotonicity.
+    # Late or conflicting status after terminal is recorded as diagnostic event ONLY, never overwrites.
+    params_cur = dict(task.parameters_json or {})
+    incoming_rev = msg.get("event_revision")
+    last_rev = params_cur.get("last_event_revision")
+    if task.status in TERMINAL_TASK_STATUSES:
+        db.add(
+            TaskEvent(
+                task_id=task.id,
+                status=task.status,
+                phase=f"CONFLICT_IGNORED:{internal_status}",
+                progress=task.progress,
+                payload_json={"conflict": True, "ignored_msg": msg},
+            )
+        )
+        return
+    if incoming_rev is not None and last_rev is not None and int(incoming_rev) <= int(last_rev):
+        return
+    if incoming_rev is not None:
+        params_cur["last_event_revision"] = int(incoming_rev)
+        task.parameters_json = params_cur
     reported_completed = internal_status == "SUCCEEDED"
     verify_navigation = task.type == "NAVIGATE_TO_PRESET" and reported_completed
     if verify_navigation:
@@ -1242,14 +1269,24 @@ def handle_task_status(db, robot: Robot, msg: dict, received: datetime) -> None:
             command.terminal_at = received
     if task.fire_event_id:
         fire = db.get(FireEvent, task.fire_event_id)
-        if fire:
+        if fire and (not fire.robot_id or fire.robot_id == robot.id):
             if task.status in {"ACCEPTED", "EXECUTING"}:
                 fire.state = "IN_PROGRESS" if task.status == "EXECUTING" else "DISPATCHED"
             elif task.status == "SUCCEEDED":
-                fire.state = "RESOLVED"
-                fire.resolved_at = received
+                # R6-10 (01 §3 & §4): Task completion NEVER auto-resolves FireEvent!
+                # Independent sensor verification or authorized human alarm.resolve is required.
+                snap = dict(fire.sensor_snapshot_json or {})
+                snap["extinguish_task_succeeded"] = {
+                    "task_id": task.id,
+                    "observed_at": received.isoformat(),
+                    "requires_independent_verification": True,
+                }
+                fire.sensor_snapshot_json = snap
+                if fire.state not in {"RESOLVED", "CLOSED", "DISMISSED"}:
+                    fire.state = "IN_PROGRESS"
             elif task.status in {"FAILED", "CANCELLED"}:
-                fire.state = "CONFIRMED"
+                if fire.state not in {"RESOLVED", "CLOSED", "DISMISSED"}:
+                    fire.state = "CONFIRMED"
             queue_event(db, "alarm.updated", serialize_model(fire))
     queue_event(db, "task.updated", serialize_model(task))
 
