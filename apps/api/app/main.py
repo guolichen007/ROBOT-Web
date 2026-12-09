@@ -39,6 +39,7 @@ from app.modules.scene_plans.router import router as scene_plans_router
 from app.modules.scenes.console import router as scene_console_router
 from app.modules.scenes.mapping_sessions import router as mapping_sessions_router
 from app.modules.scenes.missions import router as scene_missions_router
+from app.modules.scenes.parking_rows import router as scene_parking_rows_router
 from app.modules.scenes.operation import router as scene_operation_router
 from app.modules.scenes.router import router as scenes_router
 from app.modules.scenes.versions import router as scene_versions_router
@@ -136,6 +137,7 @@ for router in (
     # WEB-R2: registered before the scene router so /scenes/console/... never hits /{scene_id}
     scene_console_router,
     scene_missions_router,
+    scene_parking_rows_router,
     scene_versions_router,
     scene_operation_router,
     scenes_router,

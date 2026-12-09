@@ -612,6 +612,35 @@ export class SceneEditor {
   }
 
   // ------------------------------------------------------------------ slots
+  private appliedRowOps = new Set<string>()
+
+  /**
+   * R002 B4 (PARK-06): Apply a pre-validated parking row batch in ONE atomic undo/redo step.
+   * Idempotent on operationId so retries never duplicate slots.
+   */
+  applyParkingRowBatch(slots: readonly ParkingSlot[], operationId?: string): string[] {
+    if (operationId && this.appliedRowOps.has(operationId)) {
+      return []
+    }
+    if (slots.length === 0) return []
+    const addedIds: string[] = []
+    this.mutate((s) => {
+      const existingCodes = new Set(s.parking_slots.map((x) => x.code))
+      for (const slot of slots) {
+        checkCode(slot.code)
+        if (existingCodes.has(slot.code)) {
+          throw new SceneEditError('DUPLICATE_SLOT_CODE', slot.code)
+        }
+        existingCodes.add(slot.code)
+        const clone = structuredClone(slot)
+        s.parking_slots.push(clone)
+        addedIds.push(clone.slot_id)
+      }
+    })
+    if (operationId) this.appliedRowOps.add(operationId)
+    return addedIds
+  }
+
   addSlot(code: string, polygon: XY[], center: Pose): string {
     checkCode(code)
     const poly = polygon.map((v) => {
