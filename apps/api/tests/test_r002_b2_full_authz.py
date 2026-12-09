@@ -231,7 +231,7 @@ def test_auth27_media_camera_permissions_and_must_change_password() -> None:
     )
     authz_mc = client.post(
         "/api/v1/media/authorize",
-        json={"action": "read", "path": rgb_sid, "token": mc_ticket},
+        json={"action": "read", "path": rgb_sid, "protocol": "webrtc", "id": str(uuid4()), "token": mc_ticket},
     )
     assert authz_mc.status_code == 403
 

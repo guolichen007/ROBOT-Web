@@ -1366,6 +1366,43 @@ class StreamRegistry(Base):
     last_frame_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class MediaReadSession(Base):
+    """R002 R2 (MediaMTX v1.18.2): Durable per-session read registry bound to callback `id` UUID.
+
+    Never stores raw JWT tickets; stores `ticket_jti` + `authz_revision` for deterministic
+    per-session revocation via POST /v3/webrtcsessions/kick/{id}.
+    """
+
+    __tablename__ = "media_read_sessions"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_str)
+    media_instance_id: Mapped[str] = mapped_column(String(64), default="default", index=True)
+    session_id: Mapped[str] = mapped_column(String(64), index=True)
+    protocol: Mapped[str] = mapped_column(String(24), default="webrtc")
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    authz_revision: Mapped[int] = mapped_column(Integer, default=0)
+    robot_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("robots.id", ondelete="CASCADE"), index=True
+    )
+    stream_id: Mapped[str] = mapped_column(String(96), index=True)
+    camera: Mapped[str] = mapped_column(String(32))
+    ticket_jti: Mapped[str] = mapped_column(String(64))
+    state: Mapped[str] = mapped_column(String(24), default="ACTIVE", index=True)
+    reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    kick_attempts: Mapped[int] = mapped_column(Integer, default=0)
+    authorized_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    __table_args__ = (
+        UniqueConstraint("media_instance_id", "session_id", name="uq_media_read_instance_session"),
+        CheckConstraint(
+            "state IN ('PENDING','ACTIVE','REVOKE_PENDING','CLOSED','UNKNOWN')",
+            name="ck_media_read_sessions_state",
+        ),
+    )
+
+
 class AppSetting(Base):
     __tablename__ = "app_settings"
     key: Mapped[str] = mapped_column(String(128), primary_key=True)

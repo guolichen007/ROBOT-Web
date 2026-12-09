@@ -13,5 +13,6 @@
   "20261127_0012_scene_v21_publish_load.py": "700cc35cae83254ac12faba90f3b421749d7e2fafafab3935c9021a6acb45a0b",
   "20261127_0013_scene_display_console.py": "baf1e694d8f7e7bdd83d359bc1ed8565af70ba51fe7ef9d6ff3f0845bf799217",
   "20261203_0014_scene_patrol_plans.py": "fd7854f09aae0ac0243540453fbc8f7e279159a52ed341837141f7e6857a0635",
-  "20261209_0015_r002_authz_and_mapping_sessions.py": "8d8bf48475a26613c51f0db23bced96f9aaa88b094816c5ba8fc6f651ec0649b"
+  "20261209_0015_r002_authz_and_mapping_sessions.py": "8d8bf48475a26613c51f0db23bced96f9aaa88b094816c5ba8fc6f651ec0649b",
+  "20261209_0016_media_read_sessions.py": "f785afdbe67a4f0432bccb136d4368b82ead7852a811fd77dd8b7fee8d2a00f2"
 }

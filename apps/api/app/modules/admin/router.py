@@ -19,6 +19,7 @@ from app.core.idempotency import lookup, store
 from app.core.security import hash_password
 from app.core.serialization import serialize_model
 from app.core.websocket import release_user_leases
+from app.modules.media.session_manager import reconcile_media_sessions
 from app.modules.admin.authz_service import (
     apply_user_authorization,
     assert_can_manage_existing_user,
@@ -261,6 +262,8 @@ def update_user_authorization(
     db.commit()
     if changed:
         release_user_leases(user_id, "PERMISSION_CHANGED")
+        reconcile_media_sessions(db, user_id=user_id)
+        db.commit()
     return view
 
 
@@ -406,6 +409,8 @@ def _set_roles(
     db.commit()
     if changed:
         release_user_leases(user.id, "PERMISSION_CHANGED")
+        reconcile_media_sessions(db, user_id=user.id)
+        db.commit()
     return {"user_id": user.id, "roles": sorted(wanted), "sessions_revoked": changed}
 
 
@@ -483,6 +488,8 @@ def set_user_status(
     release_user_leases(
         user.id, "USER_DISABLED" if payload.status == "DISABLED" else "USER_ENABLED"
     )
+    reconcile_media_sessions(db, user_id=user.id)
+    db.commit()
     return public_user(db, user)
 
 
@@ -516,6 +523,8 @@ def reset_password(
     )
     db.commit()
     release_user_leases(user.id, "PASSWORD_RESET")
+    reconcile_media_sessions(db, user_id=user.id)
+    db.commit()
     return {"user_id": user.id, "must_change_password": True, "sessions_revoked": True}
 
 

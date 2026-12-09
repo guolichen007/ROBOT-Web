@@ -22,6 +22,11 @@ from app.core.errors import PlatformError
 from app.core.scope import robot_visible, scoped_robot_ids
 from app.core.serialization import serialize_model
 from app.db.models import Robot, StreamRegistry, User
+from app.modules.media.session_manager import (
+    default_media_instance_id,
+    reconcile_media_sessions,
+    register_read_session,
+)
 
 router = APIRouter(prefix="/api/v1/media", tags=["media"])
 logger = logging.getLogger("media-auth")
@@ -223,7 +228,27 @@ def authorize_media(payload: MediaAuthRequest, db: DbSession) -> dict:
         raise PlatformError("PERMISSION_DENIED", "媒体流不在账号站点范围内", status_code=403)
     if not _has_camera_permission(user_ctx.permissions, stream.camera_type):
         raise PlatformError("PERMISSION_DENIED", "账号无权查看该类型视频", status_code=403)
-    return {"authorized": True, "action": payload.action, "stream_id": stream.stream_id}
+    # R002 R2 (MediaMTX v1.18.2): Persist MediaReadSession bound to real callback UUID `id`
+    # and protocol=='webrtc' BEFORE returning 2xx. Never stores raw JWT token.
+    session_row = register_read_session(
+        db,
+        media_instance_id=default_media_instance_id(),
+        session_id=payload.id,
+        protocol=payload.protocol,
+        user_id=user.id,
+        authz_revision=int(user.token_version or 0),
+        robot_id=stream.robot_id,
+        stream_id=stream.stream_id,
+        camera=stream.camera_type,
+        ticket_jti=str(claims.get("jti") or ""),
+    )
+    db.commit()
+    return {
+        "authorized": True,
+        "action": payload.action,
+        "stream_id": stream.stream_id,
+        "session_id": session_row.session_id,
+    }
 
 
 def _deny_publish(stream_id: str, reason: str, status_code: int = 401) -> PlatformError:
