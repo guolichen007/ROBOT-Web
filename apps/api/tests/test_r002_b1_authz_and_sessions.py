@@ -485,21 +485,29 @@ def test_map16_to_map20_d01_d02_d04_d05_r6_01_02_mapping_sessions_and_map_identi
     assert replay.json()["is_current"] is True
     assert replay.json()["session_id"] == s1_id
 
-    # Seal S1 and import map with user map_code="garage_main"
+    # Seal S1 with real manifest hashes of PGM/YAML bytes and import map with user map_code="garage_main"
+    import hashlib
+
+    yaml_bytes, pgm_bytes = _tiny_pgm_and_yaml()
+    real_img_sha = hashlib.sha256(pgm_bytes).hexdigest()
+    real_yaml_sha = hashlib.sha256(yaml_bytes).hexdigest()
     seal1 = client.post(
         f"/api/v1/robots/{vehicle_id}/mapping-sessions/{s1_id}/seal",
         headers=headers,
         json={
             "expected_session_revision": 1,
             "expected_context_revision": rev1,
-            "manifest_sha256": "a" * 64,
-            "manifest": {"roles": ["pgm", "yaml"]},
+            "manifest_sha256": hashlib.sha256(f"{real_img_sha}:{real_yaml_sha}".encode()).hexdigest(),
+            "manifest": {
+                "roles": ["pgm", "yaml"],
+                "nav_image_sha256": real_img_sha,
+                "nav_yaml_sha256": real_yaml_sha,
+            },
         },
     )
     assert seal1.status_code == 200, seal1.text
     s1_rev_after_seal = seal1.json()["session_revision"]
 
-    yaml_bytes, pgm_bytes = _tiny_pgm_and_yaml()
     imp1 = client.post(
         "/api/v1/scenes/import",
         headers=headers,
@@ -605,8 +613,25 @@ def test_map16_to_map20_d01_d02_d04_d05_r6_01_02_mapping_sessions_and_map_identi
         r_check = db.get(Robot, robot_id)
         assert r_check.current_mapping_session_id == s2_id
 
-    # MAP-20, D01, D02: Import IDENTICAL PGM/YAML bytes with SAME map_code="garage_main" into S2 ->
+    # MAP-20, D01, D02: Seal S2 first, then import IDENTICAL PGM/YAML bytes with SAME map_code="garage_main" ->
     # MUST create a brand-new Map.id and brand-new internal Map.code (m-<s2_hex>)!
+    seal2 = client.post(
+        f"/api/v1/robots/{vehicle_id}/mapping-sessions/{s2_id}/seal",
+        headers=headers,
+        json={
+            "expected_session_revision": 1,
+            "expected_context_revision": rev2,
+            "manifest_sha256": hashlib.sha256(f"{real_img_sha}:{real_yaml_sha}".encode()).hexdigest(),
+            "manifest": {
+                "roles": ["pgm", "yaml"],
+                "nav_image_sha256": real_img_sha,
+                "nav_yaml_sha256": real_yaml_sha,
+            },
+        },
+    )
+    assert seal2.status_code == 200, seal2.text
+    s2_rev_after_seal = seal2.json()["session_revision"]
+
     imp2 = client.post(
         "/api/v1/scenes/import",
         headers=headers,
@@ -615,7 +640,7 @@ def test_map16_to_map20_d01_d02_d04_d05_r6_01_02_mapping_sessions_and_map_identi
             "map_code": "garage_main",
             "version": "1",
             "mapping_session_id": s2_id,
-            "expected_session_revision": "1",
+            "expected_session_revision": str(s2_rev_after_seal),
             "expected_context_revision": str(rev2),
         },
         files={

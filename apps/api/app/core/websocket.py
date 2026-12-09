@@ -33,33 +33,75 @@ SESSION_RECHECK_SECONDS = 2.0
 
 EXEMPT_CONTROL_EVENTS = frozenset({"heartbeat", "resync_required", "session_revoked"})
 
-# R002 B2 (AUTH-23..26): explicit event_type -> required functional permission registry.
-# Any unknown event_type is denied fail-closed.
+# R002 B2 + RC1-FIX Q01 (AUTH-23..26): explicit event_type -> required functional permission registry.
+# Exhaustively aligned with all real producers in services/mqtt-ingress, services/vehicle_agent_ingress,
+# and apps/api/app/modules/*. Any unknown event_type is denied fail-closed.
 EVENT_REQUIRED_PERMISSION: dict[str, str] = {
+    # Location / pose
+    "vehicle.location": "robot.location.read",
+    "vehicle.odom": "robot.location.read",
     "robot.pose": "robot.location.read",
     "robot.location": "robot.location.read",
     "location.updated": "robot.location.read",
+    # Telemetry / sensors / channels
+    "vehicle.sensor": "robot.telemetry.read",
+    "vehicle.battery": "robot.telemetry.read",
+    "vehicle.smoke": "robot.telemetry.read",
+    "vehicle.infrared": "robot.telemetry.read",
+    "vehicle.top_ir": "robot.telemetry.read",
+    "vehicle.bottom_ir": "robot.telemetry.read",
+    "vehicle.gas": "robot.telemetry.read",
+    "vehicle.water": "robot.telemetry.read",
+    "vehicle.temperature": "robot.telemetry.read",
+    "vehicle.telemetry": "robot.telemetry.read",
     "telemetry.updated": "robot.telemetry.read",
     "robot.telemetry": "robot.telemetry.read",
     "sensor.updated": "robot.telemetry.read",
+    # Vehicle / robot status & lifecycle
+    "vehicle.status": "robot.read",
+    "vehicle.capabilities": "robot.read",
+    "vehicle.online": "robot.read",
+    "vehicle.offline": "robot.read",
+    "vehicle.stale": "robot.read",
+    "vehicle.degraded": "robot.read",
+    "vehicle.rebooted": "robot.read",
+    "vehicle.agent_state": "robot.read",
+    "vehicle.agent_event": "robot.read",
     "robot.status": "robot.read",
     "robot.availability": "robot.read",
     "robot.updated": "robot.read",
+    # Alarms
     "alarm.created": "alarm.read",
     "alarm.updated": "alarm.read",
     "fire.alarm": "alarm.read",
+    # Tasks, commands & stop operations
     "task.created": "task.read",
     "task.updated": "task.read",
+    "command.updated": "task.read",
     "command.ack": "task.read",
+    "operation.stop.updated": "task.read",
+    # Maps / scenes / mapping sessions
+    "map.version.published": "map.read",
     "scene.updated": "map.read",
     "scene.published": "map.read",
     "scene.loaded": "map.read",
     "mapping_session.updated": "map.read",
 }
 
+HISTORICAL_SCOPED_EVENTS = frozenset(
+    {"task.created", "task.updated", "alarm.created", "alarm.updated", "fire.alarm"}
+)
+
+LOCATION_FIELDS = frozenset(
+    {"position", "x", "y", "theta", "yaw", "pose", "pose_observed_at", "pose_received_at"}
+)
+TELEMETRY_FIELDS = frozenset(
+    {"battery", "smoke", "infrared", "top_ir", "bottom_ir", "gas", "temperature", "sensor"}
+)
+
 
 class WsScope:
-    """单个 WS 连接的权威权限 + 数据范围过滤（GLOBAL 仍逐事件校验功能权限）。"""
+    """单个 WS 连接的权威权限 + 数据范围过滤（GLOBAL 仍逐事件校验功能权限与资源身份）。"""
 
     def __init__(
         self,
@@ -68,6 +110,8 @@ class WsScope:
         *,
         permissions: set[str] | None = None,
         robot_to_vehicle: dict[str, str] | None = None,
+        site_ids: set[str] | None = None,
+        direct_robot_ids: set[str] | None = None,
     ) -> None:
         self.robot_ids = robot_ids
         self.slot_ids = slot_ids
@@ -75,6 +119,27 @@ class WsScope:
         self.robot_to_vehicle: dict[str, str] = dict(robot_to_vehicle or {})
         self.vehicle_to_robot: dict[str, str] = {v: k for k, v in self.robot_to_vehicle.items()}
         self.vehicle_ids: set[str] = set(self.robot_to_vehicle.values())
+        self.site_ids: set[str] | None = set(site_ids) if site_ids is not None else (
+            None if robot_ids is None else set()
+        )
+        self.direct_robot_ids: set[str] = set(direct_robot_ids or ())
+
+    def _resolve_robot_id(self, robot_id: object, vehicle_id: object) -> str | None:
+        if robot_id:
+            rid = str(robot_id)
+            if self.robot_to_vehicle:
+                if rid in self.robot_to_vehicle:
+                    return rid
+                if rid in self.vehicle_to_robot:
+                    return self.vehicle_to_robot[rid]
+                return None
+            return rid
+        if vehicle_id:
+            vid = str(vehicle_id)
+            if self.robot_to_vehicle:
+                return self.vehicle_to_robot.get(vid)
+            return vid
+        return None
 
     def allows(self, event: dict) -> bool:
         event_type = str(event.get("event_type") or "").strip()
@@ -91,18 +156,46 @@ class WsScope:
         robot_id = data.get("robot_id")
         vehicle_id = data.get("vehicle_id") or data.get("robot_vehicle_id")
         slot_id = data.get("parking_slot_id")
-        if not robot_id and not vehicle_id and not slot_id:
+        site_id_snapshot = data.get("site_id_snapshot")
+        site_id = data.get("site_id")
+        if not robot_id and not vehicle_id and not slot_id and not site_id_snapshot and not site_id:
             return False  # AUTH-24: missing resource identity denied fail-closed
-        # Conflicting multi-ID check (AUTH-24)
-        if robot_id and vehicle_id and self.robot_to_vehicle:
-            expected_vid = self.robot_to_vehicle.get(str(robot_id))
-            if expected_vid is not None and expected_vid != str(vehicle_id):
-                return False
-            expected_rid = self.vehicle_to_robot.get(str(vehicle_id))
-            if expected_rid is not None and expected_rid != str(robot_id):
-                return False
+
+        # Authoritative resource identity & multi-ID consistency check (AUTH-24, even for GLOBAL)
+        if self.robot_to_vehicle and (robot_id or vehicle_id):
+            if robot_id:
+                rid_s = str(robot_id)
+                if rid_s not in self.robot_to_vehicle and rid_s not in self.vehicle_to_robot:
+                    return False  # Unknown robot_id rejected even for GLOBAL
+            if vehicle_id:
+                vid_s = str(vehicle_id)
+                if vid_s not in self.vehicle_to_robot:
+                    return False  # Unknown vehicle_id rejected even for GLOBAL
+            if robot_id and vehicle_id:
+                expected_vid = self.robot_to_vehicle.get(str(robot_id))
+                if expected_vid is not None and expected_vid != str(vehicle_id):
+                    return False
+                expected_rid = self.vehicle_to_robot.get(str(vehicle_id))
+                if expected_rid is not None and expected_rid != str(robot_id):
+                    return False
+
         if self.robot_ids is None:
-            return True
+            return True  # GLOBAL after permission + known-resource checks
+
+        resolved_rid = self._resolve_robot_id(robot_id, vehicle_id)
+
+        # AUTH-24/28/31: Historical Task/Alarm events use frozen site_id_snapshot (not current robot site)
+        if event_type in HISTORICAL_SCOPED_EVENTS:
+            if resolved_rid and resolved_rid in self.direct_robot_ids:
+                return True
+            if site_id_snapshot is not None:
+                return bool(self.site_ids and str(site_id_snapshot) in self.site_ids)
+            attribution_state = data.get("attribution_state")
+            if attribution_state in ("FROZEN", "LEGACY_UNRESOLVED"):
+                return False
+            if slot_id and self.slot_ids is not None:
+                return str(slot_id) in self.slot_ids
+
         if robot_id:
             if str(robot_id) not in self.robot_ids and str(robot_id) not in self.vehicle_ids:
                 return False
@@ -112,13 +205,37 @@ class WsScope:
         if slot_id and self.slot_ids is not None:
             if str(slot_id) not in self.slot_ids:
                 return False
+        if not robot_id and not vehicle_id and not slot_id and site_id:
+            if not self.site_ids or str(site_id) not in self.site_ids:
+                return False
         return True
+
+    def project(self, event: dict) -> dict:
+        """Strip fields requiring permissions the user does not hold (AUTH-25)."""
+        data = event.get("data")
+        if not isinstance(data, dict):
+            return event
+        event_type = str(event.get("event_type") or "").strip()
+        if event_type in EXEMPT_CONTROL_EVENTS:
+            return event
+        need_strip_loc = "robot.location.read" not in self.permissions
+        need_strip_tel = "robot.telemetry.read" not in self.permissions
+        if not need_strip_loc and not need_strip_tel:
+            return event
+        projected = dict(data)
+        if need_strip_loc:
+            for k in LOCATION_FIELDS:
+                projected.pop(k, None)
+        if need_strip_tel:
+            for k in TELEMETRY_FIELDS:
+                projected.pop(k, None)
+        return {**event, "data": projected}
 
 
 def session_identity_valid(user_id: str, token_version: int) -> tuple[bool, WsScope | None]:
     """复核账号仍 ACTIVE、未改密码/权限；返回最新权限与资源范围。"""
     from app.core.dependencies import build_auth_context
-    from app.core.scope import scoped_robot_ids
+    from app.core.scope import allowed_direct_robot_ids, scoped_robot_ids
 
     with SessionLocal() as db:
         user = db.get(User, user_id)
@@ -141,6 +258,7 @@ def session_identity_valid(user_id: str, token_version: int) -> tuple[bool, WsSc
         visible_robots = scoped_robot_ids(db, ctx) or set()
         r2v = {rid: all_r2v[rid] for rid in visible_robots if rid in all_r2v}
         sites = allowed_site_ids(db, ctx) or set()
+        direct_robots = allowed_direct_robot_ids(ctx)
         slot_ids = (
             set(
                 db.scalars(
@@ -158,6 +276,8 @@ def session_identity_valid(user_id: str, token_version: int) -> tuple[bool, WsSc
             slot_ids,
             permissions=ctx.permissions,
             robot_to_vehicle=r2v,
+            site_ids=sites,
+            direct_robot_ids=direct_robots,
         )
         return True, scope
 
@@ -303,7 +423,7 @@ async def monitor_socket(websocket: WebSocket, ticket: str, after: str = "0-0") 
                     cursor = sid
                     if not scope.allows(event):
                         continue
-                    await websocket.send_json(event)
+                    await websocket.send_json(scope.project(event))
     except (WebSocketDisconnect, RuntimeError):
         pass
     finally:

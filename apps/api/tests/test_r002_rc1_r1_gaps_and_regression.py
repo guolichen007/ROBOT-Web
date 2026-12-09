@@ -156,7 +156,22 @@ def test_map24_map25_map26_no_old_binding_fallback_and_unmapped_telemetry() -> N
             "boot_id": "boot-current-01",
         },
     ).json()
+    import hashlib
+
     yaml_bytes, pgm_bytes = _tiny_pgm_and_yaml()
+    img_sha = hashlib.sha256(pgm_bytes).hexdigest()
+    yml_sha = hashlib.sha256(yaml_bytes).hexdigest()
+    seal1 = client.post(
+        f"/api/v1/robots/{vid}/mapping-sessions/{s1['session_id']}/seal",
+        headers=h_admin,
+        json={
+            "expected_session_revision": 1,
+            "expected_context_revision": s1["current_context_revision"],
+            "manifest_sha256": hashlib.sha256(f"{img_sha}:{yml_sha}".encode()).hexdigest(),
+            "manifest": {"nav_image_sha256": img_sha, "nav_yaml_sha256": yml_sha},
+        },
+    )
+    assert seal1.status_code == 200, seal1.text
     imp1 = client.post(
         "/api/v1/scenes/import",
         headers=h_admin,
@@ -165,6 +180,8 @@ def test_map24_map25_map26_no_old_binding_fallback_and_unmapped_telemetry() -> N
             "map_code": "garage_r1",
             "version": "1",
             "mapping_session_id": s1["session_id"],
+            "expected_session_revision": str(seal1.json()["session_revision"]),
+            "expected_context_revision": str(s1["current_context_revision"]),
         },
         files={
             "yaml_file": ("r1.yaml", yaml_bytes, "text/yaml"),

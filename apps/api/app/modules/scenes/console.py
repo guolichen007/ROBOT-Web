@@ -22,13 +22,20 @@ from sqlalchemy import delete, select
 
 from app.core.audit import write_audit
 from app.core.config import get_settings, is_synthetic_namespace
-from app.core.dependencies import AuthContext, DbSession, request_meta, require_permission
+from app.core.dependencies import (
+    AuthContext,
+    DbSession,
+    recheck_authz_in_tx,
+    request_meta,
+    require_permission,
+)
 from app.core.errors import PlatformError
 from app.core.vehicle_mode import business_mode
 from app.db.models import (
     Asset,
     Map,
     MapVersion,
+    MappingSession,
     Robot,
     RobotConsoleScene,
     RobotIntegrationProfile,
@@ -37,7 +44,7 @@ from app.db.models import (
 )
 from app.modules.scenes import display, pose_quality
 from app.modules.scenes.navmap import NavMapError
-from app.modules.scenes.router import _store_asset, _v2, scene_payload
+from app.modules.scenes.router import _assert_scene_visible, _store_asset, _v2, scene_payload
 
 router = APIRouter(prefix="/api/v1/scenes", tags=["scenes"])
 POSE_STALE_DEFAULT_S = 3.0
@@ -92,7 +99,8 @@ async def put_display_layer(
 ) -> dict:
     """Attach a verified presentation layer. The server decodes the stored navigation image and
     the uploaded PNG completely and compares every pixel; anything else is refused (422)."""
-    version = _v2(db, scene_id)
+    actor_ctx = recheck_authz_in_tx(db, auth, required_permission="map.edit")
+    version = _assert_scene_visible(db, actor_ctx, _v2(db, scene_id))
     existing = db.scalar(
         select(SceneDisplayLayer).where(
             SceneDisplayLayer.map_version_id == scene_id, SceneDisplayLayer.kind == kind
@@ -175,10 +183,10 @@ def get_display_layer(
     scene_id: str,
     kind: Literal["OPERATIONAL", "RAW"],
     db: DbSession,
-    _: AuthContext = Depends(require_permission("map.read")),
+    auth: AuthContext = Depends(require_permission("map.read")),
     sha256: str | None = None,
 ) -> Response:
-    _v2(db, scene_id)
+    _assert_scene_visible(db, auth, _v2(db, scene_id))
     row = db.scalar(
         select(SceneDisplayLayer).where(
             SceneDisplayLayer.map_version_id == scene_id, SceneDisplayLayer.kind == kind
@@ -216,10 +224,11 @@ def bind_console_scene(
     preview. Display only: not a load, not task admission, not motion authority."""
     from app.modules.robots.router import find_robot
 
-    version = _v2(db, scene_id)
+    actor_ctx = recheck_authz_in_tx(db, auth, required_permission="map.edit")
+    version = _assert_scene_visible(db, actor_ctx, _v2(db, scene_id))
     if version.status == "ARCHIVED":
         raise PlatformError("SCENE_ARCHIVED", "归档场景不能用于首页显示", status_code=409)
-    robot = find_robot(db, payload.vehicle_id, auth)
+    robot = find_robot(db, payload.vehicle_id, actor_ctx)
     map_row = db.get(Map, version.map_id)
     if map_row is None or map_row.site_id != robot.site_id:
         raise PlatformError("SCENE_SITE_MISMATCH", "场景与车辆不属于同一站点", status_code=409)
@@ -255,7 +264,8 @@ def unbind_console_scene(
 ) -> dict:
     from app.modules.robots.router import find_robot
 
-    robot = find_robot(db, vehicle_id, auth)
+    actor_ctx = recheck_authz_in_tx(db, auth, required_permission="map.edit")
+    robot = find_robot(db, vehicle_id, actor_ctx)
     row = db.get(RobotConsoleScene, robot.id)
     if row is not None:
         write_audit(
@@ -339,6 +349,38 @@ def stale_seconds(db, robot: Robot) -> float:
     return float(profile.stale_seconds) if profile else POSE_STALE_DEFAULT_S
 
 
+def _scene_allowed_for_robot_session(db, robot: Robot, version: MapVersion) -> bool:
+    """Q07 (MAP-24/MAP-25): Uniform session/boot/site guard for BOTH LOADED and console binding.
+
+    - If the scene's Map is session-isolated (mapping_session_id is set), that MappingSession
+      MUST be non-terminal, match robot.id, robot.site_id, robot.boot_id, and equal
+      robot.current_mapping_session_id. Even after close/reject (when current_mapping_session_id
+      becomes None), a binding to a closed/old session's map MUST NOT become a fallback.
+    - If robot has an active current_mapping_session_id, a non-session map or another session's
+      map MUST NOT be shown.
+    """
+    m = db.get(Map, version.map_id)
+    if m is None or m.site_id != robot.site_id:
+        return False
+    if m.robot_id is not None and m.robot_id != robot.id:
+        return False
+    if m.mapping_session_id:
+        sess = db.get(MappingSession, m.mapping_session_id)
+        if (
+            sess is None
+            or sess.status in ("REJECTED", "ABORTED", "CLOSED")
+            or sess.robot_id != robot.id
+            or sess.site_id != robot.site_id
+            or not robot.boot_id
+            or sess.boot_id != robot.boot_id
+            or robot.current_mapping_session_id != sess.id
+        ):
+            return False
+    elif robot.current_mapping_session_id:
+        return False
+    return True
+
+
 def console_view(
     db, robot: Robot, now: datetime | None = None, permissions: set[str] | None = None
 ) -> dict[str, Any]:
@@ -346,20 +388,16 @@ def console_view(
     latest = latest_of(robot)
     version: MapVersion | None = None
     mode = "NONE"
-    if robot.loaded_scene_version_id and robot.loaded_scene_boot_id == robot.boot_id:
-        version = db.get(MapVersion, robot.loaded_scene_version_id)
-        mode = "LOADED"
+    if robot.loaded_scene_version_id and robot.boot_id and robot.loaded_scene_boot_id == robot.boot_id:
+        loaded_cand = db.get(MapVersion, robot.loaded_scene_version_id)
+        if loaded_cand is not None and _scene_allowed_for_robot_session(db, robot, loaded_cand):
+            version = loaded_cand
+            mode = "LOADED"
     binding = db.get(RobotConsoleScene, robot.id)
     if version is None and binding is not None:
         candidate = db.get(MapVersion, binding.map_version_id)
-        if candidate is not None:
-            cand_map = db.get(Map, candidate.map_id)
-            # R002 R1 (MAP-24): If a robot has an active MappingSession, NEVER fallback to
-            # an old console binding belonging to a different/closed MappingSession!
-            if robot.current_mapping_session_id and (
-                cand_map is None or cand_map.mapping_session_id != robot.current_mapping_session_id
-            ):
-                candidate = None
+        if candidate is not None and not _scene_allowed_for_robot_session(db, robot, candidate):
+            candidate = None
         if candidate is not None:
             version = candidate
             mode = {

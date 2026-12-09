@@ -215,6 +215,27 @@ def accept_boot_session(db, robot: Robot, msg: dict, received: datetime) -> bool
         # WEB-R4-HF1-3 lock order Robot -> Task (explicit, not via autoflush)
         db.execute(select(Robot.id).where(Robot.id == robot.id).with_for_update())
         clear_loaded_scene(robot)
+        # R002 RC1-FIX (Q03/Q07): On trusted boot change, close any non-terminal MappingSession
+        # of the old boot and advance context_revision so old session pointers never survive reboot.
+        from app.db.models import MappingSession
+
+        old_sessions = db.scalars(
+            select(MappingSession).where(
+                MappingSession.robot_id == robot.id,
+                MappingSession.status.notin_(("REJECTED", "ABORTED", "CLOSED")),
+                MappingSession.boot_id != boot_id,
+            )
+        ).all()
+        for old_sess in old_sessions:
+            old_sess.status = "CLOSED"
+            old_sess.closed_at = received
+            old_sess.close_reason = f"BOOT_CHANGED:{boot_id}"
+            old_sess.session_revision = int(old_sess.session_revision or 1) + 1
+        if robot.current_mapping_session_id or old_sessions:
+            robot.current_mapping_session_id = None
+            robot.current_map_id = None
+            robot.current_map_version = None
+            robot.context_revision = int(robot.context_revision or 0) + 1
         # WEB-R4 P0-02: open scene missions of the old session -> NEEDS_REVIEW (never success,
         # never a silent cancel that would free the vehicle for a new motion task)
         interrupt_on_reboot(db, robot, boot_id, received)
@@ -994,44 +1015,116 @@ def process_internal_compat(topic: str, payload: bytes, received: datetime) -> b
 ALARM_TERMINAL_STATES = {"RESOLVED", "CLOSED", "DISMISSED"}
 
 
-def handle_alarm(db, robot: Robot, msg: dict, received: datetime) -> None:
-    """车端火警入库。
+def _resolve_alarm_slot_scoped(
+    db, robot: Robot, reported_code: str | None
+) -> tuple[ParkingSlot | None, str | None, str | None]:
+    """Q08 (05 §1.1.3, AUTH-28): Resolve reported parking_slot_code strictly within the robot's
+    current authoritative context (NEVER global ParkingSlot.code lookup!).
 
-    WEB-R1-MIN 修复：
-    - 未匹配车位：不再丢弃。保存为 location_state=UNMATCHED（parking_slot_id=NULL，
-      reported_slot_code 记录车端原值），照常产生 alarm.created，Web 弹窗提示“位置未知”。
-    - 已解决火警的重复事件归属：同一 event_id / 指纹若命中的旧事件已处于
-      RESOLVED / CLOSED / DISMISSED 终态，不再把新上报计入旧事件（否则新火情被静默吞掉），
-      而是创建新的 FireEvent。
+    Returns (legacy_parking_slot, scene_slot_uid, active_mapping_session_id).
+    Ambiguous or missing context -> (None, None, active_session_id) so event is stored UNMATCHED.
     """
+    from app.db.models import MappingSession, SceneParkingSlot
+
+    active_session_id: str | None = None
+    if robot.current_mapping_session_id:
+        sess = db.get(MappingSession, robot.current_mapping_session_id)
+        if (
+            sess is not None
+            and sess.status not in ("REJECTED", "ABORTED", "CLOSED")
+            and sess.robot_id == robot.id
+            and sess.site_id == robot.site_id
+            and bool(robot.boot_id)
+            and sess.boot_id == robot.boot_id
+        ):
+            active_session_id = sess.id
+
+    if not reported_code:
+        return None, None, active_session_id
+
+    # 1. Authoritative V2 loaded scene on current boot
+    if robot.loaded_scene_version_id and robot.boot_id and robot.loaded_scene_boot_id == robot.boot_id:
+        mv = db.get(MapVersion, robot.loaded_scene_version_id)
+        if mv is not None:
+            m = db.get(Map, mv.map_id)
+            if (
+                m is not None
+                and m.site_id == robot.site_id
+                and (m.robot_id is None or m.robot_id == robot.id)
+                and (not m.mapping_session_id or m.mapping_session_id == active_session_id)
+            ):
+                scene_slots = db.scalars(
+                    select(SceneParkingSlot).where(
+                        SceneParkingSlot.map_version_id == mv.id,
+                        SceneParkingSlot.code == reported_code,
+                    )
+                ).all()
+                scene_uid = scene_slots[0].slot_uid if len(scene_slots) == 1 else None
+                legacy_matches = db.scalars(
+                    select(ParkingSlot).where(
+                        ParkingSlot.map_version_id == mv.id,
+                        ParkingSlot.code == reported_code,
+                    )
+                ).all()
+                legacy_slot = legacy_matches[0] if len(legacy_matches) == 1 else None
+                return legacy_slot, scene_uid, active_session_id
+
+    # 2. Legacy V1 current_map_id scoped strictly to robot.site_id
+    if robot.current_map_id:
+        m = db.get(Map, robot.current_map_id)
+        if m is not None and m.site_id == robot.site_id:
+            if m.active_version_id:
+                matches = db.scalars(
+                    select(ParkingSlot).where(
+                        ParkingSlot.map_version_id == m.active_version_id,
+                        ParkingSlot.code == reported_code,
+                    )
+                ).all()
+            else:
+                matches = db.scalars(
+                    select(ParkingSlot)
+                    .join(MapVersion, MapVersion.id == ParkingSlot.map_version_id)
+                    .where(MapVersion.map_id == m.id, ParkingSlot.code == reported_code)
+                ).all()
+            if len(matches) == 1:
+                return matches[0], None, active_session_id
+
+    return None, None, active_session_id
+
+
+def handle_alarm(db, robot: Robot, msg: dict, received: datetime) -> None:
+    """车端火警入库（Q08：严格按当前可信上下文匹配车位并冻结归属，禁止全局 ParkingSlot.code 查询）。"""
     by_message = db.scalar(
         select(FireEvent).where(FireEvent.source_message_id == msg["message_id"])
     )
     if by_message:
         return
     reported_code = msg.get("parking_slot_code")
-    slot = (
-        db.scalar(select(ParkingSlot).where(ParkingSlot.code == reported_code))
-        if reported_code
-        else None
-    )
-    if not slot:
+    slot, scene_slot_uid, active_session_id = _resolve_alarm_slot_scoped(db, robot, reported_code)
+    if not slot and not scene_slot_uid:
         logger.warning(
-            "alarm refers to unknown parking slot; stored as UNMATCHED",
-            extra={"vehicle_id": robot.vehicle_id},
+            "alarm refers to unknown or ambiguous parking slot in current robot context; stored as UNMATCHED",
+            extra={"vehicle_id": robot.vehicle_id, "reported_slot_code": reported_code},
         )
-    location_key = slot.id if slot else f"UNMATCHED:{reported_code or '-'}"
+    location_key = (
+        slot.id
+        if slot
+        else (f"SCENE:{scene_slot_uid}" if scene_slot_uid else f"UNMATCHED:{reported_code or '-'}")
+    )
+    session_scope_key = active_session_id or "NO_SESSION"
     by_event = db.scalar(
         select(FireEvent)
         .where(
             FireEvent.robot_id == robot.id,
             FireEvent.source_event_id == msg.get("event_id"),
+            FireEvent.site_id_snapshot == robot.site_id,
+            FireEvent.mapping_session_id_snapshot == active_session_id,
             FireEvent.state.not_in(ALARM_TERMINAL_STATES),
         )
         .order_by(FireEvent.last_seen_at.desc())
     )
     fingerprint = hashlib.sha256(
-        f"{robot.id}:{location_key}:{msg['fire_type']}".encode()
+        f"{robot.id}:{robot.site_id}:{session_scope_key}:{location_key}:{msg['fire_type']}".encode()
     ).hexdigest()
     if by_event:
         by_event.last_seen_at = received
@@ -1054,6 +1147,9 @@ def handle_alarm(db, robot: Robot, msg: dict, received: datetime) -> None:
         row.confidence = msg.get("confidence")
         queue_event(db, "alarm.updated", serialize_model(row))
         return
+    sensor_snap = dict(msg.get("sensor_snapshot") or {})
+    if scene_slot_uid:
+        sensor_snap["scene_slot_uid"] = scene_slot_uid
     row = FireEvent(
         event_code=f"FE-{received:%Y%m%d%H%M%S}-{str(uuid4())[:6]}",
         robot_id=robot.id,
@@ -1072,6 +1168,10 @@ def handle_alarm(db, robot: Robot, msg: dict, received: datetime) -> None:
         last_seen_at=received,
         source_position_json=msg["position"],
         media_snapshot_json=msg.get("media", {}),
+        sensor_snapshot_json=sensor_snap,
+        site_id_snapshot=robot.site_id,
+        mapping_session_id_snapshot=active_session_id,
+        attribution_state="FROZEN",
     )
     db.add(row)
     db.flush()

@@ -107,16 +107,27 @@ def _assert_boot_trusted(db: Session, robot: Robot, boot_id: str) -> None:
 def build_vehicle_context(db: Session, robot: Robot) -> dict[str, Any]:
     """Build authoritative VehicleContext (01 §2.1 & 17 §6).
 
-    - map_version_id is ONLY set when robot has a confirmed loaded_scene_version_id matching
-      current boot_id (and active session if present); otherwise None.
+    - MappingSession is valid ONLY if non-terminal AND matches current robot.id, robot.site_id,
+      and non-empty robot.boot_id (Q03 / MAP-19 / D04).
+    - map_version_id & navigation_eligible are ONLY set when robot has a confirmed
+      loaded_scene_version_id matching current boot_id, MapVersion.status == PUBLISHED,
+      Map belongs to robot.site_id (and robot.id if set), and if session-bound, the session is
+      VALIDATED and matches current valid session (Q03 / MAP-25 / D05).
     - display_scene_id is projected separately from RobotConsoleScene and NEVER substitutes
       for authoritative navigation map_version_id (D05).
     """
     session: MappingSession | None = None
     if robot.current_mapping_session_id:
-        session = db.get(MappingSession, robot.current_mapping_session_id)
-        if session and session.status in TERMINAL_SESSION_STATES:
-            session = None
+        candidate_session = db.get(MappingSession, robot.current_mapping_session_id)
+        if (
+            candidate_session is not None
+            and candidate_session.status not in TERMINAL_SESSION_STATES
+            and candidate_session.robot_id == robot.id
+            and candidate_session.site_id == robot.site_id
+            and bool(robot.boot_id)
+            and candidate_session.boot_id == robot.boot_id
+        ):
+            session = candidate_session
 
     confirmed_map_version_id: str | None = None
     if (
@@ -126,12 +137,23 @@ def build_vehicle_context(db: Session, robot: Robot) -> dict[str, Any]:
         and robot.loaded_scene_boot_id == robot.boot_id
     ):
         mv = db.get(MapVersion, robot.loaded_scene_version_id)
-        if mv:
+        if mv and getattr(mv, "status", None) == "PUBLISHED":
             m = db.get(Map, mv.map_id)
-            if session is None:
-                confirmed_map_version_id = mv.id
-            elif m and m.mapping_session_id == session.id:
-                confirmed_map_version_id = mv.id
+            if (
+                m is not None
+                and getattr(m, "site_id", None) == robot.site_id
+                and (getattr(m, "robot_id", None) is None or m.robot_id == robot.id)
+            ):
+                map_sess_id = getattr(m, "mapping_session_id", None)
+                if map_sess_id:
+                    if (
+                        session is not None
+                        and session.status == "VALIDATED"
+                        and map_sess_id == session.id
+                    ):
+                        confirmed_map_version_id = mv.id
+                elif session is None:
+                    confirmed_map_version_id = mv.id
 
     console_binding = db.get(RobotConsoleScene, robot.id)
     display_scene_id = console_binding.map_version_id if console_binding else None
@@ -571,13 +593,15 @@ def apply_validation_result(
         stale_reason = "SESSION_ALREADY_TERMINAL"
     elif robot.current_mapping_session_id != session.id:
         stale_reason = "SESSION_SUPERSEDED"
+    elif not robot.boot_id or session.boot_id != robot.boot_id:
+        stale_reason = "BOOT_ID_MISMATCH"
     elif session.frame_instance_id != frame_instance_id:
         stale_reason = "FRAME_INSTANCE_MISMATCH"
     elif int(session.session_revision or 1) != expected_session_revision:
         stale_reason = "SESSION_REVISION_STALE"
     elif int(robot.context_revision or 0) != expected_context_revision:
         stale_reason = "CONTEXT_REVISION_STALE"
-    elif session.manifest_sha256 and session.manifest_sha256 != manifest_sha256:
+    elif not manifest_sha256 or not session.manifest_sha256 or session.manifest_sha256 != manifest_sha256:
         stale_reason = "MANIFEST_DIGEST_MISMATCH"
     elif session.status not in ("INGESTED", "VALIDATING"):
         stale_reason = f"INVALID_STATE:{session.status}"
@@ -605,6 +629,11 @@ def apply_validation_result(
         session.close_reason = "VALIDATION_FAILED"
         if robot.current_mapping_session_id == session.id:
             robot.current_mapping_session_id = None
+            robot.loaded_scene_version_id = None
+            robot.loaded_scene_digest = None
+            robot.loaded_scene_boot_id = None
+            robot.current_map_id = None
+            robot.current_map_version = None
             robot.context_revision = int(robot.context_revision or 0) + 1
     db.flush()
     return {"applied": True, "status": session.status, "session_revision": session.session_revision}

@@ -96,8 +96,15 @@ def build_auth_context(db: Session, user: User) -> AuthContext:
 
 
 def recheck_authz_in_tx(db: Session, auth: AuthContext, required_permission: str | None = None) -> AuthContext:
-    """Re-verify actor ACTIVE status, token_version/authz_revision, and permission inside a DB tx."""
-    fresh = db.get(User, auth.user.id)
+    """Re-verify actor ACTIVE status, token_version/authz_revision, and permission inside a DB tx.
+
+    Uses populate_existing + FOR KEY SHARE (PostgreSQL) so in-flight writes serialize against
+    concurrent admin authorization changes (User row FOR UPDATE) without taking a global lock.
+    """
+    stmt = select(User).where(User.id == auth.user.id).execution_options(populate_existing=True)
+    if db.get_bind().dialect.name == "postgresql":
+        stmt = stmt.with_for_update(read=True, key_share=True)
+    fresh = db.scalar(stmt)
     if not fresh or fresh.status != "ACTIVE":
         raise PlatformError("AUTH_REQUIRED", "用户不可用", status_code=status.HTTP_401_UNAUTHORIZED)
     if int(fresh.token_version or 0) != int(auth.authz_revision):

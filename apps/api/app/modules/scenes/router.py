@@ -453,18 +453,48 @@ def _import_tx(
             raise PlatformError("SESSION_SITE_MISMATCH", "站点与建图会话归属不一致", status_code=409)
         if session_row.status in ("REJECTED", "ABORTED", "CLOSED"):
             raise PlatformError("SESSION_TERMINAL", "已终态建图会话拒绝导入地图", status_code=409)
+        if not robot_row.boot_id or session_row.boot_id != robot_row.boot_id:
+            raise PlatformError("BOOT_ID_MISMATCH", "建图会话与车辆当前可信 boot_id 不一致", status_code=409)
         if robot_row.current_mapping_session_id != session_row.id:
             raise PlatformError("SESSION_NOT_CURRENT", "建图会话已非当前活动会话", status_code=409)
-        if (
-            expected_session_revision is not None
-            and int(session_row.session_revision or 1) != expected_session_revision
-        ):
+        # Q07 (MAP-16..26): New session mode MUST supply explicit CAS revisions and be SEALED/UPLOADING.
+        if expected_session_revision is None or expected_context_revision is None:
+            raise PlatformError(
+                "CAS_REVISIONS_REQUIRED",
+                "建图会话导入必须显式提供 expected_session_revision 与 expected_context_revision",
+                status_code=422,
+            )
+        if session_row.status not in ("SEALED", "UPLOADING"):
+            raise PlatformError(
+                "SESSION_NOT_SEALED",
+                f"建图会话当前状态 {session_row.status} 未封存，禁止直接导入地图",
+                status_code=409,
+            )
+        if int(session_row.session_revision or 1) != expected_session_revision:
             raise PlatformError("SESSION_REVISION_CONFLICT", "建图会话版本冲突", status_code=409)
-        if (
-            expected_context_revision is not None
-            and int(robot_row.context_revision or 0) != expected_context_revision
-        ):
+        if int(robot_row.context_revision or 0) != expected_context_revision:
             raise PlatformError("CONTEXT_REVISION_CONFLICT", "车辆上下文版本冲突", status_code=409)
+        # Q07: Verify sealed manifest integrity against actual uploaded bytes
+        if not session_row.manifest_sha256:
+            raise PlatformError("MANIFEST_MISSING", "建图会话缺少封存 manifest 摘要", status_code=422)
+        actual_img_sha = hashlib.sha256(image_bytes).hexdigest()
+        actual_yaml_sha = hashlib.sha256(yaml_bytes).hexdigest()
+        manifest_obj = session_row.manifest_json or {}
+        if isinstance(manifest_obj, dict):
+            exp_img = manifest_obj.get("nav_image_sha256") or manifest_obj.get("image_sha256")
+            exp_yaml = manifest_obj.get("nav_yaml_sha256") or manifest_obj.get("yaml_sha256")
+            if exp_img and str(exp_img) != actual_img_sha:
+                raise PlatformError(
+                    "MANIFEST_DIGEST_MISMATCH",
+                    "上传导航栅格字节与封存 manifest 摘要不一致",
+                    status_code=422,
+                )
+            if exp_yaml and str(exp_yaml) != actual_yaml_sha:
+                raise PlatformError(
+                    "MANIFEST_DIGEST_MISMATCH",
+                    "上传导航 YAML 字节与封存 manifest 摘要不一致",
+                    status_code=422,
+                )
 
         internal_code = f"m-{session_row.id.replace('-', '')}"
         map_row = db.scalar(select(Map).where(Map.mapping_session_id == session_row.id))
@@ -483,12 +513,23 @@ def _import_tx(
             )
             db.add(map_row)
             db.flush()
-        if session_row.status in ("CAPTURING", "SEALED", "UPLOADING"):
-            session_row.status = "INGESTED"
-            session_row.session_revision = int(session_row.session_revision or 1) + 1
+        session_row.status = "INGESTED"
+        session_row.session_revision = int(session_row.session_revision or 1) + 1
     else:
-        # Legacy compatibility mode (preserved for existing non-session callers)
+        # Legacy compatibility mode: NEVER allow colliding with or hitting session-isolated m-... maps (Q07)
+        if str(map_code).startswith("m-"):
+            raise PlatformError(
+                "SESSION_MAP_CODE_RESERVED",
+                "内部会话地图前缀 m- 仅允许通过建图会话导入",
+                status_code=409,
+            )
         map_row = db.scalar(select(Map).where(Map.site_id == site_id, Map.code == map_code))
+        if map_row is not None and map_row.mapping_session_id is not None:
+            raise PlatformError(
+                "SESSION_MAP_ISOLATED",
+                "旧版导入路径不得命中已隔离的建图会话地图",
+                status_code=409,
+            )
         if map_row is not None and db.scalar(
             select(MapVersion.id).where(MapVersion.map_id == map_row.id, MapVersion.version == version)
         ):
@@ -923,7 +964,8 @@ def delete_point(
     db: DbSession,
     auth: AuthContext = Depends(require_permission("map.edit")),
 ) -> dict:
-    _v2(db, scene_id)
+    actor_ctx = recheck_authz_in_tx(db, auth, required_permission="map.edit")
+    _assert_scene_visible(db, actor_ctx, _v2(db, scene_id))
     used_by = db.scalar(
         select(SceneRoutePoint.route_uid).where(
             SceneRoutePoint.map_version_id == scene_id, SceneRoutePoint.point_uid == point_id
@@ -964,7 +1006,8 @@ def delete_route(
     db: DbSession,
     auth: AuthContext = Depends(require_permission("map.edit")),
 ) -> dict:
-    _v2(db, scene_id)
+    actor_ctx = recheck_authz_in_tx(db, auth, required_permission="map.edit")
+    _assert_scene_visible(db, actor_ctx, _v2(db, scene_id))
     new_revision = _bump(db, scene_id, payload.expected_revision)
     deleted = db.execute(
         delete(SceneRoute).where(
@@ -1006,7 +1049,8 @@ def set_nav_map_checksum(
 ) -> dict:
     """Register the navigation-map identity the vehicle reports (DRAFT only, revision-guarded).
     Publishing requires it: a scene is bound to exactly one nav-map identity."""
-    _v2(db, scene_id)
+    actor_ctx = recheck_authz_in_tx(db, auth, required_permission="map.edit")
+    _assert_scene_visible(db, actor_ctx, _v2(db, scene_id))
     new_revision = _bump(db, scene_id, payload.expected_revision)
     db.execute(
         update(MapVersion)
@@ -1314,7 +1358,7 @@ def teach_check(
     """Read-only pre-check of 当前位置示教 (same rules as POST /teach; writes nothing)."""
     from app.modules.robots.router import find_robot
 
-    version = _v2(db, scene_id)
+    version = _assert_scene_visible(db, auth, _v2(db, scene_id))
     robot = find_robot(db, vehicle_id, auth)
     latest = _latest_pose(robot)
     code, detail, pose = teach_eligibility(db, version, robot, latest, datetime.now(UTC))
@@ -1333,8 +1377,9 @@ def teach_point(
     Only a trusted pose (teach_eligibility) is accepted; read-only on the vehicle."""
     from app.modules.robots.router import find_robot
 
-    version = _v2(db, scene_id)
-    robot = find_robot(db, payload.vehicle_id, auth)
+    actor_ctx = recheck_authz_in_tx(db, auth, required_permission="map.edit")
+    version = _assert_scene_visible(db, actor_ctx, _v2(db, scene_id))
+    robot = find_robot(db, payload.vehicle_id, actor_ctx)
     latest = _latest_pose(robot)
     code, detail, pose = teach_eligibility(db, version, robot, latest, datetime.now(UTC))
     if code is not None or pose is None:
@@ -1524,7 +1569,8 @@ def publish_scene(
     motion authorisation; traversability stays as proven (PENDING_VERIFICATION by default)."""
     from services import contracts_v21 as c
 
-    version = _v2(db, scene_id)
+    actor_ctx = recheck_authz_in_tx(db, auth, required_permission="map.publish")
+    version = _assert_scene_visible(db, actor_ctx, _v2(db, scene_id))
     if version.status != "DRAFT":
         raise PlatformError("SCENE_NOT_DRAFT", "已发布/归档场景不可再次发布", status_code=409)
     if not version.nav_map_checksum:
@@ -1680,7 +1726,8 @@ def request_scene_load(
     from services import contracts_v21 as c
 
     settings = get_settings()
-    version = _v2(db, scene_id)
+    actor_ctx = recheck_authz_in_tx(db, auth, required_permission="map.publish")
+    version = _assert_scene_visible(db, actor_ctx, _v2(db, scene_id))
     # WEB-R4 P1-01: load and archive of the same version are serialised on the version row
     db.refresh(version, with_for_update=True)
     if version.status != "PUBLISHED" or not version.scene_digest:
