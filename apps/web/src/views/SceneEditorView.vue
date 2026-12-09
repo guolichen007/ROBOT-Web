@@ -465,6 +465,34 @@
             >
               手绘多边形车位
             </button>
+            <button
+              type="button"
+              :class="{ active: parkingRowOpen }"
+              :disabled="editor.scene.status !== 'DRAFT'"
+              data-testid="se-parking-row-toggle"
+              @click="parkingRowOpen = !parkingRowOpen"
+            >
+              整排生成车位
+            </button>
+          </div>
+          <div v-if="parkingRowOpen && editor.scene.status === 'DRAFT'" class="se-parking-row-box" data-testid="se-parking-row-panel">
+            <div class="se-tools-line">
+              <label>前缀 <input v-model="rowSpec.prefix" type="text" data-testid="se-row-prefix" style="width: 56px" /></label>
+              <label>数量 <input v-model.number="rowSpec.count" type="number" min="1" max="100" data-testid="se-row-count" style="width: 52px" /></label>
+              <label>起号 <input v-model.number="rowSpec.startIndex" type="number" min="1" data-testid="se-row-start" style="width: 52px" /></label>
+            </div>
+            <div class="se-tools-line">
+              <label>X(m) <input v-model.number="rowSpec.startX" type="number" step="0.5" data-testid="se-row-x" style="width: 60px" /></label>
+              <label>Y(m) <input v-model.number="rowSpec.startY" type="number" step="0.5" data-testid="se-row-y" style="width: 60px" /></label>
+              <label>宽(m) <input v-model.number="rowSpec.slotWidthM" type="number" step="0.1" style="width: 54px" /></label>
+              <label>长(m) <input v-model.number="rowSpec.slotLengthM" type="number" step="0.1" style="width: 54px" /></label>
+            </div>
+            <div class="se-tools-line">
+              <label><input v-model="rowSpec.autoCreatePoint" type="checkbox" /> 同步生成巡检点</label>
+              <button type="button" data-testid="se-parking-row-apply" @click="applyParkingRow">
+                批量生成（单步可撤销）
+              </button>
+            </div>
           </div>
           <p v-if="slotTool" class="se-meta" data-testid="se-slot-tool-hint">
             {{
@@ -1556,6 +1584,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, trigge
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { api } from '@/lib/api'
+import { previewParkingRow } from '@/lib/parking-row'
 import { compareScenes, isEmptyDiff, type SceneDiff, type DiffKind } from '@/lib/scene-diff'
 import { buildPublishChecks, type PublishCheckReport } from '@/lib/publish-checks'
 import {
@@ -3130,6 +3159,54 @@ function addSlotAtSelected(): void {
     selectedSlotId.value = id
     selectedId.value = null
   })
+}
+
+const parkingRowOpen = ref(false)
+const rowSpec = reactive({
+  prefix: 'A-',
+  startIndex: 1,
+  count: 4,
+  startX: 2.0,
+  startY: 2.0,
+  slotWidthM: 2.5,
+  slotLengthM: 5.0,
+  gapM: 0.2,
+  yawRad: 0.0,
+  autoCreatePoint: true,
+})
+
+function applyParkingRow(): void {
+  if (!editor.value) return
+  const pitch = Math.max(0.2, rowSpec.slotWidthM + rowSpec.gapM)
+  const dx = Math.cos(rowSpec.yawRad) * pitch * Math.max(1, rowSpec.count)
+  const dy = Math.sin(rowSpec.yawRad) * pitch * Math.max(1, rowSpec.count)
+  const preview = previewParkingRow(
+    {
+      start: { x: rowSpec.startX, y: rowSpec.startY },
+      end: { x: rowSpec.startX + dx, y: rowSpec.startY + dy },
+      width_m: rowSpec.slotWidthM,
+      depth_m: rowSpec.slotLengthM,
+      pitch_m: pitch,
+      count: rowSpec.count,
+      side: 1,
+      prefix: rowSpec.prefix,
+      start_number: rowSpec.startIndex,
+      pad_width: 2,
+    },
+    editor.value.scene.parking_slots,
+  )
+  if (!preview.ok || preview.slots.length === 0) {
+    error.value = preview.errors[0]?.message || '整排车位参数校验未通过'
+    return
+  }
+  act(() => {
+    const addedIds = editor.value!.applyParkingRowBatch(preview.slots)
+    if (addedIds.length > 0) {
+      selectedSlotId.value = addedIds[0]
+      selectedId.value = null
+    }
+  })
+  parkingRowOpen.value = false
 }
 function addCorridor(): void {
   const pts = routeCandidates.value.map((p) => ({ x: p.pose.x, y: p.pose.y }))

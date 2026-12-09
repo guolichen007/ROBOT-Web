@@ -56,12 +56,45 @@ export function mat3Determinant(R: Mat3): number {
   )
 }
 
+export function isValidMat3Shape(input: unknown): input is Mat3 {
+  if (!Array.isArray(input) || input.length !== 3) return false
+  for (let i = 0; i < 3; i++) {
+    const row = input[i]
+    if (!Array.isArray(row) || row.length !== 3) return false
+    for (let j = 0; j < 3; j++) {
+      if (typeof row[j] !== 'number' || !Number.isFinite(row[j])) return false
+    }
+  }
+  return true
+}
+
+/**
+ * Q05: Check that R is a proper orthogonal rotation matrix:
+ *   R^T * R = I  AND  det(R) = +1  within tolerance.
+ * Rejects shear / non-uniform scaling matrices such as diag(2, 0.5, 1) whose det is 1.
+ */
+export function isOrthogonalRotation(R: Mat3, tol = 1e-4): boolean {
+  for (let i = 0; i < 3; i++) {
+    for (let j = 0; j < 3; j++) {
+      const dot = R[0][i] * R[0][j] + R[1][i] * R[1][j] + R[2][i] * R[2][j]
+      const expected = i === j ? 1.0 : 0.0
+      if (!Number.isFinite(dot) || Math.abs(dot - expected) > tol) {
+        return false
+      }
+    }
+  }
+  const det = mat3Determinant(R)
+  return Number.isFinite(det) && Math.abs(det - 1.0) <= tol
+}
+
 export interface DisplaySceneManifest {
   schema: 'firebot.display-scene/1'
   vehicle_context: {
     robot_id: string
     vehicle_id: string
     site_id: string
+    boot_id?: string | null
+    map_version_id?: string | null
     mapping_session_id: string | null
     frame_instance_id: string | null
     context_revision: number
@@ -70,6 +103,7 @@ export interface DisplaySceneManifest {
   display_asset_id: string
   display_sha256: string
   build_version: string
+  transform_version?: string
   units: 'm'
   frame: 'map'
   map_to_gltf: {
@@ -80,6 +114,13 @@ export interface DisplaySceneManifest {
   navigation_use: false
 }
 
+export interface ManifestValidationOptions {
+  /** If provided, verify manifest.display_sha256 matches actual fetched GLB asset SHA256. */
+  actualDisplaySha256?: string
+  /** If true (default), require boot_id and map_version_id/mapping_session_id in vehicle_context. */
+  requireFullContext?: boolean
+}
+
 export interface ManifestValidationResult {
   ok: boolean
   errors: string[]
@@ -87,7 +128,10 @@ export interface ManifestValidationResult {
 
 const SHA256_RE = /^[0-9a-f]{64}$/i
 
-export function validateDisplaySceneManifest(input: unknown): ManifestValidationResult {
+export function validateDisplaySceneManifest(
+  input: unknown,
+  opts: ManifestValidationOptions = {},
+): ManifestValidationResult {
   const errors: string[] = []
   if (!input || typeof input !== 'object') {
     return { ok: false, errors: ['MANIFEST_NOT_OBJECT'] }
@@ -97,8 +141,16 @@ export function validateDisplaySceneManifest(input: unknown): ManifestValidation
   if (m.units !== 'm') errors.push('INVALID_UNITS')
   if (m.frame !== 'map') errors.push('INVALID_FRAME')
   if (m.navigation_use !== false) errors.push('DISPLAY_CANNOT_CLAIM_NAVIGATION')
+  if (!m.build_version || typeof m.build_version !== 'string' || !m.build_version.trim()) {
+    errors.push('MISSING_BUILD_VERSION')
+  }
   if (!m.display_asset_id || !m.display_sha256 || !SHA256_RE.test(m.display_sha256)) {
     errors.push('INVALID_DISPLAY_SHA256')
+  } else if (
+    opts.actualDisplaySha256 &&
+    opts.actualDisplaySha256.toLowerCase() !== m.display_sha256.toLowerCase()
+  ) {
+    errors.push('DISPLAY_SHA256_MISMATCH')
   }
   if (!Array.isArray(m.source_assets) || m.source_assets.length === 0) {
     errors.push('MISSING_SOURCE_ASSETS')
@@ -110,8 +162,25 @@ export function validateDisplaySceneManifest(input: unknown): ManifestValidation
       }
     }
   }
-  if (!m.vehicle_context || !m.vehicle_context.vehicle_id || !m.vehicle_context.site_id) {
+  const vc = m.vehicle_context
+  if (!vc || !vc.robot_id || !vc.vehicle_id || !vc.site_id) {
     errors.push('MISSING_VEHICLE_CONTEXT')
+  } else {
+    if (
+      typeof vc.context_revision !== 'number' ||
+      !Number.isInteger(vc.context_revision) ||
+      vc.context_revision < 0
+    ) {
+      errors.push('INVALID_CONTEXT_REVISION')
+    }
+    if (opts.requireFullContext !== false) {
+      if (!vc.boot_id || typeof vc.boot_id !== 'string' || !vc.boot_id.trim()) {
+        errors.push('MISSING_BOOT_ID')
+      }
+      if (!vc.map_version_id && !vc.mapping_session_id) {
+        errors.push('MISSING_MAP_VERSION_OR_SESSION')
+      }
+    }
   }
   const m2g = m.map_to_gltf
   if (!m2g || !Array.isArray(m2g.origin_xyz) || m2g.origin_xyz.length !== 3) {
@@ -119,12 +188,15 @@ export function validateDisplaySceneManifest(input: unknown): ManifestValidation
   } else if (!m2g.origin_xyz.every((v) => typeof v === 'number' && Number.isFinite(v))) {
     errors.push('NON_FINITE_ORIGIN')
   }
-  if (!m2g || !Array.isArray(m2g.rotation) || m2g.rotation.length !== 3) {
-    errors.push('MISSING_ROTATION')
+  if (!m2g || !isValidMat3Shape(m2g.rotation)) {
+    errors.push('INVALID_ROTATION_MATRIX')
   } else {
-    const det = mat3Determinant(m2g.rotation as unknown as Mat3)
+    const det = mat3Determinant(m2g.rotation)
     if (!Number.isFinite(det) || Math.abs(det - 1.0) > 1e-4) {
       errors.push('ROTATION_DET_NOT_PLUS_ONE')
+    }
+    if (!isOrthogonalRotation(m2g.rotation)) {
+      errors.push('ROTATION_NOT_ORTHOGONAL')
     }
   }
   if (

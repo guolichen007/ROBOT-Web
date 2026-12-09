@@ -41,13 +41,15 @@ describe('R002 B5 VIS-01..03 (R6-11..13, WEB-08, WEB-11, WEB-12)', () => {
     expect(maxErr).toBeLessThan(1e-11)
   })
 
-  it('R6-11: display-scene/1 manifest validator rejects missing metadata or navigation_use=true', () => {
-    const valid = validateDisplaySceneManifest({
-      schema: 'firebot.display-scene/1',
+  it('R6-11 & Q05: display-scene/1 manifest validator enforces orthogonality (rejects diag(2,0.5,1)), full context, and actual SHA256', () => {
+    const validBase = {
+      schema: 'firebot.display-scene/1' as const,
       vehicle_context: {
         robot_id: 'r1',
         vehicle_id: 'SIM-01',
         site_id: 's1',
+        boot_id: 'boot-01',
+        map_version_id: 'mv-1',
         mapping_session_id: 'ms1',
         frame_instance_id: 'frame-1',
         context_revision: 1,
@@ -56,16 +58,47 @@ describe('R002 B5 VIS-01..03 (R6-11..13, WEB-08, WEB-11, WEB-12)', () => {
       display_asset_id: 'd1',
       display_sha256: 'b'.repeat(64),
       build_version: '1.0.0',
-      units: 'm',
-      frame: 'map',
+      units: 'm' as const,
+      frame: 'map' as const,
       map_to_gltf: {
-        origin_xyz: [...ROUND5_ORIGIN_XYZ],
-        rotation: MAP_TO_GLTF_R.map((r) => [...r]),
+        origin_xyz: [...ROUND5_ORIGIN_XYZ] as [number, number, number],
+        rotation: MAP_TO_GLTF_R.map((r) => [...r]) as [
+          [number, number, number],
+          [number, number, number],
+          [number, number, number],
+        ],
       },
-      review_status: 'SAMPLE_PREVIEW',
-      navigation_use: false,
+      review_status: 'SAMPLE_PREVIEW' as const,
+      navigation_use: false as const,
+    }
+    expect(validateDisplaySceneManifest(validBase, { actualDisplaySha256: 'b'.repeat(64) }).ok).toBe(true)
+
+    // Q05 counterexample: diag(2, 0.5, 1) has det=1 but is NOT orthogonal (R^T R != I)
+    const nonOrtho = validateDisplaySceneManifest({
+      ...validBase,
+      map_to_gltf: {
+        origin_xyz: [0, 0, 0],
+        rotation: [
+          [2, 0, 0],
+          [0, 0.5, 0],
+          [0, 0, 1],
+        ],
+      },
     })
-    expect(valid.ok).toBe(true)
+    expect(nonOrtho.ok).toBe(false)
+    expect(nonOrtho.errors).toContain('ROTATION_NOT_ORTHOGONAL')
+
+    // Missing boot_id & mismatched actual display SHA256
+    const missingBoot = validateDisplaySceneManifest(
+      {
+        ...validBase,
+        vehicle_context: { ...validBase.vehicle_context, boot_id: '' },
+      },
+      { actualDisplaySha256: 'c'.repeat(64) },
+    )
+    expect(missingBoot.ok).toBe(false)
+    expect(missingBoot.errors).toContain('MISSING_BOOT_ID')
+    expect(missingBoot.errors).toContain('DISPLAY_SHA256_MISMATCH')
 
     const bad = validateDisplaySceneManifest({
       schema: 'firebot.display-scene/1',

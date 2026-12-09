@@ -97,7 +97,8 @@ import {
   MAP_TO_GLTF_R,
   ROUND5_ORIGIN_XYZ,
   mapToGltf,
-  vehicleHeadingGltf,
+  validateDisplaySceneManifest,
+  type DisplaySceneManifest,
   type Mat3,
   type Vec3,
 } from '@/lib/scene3d/math'
@@ -109,6 +110,20 @@ export interface ViewportSlot {
   center_x: number
   center_y: number
   polygon: Array<{ x: number; y: number }>
+}
+
+export interface ViewportRoute {
+  route_id: string
+  code: string
+  points: Array<{ x: number; y: number }>
+}
+
+export interface ViewportAlarm {
+  id: string
+  label?: string
+  x: number
+  y: number
+  severity?: string
 }
 
 export interface ViewportPose {
@@ -123,12 +138,16 @@ export type CameraPreset = 'NW' | 'NE' | 'SE' | 'SW' | 'TOP'
 const props = withDefaults(
   defineProps<{
     vehicleId?: string | null
+    scopeKey?: string | null
+    manifest?: DisplaySceneManifest | null
     glbBuffer?: ArrayBuffer | null
     pcdLod?: ParsedPcdLod | null
     originXyz?: Vec3
     rotation?: Mat3
     reviewStatus?: 'SAMPLE_PREVIEW' | 'CANDIDATE_UNREVIEWED' | 'CONFIRMED_DISPLAY'
     parkingSlots?: ViewportSlot[]
+    routes?: ViewportRoute[]
+    alarms?: ViewportAlarm[]
     vehiclePose?: ViewportPose | null
     selectedSlotId?: string | null
     initialMode?: '3D' | '2D' | 'RAW'
@@ -138,12 +157,16 @@ const props = withDefaults(
   }>(),
   {
     vehicleId: null,
+    scopeKey: null,
+    manifest: null,
     glbBuffer: null,
     pcdLod: null,
     originXyz: () => ROUND5_ORIGIN_XYZ,
     rotation: () => MAP_TO_GLTF_R,
     reviewStatus: 'SAMPLE_PREVIEW',
     parkingSlots: () => [],
+    routes: () => [],
+    alarms: () => [],
     vehiclePose: null,
     selectedSlotId: null,
     initialMode: '3D',
@@ -163,11 +186,13 @@ const emit = defineEmits<{
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 const requestedMode = ref<'3D' | '2D' | 'RAW'>(props.initialMode)
 const cameraCorner = ref<CameraPreset>('SW')
-const showPcdLayer = ref<boolean>(true)
+// Q11: Default lightweight GLB primary view; raw PCD LOD is opt-in on demand.
+const showPcdLayer = ref<boolean>(false)
 const fallbackReason = ref<string | null>(null)
 const parsedScene = ref<ParsedGlbScene | null>(null)
 const rendererKind = ref<'WEBGL2' | 'CANVAS2D_FALLBACK'>('CANVAS2D_FALLBACK')
 const gpuRendererLabel = ref<string>('UNAVAILABLE')
+let lastMvp: Float32Array | null = null
 
 // WebGL2 GPU resources (disposed cleanly on unmount & asset swap)
 let gl: WebGL2RenderingContext | null = null
@@ -212,8 +237,65 @@ function selectSlot(slotId: string) {
   emit('select-slot', slotId)
 }
 
-function handleStageClick() {
-  // Click on empty background only updates local view; zero downlink.
+function projectToCanvas(p: Vec3, mvp: Float32Array, w: number, h: number): [number, number] | null {
+  const x = mvp[0] * p[0] + mvp[4] * p[1] + mvp[8] * p[2] + mvp[12]
+  const y = mvp[1] * p[0] + mvp[5] * p[1] + mvp[9] * p[2] + mvp[13]
+  const cw = mvp[3] * p[0] + mvp[7] * p[1] + mvp[11] * p[2] + mvp[15]
+  if (cw <= 1e-5) return null
+  const ndcX = x / cw
+  const ndcY = y / cw
+  return [(ndcX * 0.5 + 0.5) * w, (0.5 - ndcY * 0.5) * h]
+}
+
+function pointInPoly2d(px: number, py: number, poly: Array<[number, number]>): boolean {
+  let inside = false
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const xi = poly[i][0], yi = poly[i][1]
+    const xj = poly[j][0], yj = poly[j][1]
+    const intersect = yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi + 1e-12) + xi
+    if (intersect) inside = !inside
+  }
+  return inside
+}
+
+function handleStageClick(ev?: MouseEvent) {
+  // Q11: Real geometric 3D spatial picking synced with 2D slot_id (strictly read-only, zero downlink).
+  if (!ev || !canvasRef.value || !lastMvp || props.parkingSlots.length === 0) return
+  const rect = canvasRef.value.getBoundingClientRect()
+  if (rect.width <= 0 || rect.height <= 0) return
+  const sx = ((ev.clientX - rect.left) / rect.width) * canvasRef.value.width
+  const sy = ((ev.clientY - rect.top) / rect.height) * canvasRef.value.height
+  const w = canvasRef.value.width
+  const h = canvasRef.value.height
+
+  // 1. Exact projected polygon hit test
+  for (const slot of props.parkingSlots) {
+    if (slot.polygon.length < 3) continue
+    const screenPoly: Array<[number, number]> = []
+    for (const pt of slot.polygon) {
+      const q = mapToGltf([pt.x, pt.y, 0.15], props.originXyz, props.rotation)
+      const sp = projectToCanvas(q, lastMvp, w, h)
+      if (sp) screenPoly.push(sp)
+    }
+    if (screenPoly.length >= 3 && pointInPoly2d(sx, sy, screenPoly)) {
+      selectSlot(slot.slot_id)
+      return
+    }
+  }
+  // 2. Nearest projected slot center within 28px
+  let bestId: string | null = null
+  let bestDist = 28
+  for (const slot of props.parkingSlots) {
+    const q = mapToGltf([slot.center_x, slot.center_y, 0.15], props.originXyz, props.rotation)
+    const sp = projectToCanvas(q, lastMvp, w, h)
+    if (!sp) continue
+    const d = Math.hypot(sp[0] - sx, sp[1] - sy)
+    if (d < bestDist) {
+      bestDist = d
+      bestId = slot.slot_id
+    }
+  }
+  if (bestId) selectSlot(bestId)
 }
 
 function compileShader(ctx: WebGL2RenderingContext, type: number, src: string): WebGLShader {
@@ -432,8 +514,18 @@ function mat4LookAt(eye: Vec3, center: Vec3, up: Vec3): Float32Array {
 function loadGlb(buf: ArrayBuffer | null | undefined) {
   parsedScene.value = null
   fallbackReason.value = null
+  // Q05: Enforce DisplaySceneManifest validation at the real viewport entry whenever manifest is supplied
+  if (props.manifest) {
+    const check = validateDisplaySceneManifest(props.manifest)
+    if (!check.ok) {
+      const code = `MANIFEST_INVALID:${check.errors[0] || 'UNKNOWN'}`
+      fallbackReason.value = code
+      emit('fallback', code)
+      return
+    }
+  }
   if (!buf) {
-    if (requestedMode.value === '3D' && !props.pcdLod) {
+    if (requestedMode.value === '3D' && !props.pcdLod && props.parkingSlots.length === 0) {
       fallbackReason.value = 'NO_GLB_ASSET'
       emit('fallback', 'NO_GLB_ASSET')
     }
@@ -489,6 +581,7 @@ function renderWebGL2() {
   const proj = mat4Perspective((45 * Math.PI) / 180, w / Math.max(1, h), 0.2, span * 8)
   const view = mat4LookAt(eye, [cx, cy, cz], [0, 1, 0])
   const mvp = mat4Multiply(proj, view)
+  lastMvp = mvp
 
   // 1. Observed GLB candidate surfaces (default light-gray / vertical blue-gray)
   if (effectiveMode.value !== 'RAW' && meshDrawItems.length > 0) {
@@ -524,8 +617,13 @@ function renderWebGL2() {
     gl.disableVertexAttribArray(iLoc)
   }
 
-  // 3. Parking slots & LIVE synthetic vehicle marker
-  if (props.parkingSlots.length > 0 || (props.vehiclePose && props.vehiclePose.state === 'LIVE')) {
+  // 3. Parking slots, patrol routes, active alarm beacons & real-dimension vehicle footprint (Q11)
+  if (
+    props.parkingSlots.length > 0 ||
+    props.routes.length > 0 ||
+    props.alarms.length > 0 ||
+    (props.vehiclePose && props.vehiclePose.state === 'LIVE')
+  ) {
     gl.useProgram(lineProg)
     gl.uniformMatrix4fv(gl.getUniformLocation(lineProg, 'uMvp'), false, mvp)
     const lLoc = gl.getAttribLocation(lineProg, 'aPos')
@@ -533,6 +631,7 @@ function renderWebGL2() {
     const tmpBuf = gl.createBuffer()!
     gl.bindBuffer(gl.ARRAY_BUFFER, tmpBuf)
     gl.enableVertexAttribArray(lLoc)
+    // 3a. Parking slot polygons
     for (const slot of props.parkingSlots) {
       if (slot.polygon.length < 3) continue
       const verts: number[] = []
@@ -546,18 +645,57 @@ function renderWebGL2() {
       gl.uniform4fv(cLoc, sel ? [0.13, 0.83, 0.93, 1.0] : [0.75, 0.82, 0.90, 0.95])
       gl.drawArrays(gl.LINE_LOOP, 0, slot.polygon.length)
     }
+    // 3b. Patrol route polylines (amber/gold)
+    for (const route of props.routes) {
+      if (route.points.length < 2) continue
+      const rVerts: number[] = []
+      for (const pt of route.points) {
+        const q = mapToGltf([pt.x, pt.y, 0.25], props.originXyz, props.rotation)
+        rVerts.push(q[0], q[1], q[2])
+      }
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(rVerts), gl.STREAM_DRAW)
+      gl.vertexAttribPointer(lLoc, 3, gl.FLOAT, false, 0, 0)
+      gl.uniform4fv(cLoc, [0.96, 0.62, 0.04, 0.95])
+      gl.drawArrays(gl.LINE_STRIP, 0, route.points.length)
+    }
+    // 3c. Active fire alarm spatial markers (crimson vertical beacon + base ring)
+    for (const alarm of props.alarms) {
+      const base = mapToGltf([alarm.x, alarm.y, 0.15], props.originXyz, props.rotation)
+      const top = mapToGltf([alarm.x, alarm.y, 2.2], props.originXyz, props.rotation)
+      const aVerts = new Float32Array([base[0], base[1], base[2], top[0], top[1], top[2]])
+      gl.bufferData(gl.ARRAY_BUFFER, aVerts, gl.STREAM_DRAW)
+      gl.vertexAttribPointer(lLoc, 3, gl.FLOAT, false, 0, 0)
+      gl.uniform4fv(cLoc, [0.94, 0.27, 0.27, 1.0])
+      gl.drawArrays(gl.LINES, 0, 2)
+      gl.drawArrays(gl.POINTS, 0, 2)
+    }
+    // 3d. Real-dimension vehicle footprint box (1.2m L x 0.8m W x 0.9m H) + heading arrow
     if (props.vehiclePose && props.vehiclePose.state === 'LIVE') {
-      const q = mapToGltf([props.vehiclePose.x, props.vehiclePose.y, 0.35], props.originXyz, props.rotation)
-      const dir = vehicleHeadingGltf(props.vehiclePose.yaw, props.rotation)
-      const vArr = new Float32Array([
-        q[0], q[1], q[2],
-        q[0] + dir[0] * 1.8, q[1] + dir[1] * 1.8, q[2] + dir[2] * 1.8,
-      ])
-      gl.bufferData(gl.ARRAY_BUFFER, vArr, gl.STREAM_DRAW)
+      const { x, y, yaw } = props.vehiclePose
+      const c = Math.cos(yaw)
+      const s = Math.sin(yaw)
+      const hl = 0.6
+      const hw = 0.4
+      const cornersWorld: Array<[number, number]> = [
+        [x + c * hl - s * hw, y + s * hl + c * hw],
+        [x + c * hl + s * hw, y + s * hl - c * hw],
+        [x - c * hl + s * hw, y - s * hl - c * hw],
+        [x - c * hl - s * hw, y - s * hl + c * hw],
+      ]
+      const bot = cornersWorld.map(([wx, wy]) => mapToGltf([wx, wy, 0.05], props.originXyz, props.rotation))
+      const top = cornersWorld.map(([wx, wy]) => mapToGltf([wx, wy, 0.95], props.originXyz, props.rotation))
+      const boxLines: number[] = []
+      for (let i = 0; i < 4; i++) {
+        const j = (i + 1) % 4
+        boxLines.push(...bot[i], ...bot[j], ...top[i], ...top[j], ...bot[i], ...top[i])
+      }
+      const nose = mapToGltf([x + c * 1.4, y + s * 1.4, 0.5], props.originXyz, props.rotation)
+      const ctr = mapToGltf([x, y, 0.5], props.originXyz, props.rotation)
+      boxLines.push(...ctr, ...nose)
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(boxLines), gl.STREAM_DRAW)
       gl.vertexAttribPointer(lLoc, 3, gl.FLOAT, false, 0, 0)
       gl.uniform4fv(cLoc, [0.22, 0.74, 0.97, 1.0])
-      gl.drawArrays(gl.LINES, 0, 2)
-      gl.drawArrays(gl.POINTS, 0, 1)
+      gl.drawArrays(gl.LINES, 0, boxLines.length / 3)
     }
     gl.disableVertexAttribArray(lLoc)
     gl.deleteBuffer(tmpBuf)
@@ -583,7 +721,21 @@ function renderFrame() {
 }
 
 watch(
-  () => [props.glbBuffer, props.pcdLod],
+  () => [props.scopeKey, props.vehicleId],
+  () => {
+    // Q11: Immediately clear GPU buffers & cached MVP on vehicle/session/permission change
+    disposeGpuBuffers()
+    lastMvp = null
+    if (props.glbBuffer || props.pcdLod) {
+      loadGlb(props.glbBuffer)
+      uploadSceneToGpu()
+    }
+    renderFrame()
+  },
+)
+
+watch(
+  () => [props.glbBuffer, props.pcdLod, props.manifest],
   () => {
     loadGlb(props.glbBuffer)
     uploadSceneToGpu()
@@ -594,9 +746,10 @@ watch(
 
 watch(
   () => [
-    props.vehicleId,
     props.selectedSlotId,
     props.parkingSlots,
+    props.routes,
+    props.alarms,
     props.vehiclePose,
     props.orbitYawOffsetRad,
   ],

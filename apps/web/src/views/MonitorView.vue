@@ -4,6 +4,12 @@ import { useRouter } from 'vue-router'
 import { ChevronDownIcon, LayersIcon } from 'tdesign-icons-vue-next'
 import MapCanvas from '@/components/MapCanvas.vue'
 import SceneMapCanvas from '@/components/SceneMapCanvas.vue'
+import SceneViewport3D, {
+  type ViewportAlarm,
+  type ViewportPose,
+  type ViewportRoute,
+  type ViewportSlot,
+} from '@/components/scene3d/SceneViewport3D.vue'
 import ScenePointBar from '@/components/monitor/ScenePointBar.vue'
 import SceneSlotBar from '@/components/monitor/SceneSlotBar.vue'
 import SceneMissionStrip from '@/components/monitor/SceneMissionStrip.vue'
@@ -64,6 +70,59 @@ const CONTROL_TABS = [
   { id: 'monitor', label: '监测' },
 ] as const
 const mapMode = ref('live')
+// R002 RC1-FIX Q11: 正式工业首页 2D / 3D 视口切换（默认保持真实 2D 导航底图，支持一键切换 3D 并在异常时回退 2D）
+const sceneViewportMode = ref<'2D' | '3D'>('2D')
+const viewport3dFallbackNotice = ref('')
+
+const viewport3dSlots = computed<ViewportSlot[]>(() =>
+  (sceneView.value?.scene?.parking_slots ?? []).map((s) => ({
+    slot_id: s.slot_id,
+    code: s.code,
+    center_x: s.center_x,
+    center_y: s.center_y,
+    polygon: s.polygon ?? [],
+  })),
+)
+
+const viewport3dRoutes = computed<ViewportRoute[]>(() => {
+  const sc = sceneView.value?.scene
+  if (!sc) return []
+  const byId = new Map(sc.points.map((p) => [p.point_id, p]))
+  return (sc.routes ?? []).map((r) => ({
+    route_id: r.route_id,
+    code: r.code,
+    points: (r.points ?? [])
+      .map((entry) => byId.get(typeof entry === 'string' ? entry : entry.point_id))
+      .filter((p): p is NonNullable<typeof p> => Boolean(p))
+      .map((p) => ({ x: p.x, y: p.y })),
+  }))
+})
+
+const viewport3dAlarms = computed<ViewportAlarm[]>(() =>
+  activeAlarms.value
+    .filter((a) => typeof a.source_position_json?.x === 'number' && typeof a.source_position_json?.y === 'number')
+    .map((a) => ({
+      id: a.id,
+      label: a.event_code,
+      x: Number(a.source_position_json!.x),
+      y: Number(a.source_position_json!.y),
+      severity: a.severity,
+    })),
+)
+
+const viewport3dPose = computed<ViewportPose | null>(() => {
+  const p = sceneView.value?.pose
+  if (!p || p.x == null || p.y == null) return null
+  const st = consoleScene.poseState.value
+  const mapped: ViewportPose['state'] =
+    st === 'LIVE' ? 'LIVE' : st === 'STALE' ? 'STALE' : 'UNKNOWN'
+  return { x: p.x, y: p.y, yaw: p.theta ?? 0, state: mapped }
+})
+
+function onViewport3dFallback(reason: string): void {
+  viewport3dFallbackNotice.value = `3D 视口已安全回退至 2D 导航底图（${reason}）`
+  sceneViewportMode.value = '2D'
+}
 // WEB-HMI-UI-01：车端诊断独立折叠详情区（默认折叠）
 const diagnosticsOpen = ref(false)
 const videoFloatOpen = ref(false)
@@ -974,6 +1033,24 @@ onUnmounted(() => {
             </button>
           </nav>
           <div v-if="mapKind === 'scene' && sceneView?.scene" class="scene-slot-toolbar">
+            <div class="hmi-map-tabs" role="group" aria-label="视图维度">
+              <button
+                type="button"
+                data-testid="monitor-view-2d"
+                :aria-pressed="sceneViewportMode === '2D'"
+                @click="sceneViewportMode = '2D'"
+              >
+                2D 地图
+              </button>
+              <button
+                type="button"
+                data-testid="monitor-view-3d"
+                :aria-pressed="sceneViewportMode === '3D'"
+                @click="viewport3dFallbackNotice = ''; sceneViewportMode = '3D'"
+              >
+                3D 视图
+              </button>
+            </div>
             <span class="scene-slot-summary" data-testid="scene-slot-count">
               车位 {{ sceneSlotCount
               }}<template v-if="selectedSceneSlot"> · 已选 {{ selectedSceneSlot.code }}</template>
@@ -1015,8 +1092,32 @@ onUnmounted(() => {
             </div>
           </div>
         </header>
+        <p
+          v-if="viewport3dFallbackNotice"
+          class="scene-fallback-banner"
+          data-testid="monitor-3d-fallback-banner"
+          role="status"
+        >
+          {{ viewport3dFallbackNotice }}
+        </p>
+        <SceneViewport3D
+          v-if="mapKind === 'scene' && sceneView && sceneViewportMode === '3D'"
+          data-testid="monitor-scene-viewport-3d"
+          :vehicle-id="robot?.vehicle_id ?? null"
+          :scope-key="`${consoleScope.scopeKey}|${sceneView.scene?.scene_id ?? ''}`"
+          :parking-slots="layers.slots ? viewport3dSlots : []"
+          :routes="layers.route ? viewport3dRoutes : []"
+          :alarms="viewport3dAlarms"
+          :vehicle-pose="viewport3dPose"
+          :selected-slot-id="selectedSceneSlotId"
+          review-status="SAMPLE_PREVIEW"
+          initial-mode="3D"
+          @select-slot="selectSceneSlot($event)"
+          @mode-change="($event === '2D') && (sceneViewportMode = '2D')"
+          @fallback="onViewport3dFallback"
+        />
         <SceneMapCanvas
-          v-if="mapKind === 'scene' && sceneView"
+          v-else-if="mapKind === 'scene' && sceneView"
           :view="sceneView"
           :pose-state="consoleScene.poseState.value"
           :track="consoleScene.track.value.points"
