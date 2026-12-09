@@ -198,26 +198,26 @@ describe('R002 B4 PARK-01..07 deterministic parking row generator', () => {
         prefix: 'P-',
         start_number: 1,
       },
-      editor.state.parking_slots,
+      editor.scene.parking_slots,
       BOUNDS,
     )
     expect(preview.ok).toBe(true)
 
     const ids1 = editor.applyParkingRowBatch(preview.slots, 'op-row-1')
     expect(ids1).toHaveLength(4)
-    expect(editor.state.parking_slots).toHaveLength(4)
+    expect(editor.scene.parking_slots).toHaveLength(4)
 
     // Idempotent retry with same operationId adds 0 slots
     const ids2 = editor.applyParkingRowBatch(preview.slots, 'op-row-1')
     expect(ids2).toHaveLength(0)
-    expect(editor.state.parking_slots).toHaveLength(4)
+    expect(editor.scene.parking_slots).toHaveLength(4)
 
     // ONE undo removes all 4 slots atomically
     editor.undo()
-    expect(editor.state.parking_slots).toHaveLength(0)
+    expect(editor.scene.parking_slots).toHaveLength(0)
 
     // ONE redo restores all 4 slots atomically
     editor.redo()
-    expect(editor.state.parking_slots).toHaveLength(4)
+    expect(editor.scene.parking_slots).toHaveLength(4)
   })
 })

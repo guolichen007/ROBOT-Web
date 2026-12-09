@@ -112,14 +112,17 @@ export function useConsoleScene(
       void refresh()
     })
   }
-  // boot / user / permission change: the held admission is void until a new answer arrives
+  // R002 B5 (AUTH-32 / WEB-06 / WEB-07): boot / session / user / permission change MUST clear
+  // the cached view & spatial track immediately so revoked/old maps NEVER remain visible as STALE.
   watch(
     () => scope?.value.scopeKey ?? '',
     (key, before) => {
       if (key === before) return
       generation += 1
-      if (view.value) view.value = { ...view.value, mission_admission: null }
+      view.value = null
+      error.value = ''
       fetchedAt.value = 0
+      track.value = emptyPoseTrack()
       void refresh()
     },
   )
