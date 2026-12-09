@@ -82,6 +82,9 @@ def build_return_task(
         semantic_revision_snapshot=trajectory.semantic_revision
         if hasattr(trajectory, "semantic_revision")
         else 1,
+        site_id_snapshot=robot.site_id,
+        mapping_session_id_snapshot=robot.current_mapping_session_id,
+        attribution_state="FROZEN",
         trajectory_snapshot_json=return_path,
         parameters_json={
             "source": source,
@@ -105,6 +108,7 @@ def build_return_task(
             "target_pose": waiting.pose_json,
         },
     )
+    task.parameters_json = {**(task.parameters_json or {}), "initiating_command_id": command.command_id}
     task.status = "QUEUED"
     task.phase = "COMMAND_QUEUED"
     return task, command.command_id

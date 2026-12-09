@@ -97,6 +97,9 @@ def build_patrol_task(
         map_id_snapshot=version.map_id,
         map_version_snapshot=version.version,
         semantic_revision_snapshot=version.semantic_revision,
+        site_id_snapshot=robot.site_id,
+        mapping_session_id_snapshot=robot.current_mapping_session_id,
+        attribution_state="FROZEN",
         trajectory_snapshot_json=trajectory.path_json if trajectory else None,
         parameters_json={
             "source": source,

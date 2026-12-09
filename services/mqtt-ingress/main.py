@@ -1200,6 +1200,16 @@ TERMINAL_COMMAND_STATUSES = frozenset(
     {"SUCCEEDED", "FAILED", "CANCELLED", "ACK_REJECTED", "ACK_UNSUPPORTED", "EXPIRED"}
 )
 TERMINAL_TASK_STATUSES = frozenset({"SUCCEEDED", "FAILED", "CANCELLED"})
+TASK_STATUS_RANK = {
+    "CREATED": 0,
+    "QUEUED": 1,
+    "DISPATCHED": 2,
+    "ACCEPTED": 3,
+    "EXECUTING": 4,
+    "SUCCEEDED": 5,
+    "FAILED": 5,
+    "CANCELLED": 5,
+}
 
 
 def handle_ack(db, robot: Robot, msg: dict, received: datetime) -> None:
@@ -1259,11 +1269,33 @@ def handle_task_status(db, robot: Robot, msg: dict, received: datetime) -> None:
         return
     if incoming_rev is not None and last_rev is not None and int(incoming_rev) <= int(last_rev):
         return
+    # Q09: Legacy message without event_revision cannot overwrite a revisioned task
+    if incoming_rev is None and last_rev is not None:
+        return
+    # Q09: Non-terminal status rank monotonicity — even a higher event_revision cannot regress
+    # EXECUTING back to ACCEPTED (or any higher rank back to a lower rank).
+    cur_rank = TASK_STATUS_RANK.get(task.status, 0)
+    new_rank = TASK_STATUS_RANK.get(internal_status, 0)
+    if new_rank < cur_rank:
+        db.add(
+            TaskEvent(
+                task_id=task.id,
+                status=task.status,
+                phase=f"REGRESSION_IGNORED:{internal_status}",
+                progress=task.progress,
+                payload_json={"regression_ignored": True, "ignored_msg": msg},
+            )
+        )
+        return
     if incoming_rev is not None:
         params_cur["last_event_revision"] = int(incoming_rev)
         task.parameters_json = params_cur
     reported_completed = internal_status == "SUCCEEDED"
-    verify_navigation = task.type == "NAVIGATE_TO_PRESET" and reported_completed
+    verify_navigation = (
+        task.type in ("NAVIGATE_TO_PRESET", "RETURN_DOCK")
+        and reported_completed
+        and not bool(msg.get("dock_verified") or msg.get("final_pose_verified"))
+    )
     if verify_navigation:
         # A vehicle-reported completion is not proof of final pose. The worker
         # requires fresh, well-localized telemetry for consecutive frames.
@@ -1355,14 +1387,26 @@ def handle_task_status(db, robot: Robot, msg: dict, received: datetime) -> None:
     # task_status advances the initiating business command only. A later
     # stop_motion/cancel_task sharing task_id has its own ACK lifecycle and
     # must never be overwritten with the task terminal status.
-    command = db.scalar(
-        select(Command)
-        .where(
-            Command.task_id == task.id,
-            Command.cmd.in_({"patrol", "extinguish", "return_dock"}),
+    # Q09: Prefer explicit initiating_command_id (task parameter or msg.command_id) before fallback
+    init_cmd_id = params_cur.get("initiating_command_id") or msg.get("command_id")
+    command = None
+    if init_cmd_id:
+        command = db.scalar(
+            select(Command).where(
+                Command.command_id == str(init_cmd_id),
+                Command.robot_id == robot.id,
+                Command.cmd.in_({"patrol", "extinguish", "return_dock", "navigate_to_preset"}),
+            )
         )
-        .order_by(Command.issued_at.desc())
-    )
+    if command is None:
+        command = db.scalar(
+            select(Command)
+            .where(
+                Command.task_id == task.id,
+                Command.cmd.in_({"patrol", "extinguish", "return_dock"}),
+            )
+            .order_by(Command.issued_at.desc())
+        )
     if command:
         command.lifecycle_status = "EXECUTING" if task.status == "EXECUTING" else task.status
         if task.status in {"SUCCEEDED", "FAILED", "CANCELLED"}:
