@@ -35,7 +35,12 @@ from app.core.dependencies import (
     require_permission,
 )
 from app.core.errors import PlatformError
-from app.core.scope import allowed_site_ids, assert_robot_visible, map_visible
+from app.core.scope import (
+    allowed_direct_robot_ids,
+    allowed_site_ids,
+    assert_robot_visible,
+    map_visible,
+)
 from app.db.models import (
     Asset,
     Map,
@@ -1026,7 +1031,7 @@ def set_nav_map_checksum(
 @router.get("")
 def list_scenes(
     db: DbSession,
-    _: AuthContext = Depends(require_permission("map.read")),
+    auth: AuthContext = Depends(require_permission("map.read")),
     site_id: str | None = None,
     page: int = 1,
     page_size: int = 200,
@@ -1035,9 +1040,7 @@ def list_scenes(
 ) -> dict:
     """Saved V2.1 scenes (storage_version=2) for the reopen entry of the editor.
 
-    WEB-HARDWARE-READY-02 MAP-01..03：分页 + 搜索（map_code/version）+ 状态筛选 +
-    checksum/资产摘要分列（nav_image_sha256 / nav_yaml_sha256 / nav_map_checksum /
-    has_nav_image / has_nav_yaml / display_layers）。
+    WEB-HARDWARE-READY-02 MAP-01..03 + R002 R1：先按 AuthContext 范围过滤再统计 total 与分页。
     """
     page = max(1, page)
     page_size = min(max(1, page_size), 200)
@@ -1046,6 +1049,17 @@ def list_scenes(
         .join(Map, Map.id == MapVersion.map_id)
         .where(MapVersion.storage_version == 2)
     )
+    sites = allowed_site_ids(db, auth)
+    if sites is not None:
+        direct_robots = allowed_direct_robot_ids(auth)
+        clauses = []
+        if sites:
+            clauses.append(Map.site_id.in_(sites))
+        if direct_robots:
+            clauses.append(Map.robot_id.in_(direct_robots))
+        if not clauses:
+            return {"items": [], "total": 0, "page": page, "page_size": page_size}
+        query = query.where(or_(*clauses) if len(clauses) > 1 else clauses[0])
     if site_id:
         query = query.where(Map.site_id == site_id)
     if status:
@@ -1115,14 +1129,14 @@ def _field_diff(base: Any, other: Any) -> dict[str, Any]:
 def compare_versions(
     scene_id: str,
     db: DbSession,
-    _: AuthContext = Depends(require_permission("map.read")),
+    auth: AuthContext = Depends(require_permission("map.read")),
     other: str | None = None,
 ) -> dict:
-    """MAP-05 版本比较：两版本身份/几何/校验和/点线车位走廊差异（只读，跨站点拒绝）。"""
+    """MAP-05 + R002 R1 版本比较：两侧版本均必须对当前账号可见（不可见返回 404）。"""
     if not other:
         raise PlatformError("COMPARE_TARGET_REQUIRED", "缺少 other 版本 ID", status_code=422)
-    base = _v2(db, scene_id)
-    target = _v2(db, other)
+    base = _assert_scene_visible(db, auth, _v2(db, scene_id))
+    target = _assert_scene_visible(db, auth, _v2(db, other))
     if base.map_id != target.map_id:
         raise PlatformError(
             "SCENE_SITE_MISMATCH", "只能比较同一地图（站点）下的版本", status_code=409
@@ -1630,11 +1644,11 @@ def _verified_asset_bytes(db, version: MapVersion) -> bytes:
 
 @router.get("/{scene_id}/manifest")
 def scene_manifest(
-    scene_id: str, db: DbSession, _: AuthContext = Depends(require_permission("map.read"))
+    scene_id: str, db: DbSession, auth: AuthContext = Depends(require_permission("map.read"))
 ) -> dict:
     from services import contracts_v21 as c
 
-    version = _v2(db, scene_id)
+    version = _assert_scene_visible(db, auth, _v2(db, scene_id))
     content = _verified_asset_bytes(db, version)
     doc, arrivals = c.split_scene_asset(json.loads(content))
     if doc.get("digest") != version.scene_digest or c.scene_digest(doc) != version.scene_digest:

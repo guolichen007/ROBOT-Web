@@ -85,9 +85,9 @@ def new_draft(
     db: DbSession,
     auth: AuthContext = Depends(require_permission("map.edit")),
 ) -> dict:
-    from app.modules.scenes.router import _v2, scene_payload
+    from app.modules.scenes.router import _assert_scene_visible, _v2, scene_payload
 
-    src = _v2(db, scene_id)
+    src = _assert_scene_visible(db, auth, _v2(db, scene_id))
     if db.scalar(
         select(MapVersion.id).where(
             MapVersion.map_id == src.map_id, MapVersion.version == payload.version

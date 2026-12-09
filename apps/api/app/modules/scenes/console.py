@@ -351,8 +351,17 @@ def console_view(
         mode = "LOADED"
     binding = db.get(RobotConsoleScene, robot.id)
     if version is None and binding is not None:
-        version = db.get(MapVersion, binding.map_version_id)
-        if version is not None:
+        candidate = db.get(MapVersion, binding.map_version_id)
+        if candidate is not None:
+            cand_map = db.get(Map, candidate.map_id)
+            # R002 R1 (MAP-24): If a robot has an active MappingSession, NEVER fallback to
+            # an old console binding belonging to a different/closed MappingSession!
+            if robot.current_mapping_session_id and (
+                cand_map is None or cand_map.mapping_session_id != robot.current_mapping_session_id
+            ):
+                candidate = None
+        if candidate is not None:
+            version = candidate
             mode = {
                 "PUBLISHED": "BOUND_PUBLISHED",
                 "DRAFT": "BOUND_DRAFT_PREVIEW",
@@ -395,26 +404,40 @@ def console_view(
         scene_status = "SCENE_V2_MAP_MISMATCH" if reported else "SCENE_V2_NOT_CONFIGURED"
     else:
         scene_status = "LEGACY_MAP" if legacy_ok else "NO_MAP"
+    from app.modules.scenes.mapping_sessions import build_vehicle_context
+
+    can_map = permissions is None or "map.read" in permissions
+    can_loc = permissions is None or "robot.location.read" in permissions
+    pose_payload = pose_view(robot, latest, identity, now=now, stale_s=stale_seconds(db, robot))
+    if not can_loc and isinstance(pose_payload, dict):
+        pose_payload = {
+            **pose_payload,
+            "x": None,
+            "y": None,
+            "yaw": None,
+            "state": "HIDDEN",
+        }
     return {
         "vehicle_id": robot.vehicle_id,
+        "vehicle_context": build_vehicle_context(db, robot),
         "environment": "SIM" if is_synthetic_namespace(robot.vehicle_id) else "REAL",
         "server_now": now.isoformat(),
         # WEB-R4 P0-01: SCENE_V2 | LEGACY_V1 | LEGACY_TEST (explicit test config only)
         "business_mode": mode_of_vehicle,
-        "scene_status": scene_status,
-        "mode": mode,
-        "draft_preview": mode == "BOUND_DRAFT_PREVIEW",
+        "scene_status": scene_status if can_map else "PERMISSION_DENIED",
+        "mode": mode if can_map else "NONE",
+        "draft_preview": mode == "BOUND_DRAFT_PREVIEW" if can_map else False,
         "binding": (
             {
                 "map_version_id": binding.map_version_id,
                 "bound_at": binding.bound_at.isoformat() if binding.bound_at else None,
             }
-            if binding
+            if (binding and can_map and version is not None)
             else None
         ),
-        "scene": scene,
-        "map_identity": identity,
-        "pose": pose_view(robot, latest, identity, now=now, stale_s=stale_seconds(db, robot)),
+        "scene": scene if can_map else None,
+        "map_identity": identity if can_map else None,
+        "pose": pose_payload,
         # the legacy site map may be shown only for a vehicle that is itself on that map; a
         # vehicle with a V2 scene binding or another map NEVER falls back to the demo map
         "legacy_map_allowed": legacy_ok,
