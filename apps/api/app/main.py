@@ -68,8 +68,21 @@ def check_operating_site() -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    import asyncio
+    from app.modules.media.session_manager import media_reconciler_loop
+
     check_operating_site()
-    yield
+    stop_event = asyncio.Event()
+    reconciler_task = asyncio.create_task(media_reconciler_loop(stop_event))
+    try:
+        yield
+    finally:
+        stop_event.set()
+        reconciler_task.cancel()
+        try:
+            await reconciler_task
+        except asyncio.CancelledError:
+            pass
 
 
 app = FastAPI(

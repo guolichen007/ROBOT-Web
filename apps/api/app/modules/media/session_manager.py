@@ -74,11 +74,24 @@ class HttpMediaMTXClient:
             raise MediaControlAPIError(f"MediaMTX Control API unreachable: {exc}") from exc
 
     def list_webrtc_sessions(self) -> list[dict[str, Any]]:
-        status, body = self._request("GET", "/v3/webrtcsessions/list")
-        if status != 200:
-            raise MediaControlAPIError(f"Unexpected status {status} from /v3/webrtcsessions/list")
-        items = body.get("items")
-        return list(items) if isinstance(items, list) else []
+        """Paginate MediaMTX v1.18.2 /v3/webrtcsessions/list so >100 sessions are never missed (Q10)."""
+        all_items: list[dict[str, Any]] = []
+        page = 0
+        items_per_page = 100
+        while True:
+            status, body = self._request(
+                "GET", f"/v3/webrtcsessions/list?page={page}&itemsPerPage={items_per_page}"
+            )
+            if status != 200:
+                raise MediaControlAPIError(f"Unexpected status {status} from /v3/webrtcsessions/list")
+            items = body.get("items")
+            if isinstance(items, list):
+                all_items.extend(items)
+            page_count = int(body.get("pageCount") or 1)
+            page += 1
+            if page >= page_count or not items:
+                break
+        return all_items
 
     def get_webrtc_session(self, session_id: str) -> dict[str, Any] | None:
         status, body = self._request("GET", f"/v3/webrtcsessions/get/{session_id}")
@@ -120,8 +133,27 @@ def set_instance_degraded(instance_id: str, reason: str | None) -> None:
         _INSTANCE_DEGRADED[instance_id] = reason
 
 
-def instance_degraded_reason(instance_id: str) -> str | None:
-    return _INSTANCE_DEGRADED.get(instance_id)
+def instance_degraded_reason(instance_id: str, db: Session | None = None) -> str | None:
+    """Q04/Q10: Persistent + aggregated per-instance HOLD check.
+
+    Survives API process restarts by inspecting DB for any unresolved UNKNOWN sessions on
+    this media_instance_id, in addition to live Control API outage flags.
+    """
+    mem_reason = _INSTANCE_DEGRADED.get(instance_id)
+    if mem_reason:
+        return mem_reason
+    if db is not None:
+        has_unknown = db.scalar(
+            select(MediaReadSession.id)
+            .where(
+                MediaReadSession.media_instance_id == instance_id,
+                MediaReadSession.state == "UNKNOWN",
+            )
+            .limit(1)
+        )
+        if has_unknown is not None:
+            return "UNRESOLVED_UNKNOWN_SESSIONS"
+    return None
 
 
 def parse_valid_uuid(raw_id: str | None) -> str:
@@ -159,7 +191,7 @@ def register_read_session(
 ) -> MediaReadSession:
     """Persistently record an admitted MediaMTX v1.18.2 WebRTC read session BEFORE returning 2xx."""
     now = now or datetime.now(UTC)
-    degraded = instance_degraded_reason(media_instance_id)
+    degraded = instance_degraded_reason(media_instance_id, db=db)
     if degraded:
         raise PlatformError(
             "MEDIA_CONTROL_API_HOLD",
@@ -255,32 +287,37 @@ def _attempt_kick_session(
 ) -> str:
     """Kick a single session by exact UUID on MediaMTX v1.18.2.
 
-    Handles M03 race: if kick returns 404 while session was authorized within `grace_seconds`,
-    keep state=REVOKE_PENDING so a subsequent reconcile catches late-registered handshakes.
-    Handles M06 outage: Control API errors mark state=UNKNOWN and put instance on HOLD.
+    Q04 fixes:
+    - Handshake race (M03): while `age < grace_seconds`, 404 ALWAYS keeps REVOKE_PENDING_HANDSHAKE_RACE
+      regardless of kick_attempts (retry count NEVER substitutes for elapsed handshake grace window).
+    - Per-instance HOLD: NEVER clears _INSTANCE_DEGRADED inside a single-session kick! Clearing HOLD
+      happens ONLY in reconcile_media_sessions after verifying zero UNKNOWN sessions remain on that instance.
+    - Exhausted retries on a still-listed session escalate to UNKNOWN + instance HOLD (never silently CLOSED).
     """
     row.last_checked_at = now
     row.kick_attempts = int(row.kick_attempts or 0) + 1
     try:
         kicked = client.kick_webrtc_session(row.session_id)
         if kicked:
-            # Verify removal via GET /v3/webrtcsessions/get/{id}
             still_there = client.get_webrtc_session(row.session_id)
             if still_there is None:
                 row.state = "CLOSED"
                 row.revoked_at = row.revoked_at or now
-                set_instance_degraded(row.media_instance_id, None)
                 return "CLOSED_KICKED"
+            if row.kick_attempts >= MAX_REVOKE_RETRIES:
+                row.state = "UNKNOWN"
+                row.reason = f"{row.reason or 'REVOKED'}|STILL_LISTED_AFTER_RETRIES"[:255]
+                set_instance_degraded(row.media_instance_id, "STILL_LISTED_AFTER_RETRIES")
+                return "UNKNOWN_HOLD"
             row.state = "REVOKE_PENDING"
             return "REVOKE_PENDING_STILL_LISTED"
         # kick returned 404: distinguish late-handshake race (M03) vs natural close (M05)
         age = (now - row.authorized_at).total_seconds()
-        if age < grace_seconds and row.kick_attempts < MAX_REVOKE_RETRIES:
+        if age < grace_seconds:
             row.state = "REVOKE_PENDING"
             return "REVOKE_PENDING_HANDSHAKE_RACE"
         row.state = "CLOSED"
         row.revoked_at = row.revoked_at or now
-        set_instance_degraded(row.media_instance_id, None)
         return "CLOSED_ABSENT_AFTER_GRACE"
     except MediaControlAPIError as exc:
         row.state = "UNKNOWN"
@@ -354,7 +391,6 @@ def reconcile_media_sessions(
     if kick_unattributed_readers and client is not None:
         try:
             live = client.list_webrtc_sessions()
-            set_instance_degraded(instance_id, None)
             known_active = set(
                 db.scalars(
                     select(MediaReadSession.session_id).where(
@@ -375,4 +411,50 @@ def reconcile_media_sessions(
             summary["control_api_degraded"] = True
 
     db.flush()
+    # Q04/Q10: Aggregate instance health ONLY across ALL sessions of this instance.
+    # Clear _INSTANCE_DEGRADED only if Control API succeeded in this sweep AND zero UNKNOWN rows remain.
+    remaining_unknown = db.scalar(
+        select(MediaReadSession.id)
+        .where(
+            MediaReadSession.media_instance_id == instance_id,
+            MediaReadSession.state == "UNKNOWN",
+        )
+        .limit(1)
+    )
+    if remaining_unknown is not None:
+        summary["control_api_degraded"] = True
+        if not _INSTANCE_DEGRADED.get(instance_id):
+            set_instance_degraded(instance_id, "UNRESOLVED_UNKNOWN_SESSIONS")
+    elif not summary["control_api_degraded"] and client is not None:
+        set_instance_degraded(instance_id, None)
     return summary
+
+
+async def media_reconciler_loop(stop_event) -> None:
+    """Q10: Periodic durable media reconciler worker running in FastAPI lifespan.
+
+    External Control API HTTP I/O runs outside any admin/user write lock. On startup, performs
+    an immediate sweep including unattributed reader cleanup (restart recovery M07/M08).
+    """
+    import asyncio
+    from app.db.session import SessionLocal
+
+    interval_s = float(os.environ.get("MEDIA_RECONCILE_INTERVAL_SECONDS", "5.0") or "5.0")
+    first_sweep = True
+    while not stop_event.is_set():
+        if default_control_client() is not None:
+            def _run_once(sweep_unattributed: bool) -> None:
+                try:
+                    with SessionLocal.begin() as db:
+                        reconcile_media_sessions(
+                            db, kick_unattributed_readers=sweep_unattributed
+                        )
+                except Exception:
+                    logger.exception("periodic media reconciliation failed")
+
+            await asyncio.to_thread(_run_once, first_sweep)
+            first_sweep = False
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=max(0.5, interval_s))
+        except TimeoutError:
+            continue
