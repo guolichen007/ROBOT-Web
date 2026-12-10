@@ -22,7 +22,6 @@ import {
 import { rasterizePgm, decodePgm, verifyNavAsset } from '@/lib/map-asset'
 import {
   SceneGrid,
-  centerOn,
   collectSceneBusinessGeometry,
   matchAspect,
   scaleBar,
@@ -33,6 +32,7 @@ import {
 import { doorBandCorners, vehicleCorners } from '@/lib/operation-geometry'
 import { vehicleModelGeometry, vehicleSpriteRotationDeg, type ProjectedModel } from '@/lib/vehicle-model'
 import type { PoseTrackPoint } from '@/lib/pose-track'
+import { PoseBuffer, dampFollowViewBox, type PoseBufferIdentity } from '@/lib/pose-buffer'
 import { computeSha256Hex, type ParsedPcdLod } from '@/lib/scene3d/pcd-loader'
 import {
   checkSiteVisualCompatibility,
@@ -63,6 +63,8 @@ const props = withDefaults(
     showPcdOverlay?: boolean
     /** POC-05: Optional real URDF 3.0x1.5m ground footprint overlay under PNG sprite */
     showVehicleFootprint?: boolean
+    /** POC-06: Optional deterministic SIM preview pose (explicitly marked SIM_PREVIEW, never LIVE) */
+    simPreviewPose?: { x: number; y: number; yaw: number } | null
     /** POC-02: Georeferenced SITE_VISUAL overlay (default OFF; requires exact nav_map + SVG SHA match) */
     showSiteVisual?: boolean
     siteVisualManifestOverride?: SiteVisualManifest | null
@@ -79,6 +81,7 @@ const props = withDefaults(
     pcdOverlayLod: null,
     showPcdOverlay: false,
     showVehicleFootprint: false,
+    simPreviewPose: null,
     showSiteVisual: false,
     siteVisualManifestOverride: null,
     siteVisualSvgShaOverride: null,
@@ -228,19 +231,93 @@ const poseUv = computed<UV | null>(() =>
     ? toUv({ x: pose.value.x, y: pose.value.y })
     : null,
 )
+const poseBuffer = new PoseBuffer(32)
+const smoothedLivePose = ref<{ x: number; y: number; yaw: number } | null>(null)
+let motionRafId = 0
+let motionLastFrameMs = 0
+
+const currentPoseIdentity = computed<PoseBufferIdentity>(() => ({
+  vehicle_id: props.view.vehicle_id ?? null,
+  boot_id: pose.value.boot_id ?? null,
+  map_version: `${scene.value.scene_id}:${scene.value.version}`,
+  mapping_session_id: (scene.value as { mapping_session_id?: string | null }).mapping_session_id ?? null,
+  frame_id: pose.value.frame_id ?? null,
+}))
+
+const effectivePoseWorld = computed<{ x: number; y: number; yaw: number } | null>(() => {
+  if (props.poseState === 'LIVE' && smoothedLivePose.value) return smoothedLivePose.value
+  if (pose.value.x != null && pose.value.y != null && props.poseState !== 'HIDDEN' && props.poseState !== 'UNKNOWN') {
+    return { x: pose.value.x, y: pose.value.y, yaw: pose.value.theta ?? 0 }
+  }
+  if (props.simPreviewPose) return props.simPreviewPose
+  return null
+})
+
+const displayPoseUv = computed<UV | null>(() =>
+  effectivePoseWorld.value ? toUv({ x: effectivePoseWorld.value.x, y: effectivePoseWorld.value.y }) : null,
+)
 const poseSpriteRotation = computed(() =>
-  poseUv.value && pose.value.x != null && pose.value.y != null && pose.value.theta != null
-    ? vehicleSpriteRotationDeg(grid.value, { x: pose.value.x, y: pose.value.y }, pose.value.theta)
+  effectivePoseWorld.value
+    ? vehicleSpriteRotationDeg(
+        grid.value,
+        { x: effectivePoseWorld.value.x, y: effectivePoseWorld.value.y },
+        effectivePoseWorld.value.yaw,
+      )
     : 0,
 )
 const vehicleSpriteState = computed<VehicleSpriteState>(() => {
-  if (!poseUv.value || props.poseState === 'HIDDEN' || props.poseState === 'UNKNOWN') return 'HIDDEN'
-  if (props.poseState === 'LIVE') return 'LIVE'
-  if (props.poseState === 'UNVERIFIED') return 'UNVERIFIED'
-  if (props.poseState === 'STALE') return 'STALE'
-  if (props.poseState === 'OFFLINE') return 'OFFLINE'
+  if (props.poseState === 'LIVE' && effectivePoseWorld.value) return 'LIVE'
+  if (props.poseState === 'UNVERIFIED' && effectivePoseWorld.value) return 'UNVERIFIED'
+  if (props.poseState === 'STALE' && effectivePoseWorld.value) return 'STALE'
+  if (props.poseState === 'OFFLINE' && effectivePoseWorld.value) return 'OFFLINE'
+  if (props.simPreviewPose && (props.poseState === 'HIDDEN' || props.poseState === 'UNKNOWN')) {
+    return 'SIM_PREVIEW'
+  }
   return 'HIDDEN'
 })
+
+function stopMotionLoop(): void {
+  if (motionRafId && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(motionRafId)
+  }
+  motionRafId = 0
+  motionLastFrameMs = 0
+}
+
+function stepMotionLoop(nowMs: number): void {
+  motionRafId = 0
+  const dtSec = motionLastFrameMs > 0 ? (nowMs - motionLastFrameMs) / 1000 : 1 / 60
+  motionLastFrameMs = nowMs
+
+  if (props.poseState === 'LIVE') {
+    const sampled = poseBuffer.sampleAt(Date.now(), 120)
+    if (sampled) {
+      smoothedLivePose.value = { x: sampled.x, y: sampled.y, yaw: sampled.yaw }
+    }
+  }
+
+  if (follow.value) {
+    if (!isLive.value || pcdDiagnosticActive.value || !displayPoseUv.value) {
+      follow.value = false
+    } else if (!drag) {
+      cam.value = dampFollowViewBox(vb.value, displayPoseUv.value, dtSec, 0.22, 0.08)
+    }
+  }
+
+  if ((props.poseState === 'LIVE' && poseBuffer.length > 0) || follow.value) {
+    if (typeof requestAnimationFrame === 'function') {
+      motionRafId = requestAnimationFrame(stepMotionLoop)
+    }
+  }
+}
+
+function ensureMotionLoop(): void {
+  if (motionRafId || typeof requestAnimationFrame !== 'function') return
+  if ((props.poseState === 'LIVE' && poseBuffer.length > 0) || follow.value) {
+    motionLastFrameMs = 0
+    motionRafId = requestAnimationFrame(stepMotionLoop)
+  }
+}
 /** G2-B R002 车模：世界几何投影到 UV；无 pose / HIDDEN / 缺 yaw 一律不绘制（不画原点假车）。 */
 const poseModel = computed<ProjectedModel | null>(() => {
   if (!poseUv.value || pose.value.x == null || pose.value.y == null) return null
@@ -398,8 +475,15 @@ function full(): void {
   cam.value = grid.value.full()
 }
 function toggleFollow(): void {
+  if (!isLive.value || pcdDiagnosticActive.value) {
+    follow.value = false
+    return
+  }
   follow.value = !follow.value
-  if (follow.value && poseUv.value) cam.value = centerOn(vb.value, poseUv.value)
+  if (follow.value && displayPoseUv.value) {
+    cam.value = dampFollowViewBox(vb.value, displayPoseUv.value, 0.22, 0.02, 0.08)
+    ensureMotionLoop()
+  }
 }
 function onWheel(event: WheelEvent): void {
   const at = svgPoint(event)
@@ -498,9 +582,6 @@ watch(
   },
   { immediate: true },
 )
-watch(poseUv, (uv) => {
-  if (follow.value && uv && isLive.value) cam.value = centerOn(vb.value, uv)
-})
 const pcdDiagnosticActive = computed(
   () => Boolean(props.showPcdOverlay && props.pcdOverlayLod && props.pcdOverlayLod.lodPointCount > 0),
 )
@@ -663,14 +744,59 @@ watch(
   { immediate: true },
 )
 
+watch(
+  [
+    () => props.poseState,
+    () => pose.value.x,
+    () => pose.value.y,
+    () => pose.value.theta,
+    () => pose.value.received_at,
+    () => pose.value.observed_at,
+    currentPoseIdentity,
+  ],
+  () => {
+    if (props.poseState !== 'LIVE') {
+      follow.value = false
+      smoothedLivePose.value = null
+      poseBuffer.reset()
+      stopMotionLoop()
+      return
+    }
+    if (pose.value.x != null && pose.value.y != null) {
+      const parsedTs = pose.value.observed_at
+        ? Date.parse(pose.value.observed_at)
+        : pose.value.received_at
+          ? Date.parse(pose.value.received_at)
+          : Date.now()
+      const tsMs = Number.isFinite(parsedTs) ? parsedTs : Date.now()
+      poseBuffer.push(currentPoseIdentity.value, {
+        x: pose.value.x,
+        y: pose.value.y,
+        yaw: pose.value.theta ?? 0,
+        tsMs,
+      })
+      const sampled = poseBuffer.sampleAt(Date.now(), 120)
+      if (sampled) smoothedLivePose.value = { x: sampled.x, y: sampled.y, yaw: sampled.yaw }
+      ensureMotionLoop()
+    }
+  },
+  { immediate: true },
+)
+watch(pcdDiagnosticActive, (active) => {
+  if (active) follow.value = false
+})
+
 onMounted(() => {
   updateSize()
   cam.value = defaultView()
   observer = new ResizeObserver(updateSize)
   if (frame.value) observer.observe(frame.value)
   renderPcdBevOverlay()
+  ensureMotionLoop()
 })
 onUnmounted(() => {
+  stopMotionLoop()
+  poseBuffer.reset()
   observer?.disconnect()
   if (siteVisualBlobUrl.value) {
     URL.revokeObjectURL(siteVisualBlobUrl.value)
@@ -711,6 +837,7 @@ defineExpose({
     :data-site-visual-state="siteVisualState"
     :data-site-visual-compatible="siteVisualCompatible ? 'true' : 'false'"
     :data-site-visual-reason="siteVisualCompat.reason"
+    :data-follow-active="follow ? 'true' : 'false'"
     @pointerdown="pointerDown"
     @pointermove="pointerMove"
     @pointerup="pointerUp"
@@ -844,8 +971,8 @@ defineExpose({
       />
 
       <VehicleImageSprite
-        v-if="!pcdDiagnosticActive && poseUv && vehicleSpriteState !== 'HIDDEN'"
-        :uv="poseUv"
+        v-if="!pcdDiagnosticActive && displayPoseUv && vehicleSpriteState !== 'HIDDEN'"
+        :uv="displayPoseUv"
         :rotation-deg="poseSpriteRotation"
         :scale="k"
         :pose-state="vehicleSpriteState"
