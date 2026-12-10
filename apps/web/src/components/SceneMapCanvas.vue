@@ -24,6 +24,7 @@ import { SceneGrid, centerOn, matchAspect, scaleBar, zoomAt, type UV, type ViewB
 import { doorBandCorners, vehicleCorners } from '@/lib/operation-geometry'
 import { vehicleModelGeometry, type ProjectedModel } from '@/lib/vehicle-model'
 import type { PoseTrackPoint } from '@/lib/pose-track'
+import type { ParsedPcdLod } from '@/lib/scene3d/pcd-loader'
 import type { Alarm } from '@/types'
 
 const props = withDefaults(
@@ -39,6 +40,9 @@ const props = withDefaults(
     showSlots?: boolean
     /** G2-C 有界位姿轨迹（仅 LIVE 入轨；boot/map/frame 边界已在 composable 内重置） */
     track?: PoseTrackPoint[]
+    /** WP5: Optional detached PCD BEV diagnostic overlay (read-only SAMPLE_PREVIEW, never persisted) */
+    pcdOverlayLod?: ParsedPcdLod | null
+    showPcdOverlay?: boolean
   }>(),
   {
     alarms: () => [],
@@ -47,6 +51,8 @@ const props = withDefaults(
     showPoints: true,
     selectedSlotId: null,
     showSlots: true,
+    pcdOverlayLod: null,
+    showPcdOverlay: false,
   },
 )
 const emit = defineEmits<{
@@ -458,14 +464,122 @@ watch(
 watch(poseUv, (uv) => {
   if (follow.value && uv && isLive.value) cam.value = centerOn(vb.value, uv)
 })
+const pcdDiagnosticActive = computed(
+  () => Boolean(props.showPcdOverlay && props.pcdOverlayLod && props.pcdOverlayLod.lodPointCount > 0),
+)
+const pcdCanvasRef = ref<HTMLCanvasElement | null>(null)
+const pcdBevColorMode = ref<'MONO' | 'INTENSITY' | 'HEIGHT'>('MONO')
+const pcdBevOpacity = ref<number>(0.72)
+const pcdBevPointSize = ref<number>(1.5)
+const pcdBevDrawnCount = ref<number>(0)
+const pcdBevError = ref<string>('')
+
+function renderPcdBevOverlay(): void {
+  const canvas = pcdCanvasRef.value
+  if (!canvas) return
+  try {
+    const dpr = typeof window !== 'undefined' ? Math.max(1, window.devicePixelRatio || 1) : 1
+    const cssW = Math.max(1, Math.round(size.value.width))
+    const cssH = Math.max(1, Math.round(size.value.height))
+    const targetW = Math.round(cssW * dpr)
+    const targetH = Math.round(cssH * dpr)
+    if (canvas.width !== targetW) canvas.width = targetW
+    if (canvas.height !== targetH) canvas.height = targetH
+
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    ctx.clearRect(0, 0, cssW, cssH)
+
+    if (!pcdDiagnosticActive.value || !props.pcdOverlayLod) {
+      pcdBevDrawnCount.value = 0
+      pcdBevError.value = ''
+      return
+    }
+
+    const lod = props.pcdOverlayLod
+    const mapPos = lod.mapPositions
+    const intensities = lod.intensities
+    const count = lod.lodPointCount
+    const viewBox = vb.value
+    const g = grid.value
+    const scaleX = cssW / Math.max(1e-6, viewBox.w)
+    const scaleY = cssH / Math.max(1e-6, viewBox.h)
+    const ptSize = Math.max(1, Math.min(4, pcdBevPointSize.value))
+    const half = ptSize * 0.5
+    const alpha = Math.max(0.15, Math.min(1, pcdBevOpacity.value))
+    const zMin = lod.boundsMap.min[2]
+    const zSpan = Math.max(0.001, lod.boundsMap.max[2] - zMin)
+
+    ctx.globalAlpha = alpha
+    let drawn = 0
+
+    if (pcdBevColorMode.value === 'MONO') {
+      ctx.fillStyle = '#3b82f6'
+      for (let i = 0; i < count; i++) {
+        const uv = g.worldToUv({ x: mapPos[i * 3], y: mapPos[i * 3 + 1] })
+        const sx = (uv.u - viewBox.x) * scaleX
+        const sy = (uv.v - viewBox.y) * scaleY
+        if (sx < -ptSize || sx > cssW + ptSize || sy < -ptSize || sy > cssH + ptSize) continue
+        ctx.fillRect(sx - half, sy - half, ptSize, ptSize)
+        drawn++
+      }
+    } else {
+      // Bucket into 8 discrete color bins for fast batched Canvas2D rendering
+      const buckets: number[][] = Array.from({ length: 8 }, () => [])
+      for (let i = 0; i < count; i++) {
+        const uv = g.worldToUv({ x: mapPos[i * 3], y: mapPos[i * 3 + 1] })
+        const sx = (uv.u - viewBox.x) * scaleX
+        const sy = (uv.v - viewBox.y) * scaleY
+        if (sx < -ptSize || sx > cssW + ptSize || sy < -ptSize || sy > cssH + ptSize) continue
+        const t =
+          pcdBevColorMode.value === 'HEIGHT'
+            ? Math.max(0, Math.min(1, (mapPos[i * 3 + 2] - zMin) / zSpan))
+            : Math.max(0, Math.min(1, intensities[i] ?? 0.5))
+        const bin = Math.min(7, Math.floor(t * 8))
+        buckets[bin].push(sx - half, sy - half)
+        drawn++
+      }
+      const palette =
+        pcdBevColorMode.value === 'HEIGHT'
+          ? ['#1d4ed8', '#2563eb', '#0284c7', '#0d9488', '#16a34a', '#ca8a04', '#ea580c', '#dc2626']
+          : ['#1e3a5f', '#27517e', '#32699d', '#3e82bc', '#539bd3', '#6eb4e6', '#91ccf2', '#bae6fd']
+      for (let b = 0; b < 8; b++) {
+        const coords = buckets[b]
+        if (coords.length === 0) continue
+        ctx.fillStyle = palette[b]
+        for (let k = 0; k < coords.length; k += 2) {
+          ctx.fillRect(coords[k], coords[k + 1], ptSize, ptSize)
+        }
+      }
+    }
+    ctx.globalAlpha = 1
+    pcdBevDrawnCount.value = drawn
+    pcdBevError.value = ''
+  } catch (err) {
+    // WP5 #7: PCD overlay failure must NEVER break 2D PGM rendering
+    pcdBevDrawnCount.value = 0
+    pcdBevError.value = err instanceof Error ? err.message : 'PCD_BEV_DRAW_ERROR'
+  }
+}
+
+watch(
+  [pcdDiagnosticActive, () => props.pcdOverlayLod, vb, size, pcdBevColorMode, pcdBevOpacity, pcdBevPointSize],
+  () => {
+    renderPcdBevOverlay()
+  },
+  { flush: 'post' },
+)
+
 onMounted(() => {
   updateSize()
   cam.value = defaultView()
   observer = new ResizeObserver(updateSize)
   if (frame.value) observer.observe(frame.value)
+  renderPcdBevOverlay()
 })
 onUnmounted(() => observer?.disconnect())
-defineExpose({ vb, follow, layerKind })
+defineExpose({ vb, follow, layerKind, pcdBevDrawnCount })
 </script>
 
 <template>
@@ -486,6 +600,8 @@ defineExpose({ vb, follow, layerKind })
     :data-map-width="scene.nav_map.width_px"
     :data-map-height="scene.nav_map.height_px"
     :data-map-origin="`${scene.nav_map.origin.x},${scene.nav_map.origin.y},${scene.nav_map.origin.yaw ?? ''}`"
+    :data-pcd-bev-active="pcdDiagnosticActive ? 'true' : 'false'"
+    :data-pcd-bev-drawn="pcdBevDrawnCount"
     @pointerdown="pointerDown"
     @pointermove="pointerMove"
     @pointerup="pointerUp"
@@ -516,7 +632,7 @@ defineExpose({ vb, follow, layerKind })
       />
       <rect :width="grid.w" :height="grid.h" class="scene-extent" />
 
-      <g v-if="showSlots" class="scene-slots" data-testid="scene-slots">
+      <g v-if="showSlots && !pcdDiagnosticActive" class="scene-slots" data-testid="scene-slots">
         <g
           v-for="item in slotUv"
           :key="item.slot.slot_id"
@@ -537,7 +653,7 @@ defineExpose({ vb, follow, layerKind })
         </g>
       </g>
 
-      <g v-if="showRoute" class="scene-route">
+      <g v-if="showRoute && !pcdDiagnosticActive" class="scene-route">
         <polyline
           v-for="line in routeLines"
           :key="line.code"
@@ -547,12 +663,12 @@ defineExpose({ vb, follow, layerKind })
         />
       </g>
 
-      <g v-if="selectedOpPolygons" class="scene-op-envelope" data-testid="scene-op-envelope">
+      <g v-if="selectedOpPolygons && !pcdDiagnosticActive" class="scene-op-envelope" data-testid="scene-op-envelope">
         <polygon :points="selectedOpPolygons.body" class="op-body" />
         <polygon :points="selectedOpPolygons.band" class="op-band" />
       </g>
 
-      <g v-if="showPoints" class="scene-points">
+      <g v-if="showPoints && !pcdDiagnosticActive" class="scene-points">
         <g
           v-for="item in pointUv"
           :key="item.point.point_id"
@@ -594,15 +710,15 @@ defineExpose({ vb, follow, layerKind })
       </g>
 
       <polyline
-        v-if="trackPoints.length > 1"
+        v-if="trackPoints.length > 1 && !pcdDiagnosticActive"
         :points="trackPoints.join(' ')"
         class="pose-track"
         data-testid="pose-track"
       />
 
-      <VehicleModelSprite v-if="isLive && poseModel" :model="poseModel" :label="view.vehicle_id" />
+      <VehicleModelSprite v-if="isLive && poseModel && !pcdDiagnosticActive" :model="poseModel" :label="view.vehicle_id" />
       <g
-        v-else-if="isPreview && poseUv"
+        v-else-if="isPreview && poseUv && !pcdDiagnosticActive"
         :transform="`translate(${poseUv.u} ${poseUv.v}) scale(${k})`"
         class="robot-marker preview"
         data-testid="scene-robot-preview"
@@ -614,7 +730,7 @@ defineExpose({ vb, follow, layerKind })
         <text x="0" y="29" text-anchor="middle" class="ghost-label">未核实预览</text>
       </g>
       <g
-        v-else-if="isGhost && poseUv"
+        v-else-if="isGhost && poseUv && !pcdDiagnosticActive"
         :transform="`translate(${poseUv.u} ${poseUv.v}) scale(${k})`"
         class="robot-marker ghost"
         data-testid="scene-robot-ghost"
@@ -628,6 +744,39 @@ defineExpose({ vb, follow, layerKind })
         </text>
       </g>
     </svg>
+
+    <canvas
+      v-if="pcdDiagnosticActive"
+      ref="pcdCanvasRef"
+      class="scene-pcd-bev-canvas"
+      data-testid="scene-2d-pcd-canvas"
+    />
+
+    <div
+      v-if="pcdDiagnosticActive"
+      class="scene-pcd-bev-banner"
+      data-testid="scene-2d-pcd-preview-banner"
+      role="status"
+    >
+      <span>
+        SAMPLE_PREVIEW / DETACHED — 2D+PCD 诊断预览（未验证 MappingSession 与 TF；已隔离实时车辆、车位、路线、点位并禁用业务编辑/导航）· 绘制 {{ pcdBevDrawnCount }} 点
+      </span>
+      <div class="scene-pcd-bev-controls" @pointerdown.stop @wheel.stop>
+        <select v-model="pcdBevColorMode" data-testid="pcd-bev-color-mode" aria-label="2D点云着色">
+          <option value="MONO">单色</option>
+          <option value="INTENSITY">强度</option>
+          <option value="HEIGHT">高程</option>
+        </select>
+        <label>
+          透明
+          <input v-model.number="pcdBevOpacity" type="range" min="0.2" max="1" step="0.05" />
+        </label>
+        <label>
+          点径
+          <input v-model.number="pcdBevPointSize" type="range" min="1" max="4" step="0.5" />
+        </label>
+      </div>
+    </div>
 
     <div class="scene-status" data-testid="scene-status">
       <span class="chip" :class="`mode-${view.mode.toLowerCase()}`" data-testid="scene-mode">
@@ -1092,5 +1241,54 @@ defineExpose({ vb, follow, layerKind })
   color: var(--yd-text-2);
   z-index: 6;
   pointer-events: none;
+}
+.scene-pcd-bev-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 4;
+}
+.scene-pcd-bev-banner {
+  position: absolute;
+  left: 12px;
+  right: 60px;
+  top: 46px;
+  z-index: 12;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  background: rgba(120, 53, 15, 0.92);
+  border: 1px solid #f59e0b;
+  color: #fef3c7;
+  font-size: 11px;
+  font-weight: 600;
+}
+.scene-pcd-bev-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.scene-pcd-bev-controls select {
+  background: #1e293b;
+  color: #e2e8f0;
+  border: 1px solid #475569;
+  border-radius: 4px;
+  padding: 1px 6px;
+  font-size: 11px;
+}
+.scene-pcd-bev-controls label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 500;
+}
+.scene-pcd-bev-controls input[type='range'] {
+  width: 58px;
 }
 </style>
