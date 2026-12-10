@@ -24,7 +24,14 @@ import { SceneGrid, centerOn, matchAspect, scaleBar, zoomAt, type UV, type ViewB
 import { doorBandCorners, vehicleCorners } from '@/lib/operation-geometry'
 import { vehicleModelGeometry, type ProjectedModel } from '@/lib/vehicle-model'
 import type { PoseTrackPoint } from '@/lib/pose-track'
-import type { ParsedPcdLod } from '@/lib/scene3d/pcd-loader'
+import { computeSha256Hex, type ParsedPcdLod } from '@/lib/scene3d/pcd-loader'
+import {
+  checkSiteVisualCompatibility,
+  resolveSiteVisualState,
+  type SiteVisualManifest,
+} from '@/lib/site-visual'
+import siteVisualManifestJson from '@/assets/site_visual/r002-poc01/site_visual_manifest.json'
+import siteVisualOverlayAssetUrl from '@/assets/site_visual/r002-poc01/site_visual_overlay.svg?url'
 import type { Alarm } from '@/types'
 
 const props = withDefaults(
@@ -43,6 +50,10 @@ const props = withDefaults(
     /** WP5: Optional detached PCD BEV diagnostic overlay (read-only SAMPLE_PREVIEW, never persisted) */
     pcdOverlayLod?: ParsedPcdLod | null
     showPcdOverlay?: boolean
+    /** POC-02: Georeferenced SITE_VISUAL overlay (default OFF; requires exact nav_map + SVG SHA match) */
+    showSiteVisual?: boolean
+    siteVisualManifestOverride?: SiteVisualManifest | null
+    siteVisualSvgShaOverride?: string | null
   }>(),
   {
     alarms: () => [],
@@ -53,6 +64,9 @@ const props = withDefaults(
     showSlots: true,
     pcdOverlayLod: null,
     showPcdOverlay: false,
+    showSiteVisual: false,
+    siteVisualManifestOverride: null,
+    siteVisualSvgShaOverride: null,
   },
 )
 const emit = defineEmits<{
@@ -571,6 +585,61 @@ watch(
   { flush: 'post' },
 )
 
+const siteVisualVerifiedSha = ref<string | null>(null)
+const siteVisualBlobUrl = ref<string>('')
+let siteVisualVerifySeq = 0
+
+async function verifySiteVisualSvgAsset(): Promise<void> {
+  if (props.siteVisualSvgShaOverride != null) {
+    siteVisualVerifiedSha.value = props.siteVisualSvgShaOverride
+    return
+  }
+  if (siteVisualVerifiedSha.value) return
+  const seq = ++siteVisualVerifySeq
+  try {
+    const resp = await fetch(siteVisualOverlayAssetUrl)
+    if (!resp.ok) return
+    const buf = await resp.arrayBuffer()
+    const sha = await computeSha256Hex(buf)
+    if (seq !== siteVisualVerifySeq) return
+    siteVisualVerifiedSha.value = sha
+    if (siteVisualBlobUrl.value) URL.revokeObjectURL(siteVisualBlobUrl.value)
+    siteVisualBlobUrl.value = URL.createObjectURL(new Blob([buf], { type: 'image/svg+xml' }))
+  } catch {
+    if (seq === siteVisualVerifySeq) siteVisualVerifiedSha.value = null
+  }
+}
+
+const activeSiteVisualManifest = computed<SiteVisualManifest>(
+  () => (props.siteVisualManifestOverride ?? (siteVisualManifestJson as SiteVisualManifest)),
+)
+const siteVisualCompat = computed(() =>
+  checkSiteVisualCompatibility(
+    scene.value.nav_map,
+    activeSiteVisualManifest.value,
+    props.siteVisualSvgShaOverride ?? siteVisualVerifiedSha.value,
+  ),
+)
+const siteVisualCompatible = computed(() => siteVisualCompat.value.compatible)
+const siteVisualEnabled = computed(() => Boolean(props.showSiteVisual))
+const siteVisualState = computed(() =>
+  resolveSiteVisualState({
+    compatible: siteVisualCompatible.value,
+    assetState: assetState.value,
+    rasterLoaded: rasterLoaded.value,
+    pcdDiagnosticActive: pcdDiagnosticActive.value,
+    enabled: siteVisualEnabled.value,
+  }),
+)
+
+watch(
+  [() => props.showSiteVisual, () => scene.value.nav_map.image_sha256],
+  () => {
+    void verifySiteVisualSvgAsset()
+  },
+  { immediate: true },
+)
+
 onMounted(() => {
   updateSize()
   cam.value = defaultView()
@@ -578,8 +647,22 @@ onMounted(() => {
   if (frame.value) observer.observe(frame.value)
   renderPcdBevOverlay()
 })
-onUnmounted(() => observer?.disconnect())
-defineExpose({ vb, follow, layerKind, pcdBevDrawnCount })
+onUnmounted(() => {
+  observer?.disconnect()
+  if (siteVisualBlobUrl.value) {
+    URL.revokeObjectURL(siteVisualBlobUrl.value)
+    siteVisualBlobUrl.value = ''
+  }
+})
+defineExpose({
+  vb,
+  follow,
+  layerKind,
+  pcdBevDrawnCount,
+  siteVisualCompatible,
+  siteVisualEnabled,
+  siteVisualState,
+})
 </script>
 
 <template>
@@ -602,6 +685,9 @@ defineExpose({ vb, follow, layerKind, pcdBevDrawnCount })
     :data-map-origin="`${scene.nav_map.origin.x},${scene.nav_map.origin.y},${scene.nav_map.origin.yaw ?? ''}`"
     :data-pcd-bev-active="pcdDiagnosticActive ? 'true' : 'false'"
     :data-pcd-bev-drawn="pcdBevDrawnCount"
+    :data-site-visual-state="siteVisualState"
+    :data-site-visual-compatible="siteVisualCompatible ? 'true' : 'false'"
+    :data-site-visual-reason="siteVisualCompat.reason"
     @pointerdown="pointerDown"
     @pointermove="pointerMove"
     @pointerup="pointerUp"
@@ -629,6 +715,18 @@ defineExpose({ vb, follow, layerKind, pcdBevDrawnCount })
         :data-sha="activeLayer?.sha256"
         @load="onRasterLoad"
         @error="imageError = 'RASTER_LOAD_FAILED'"
+      />
+      <image
+        v-if="siteVisualState === 'VISIBLE'"
+        :href="siteVisualBlobUrl || siteVisualOverlayAssetUrl"
+        x="0"
+        y="0"
+        :width="grid.w"
+        :height="grid.h"
+        preserveAspectRatio="none"
+        class="scene-site-visual"
+        data-testid="scene-site-visual-layer"
+        :data-asset-id="activeSiteVisualManifest.asset_id"
       />
       <rect :width="grid.w" :height="grid.h" class="scene-extent" />
 

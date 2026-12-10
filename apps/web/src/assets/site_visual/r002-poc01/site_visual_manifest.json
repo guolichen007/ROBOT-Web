@@ -1,0 +1,133 @@
+{
+  "schema": "firebot.site-visual/1",
+  "asset_id": "r002-site-visual-poc-01",
+  "visual_only": true,
+  "coordinate_space": "nav_image_pixel_edges",
+  "width_px": 3228,
+  "height_px": 2912,
+  "nav_image_sha256": "3021d2a9d9adca8f5b7d6b4f2d966a0eb30f3e2f4a89d72c3f30d8ad4f803720",
+  "nav_yaml_sha256": "aa84e64d3b54278320da5aa8364b2982a12d6433a3398699a152b1595d8dd590",
+  "resolution_m_per_px": 0.05,
+  "origin": [
+    -46.440819,
+    -43.806923,
+    0.0
+  ],
+  "pcd_reference_sha256": "a0bdd4efec1d44a0331972002996cec09ad96bb588f239c2f4d43bb7c41b26e9",
+  "pcd_usage": "diagnostic_reference_only_not_embedded_due_to_unverified_mapping_session_tf_frame",
+  "video_usage": "appearance_reference_only_not_georeferenced",
+  "features": [
+    {
+      "id": "occupied-feature-boundaries",
+      "source": "PGM_OCCUPANCY_OBSERVED",
+      "semantic": "occupied_feature_contours",
+      "classification": "not_building_classified",
+      "count": 50,
+      "minimum_component_area_px2": 600
+    }
+  ],
+  "excluded_semantics": [
+    "buildings",
+    "walls",
+    "trees",
+    "parking_slots",
+    "home",
+    "waypoints",
+    "routes",
+    "vehicles"
+  ],
+  "trinary_counts": {
+    "occupied": 413214,
+    "free": 1173338,
+    "unknown": 7813384
+  },
+  "trinary_palette": {
+    "free": "#EEF4F6",
+    "occupied": "#304354",
+    "unknown": "#D8E1E6"
+  },
+  "main_area_candidate_bbox_px": [
+    739,
+    513,
+    2906,
+    2342
+  ],
+  "preview_crop_box_px": [
+    700,
+    480,
+    2945,
+    2380
+  ],
+  "output_sha256": {
+    "site_visual_overlay.svg": "4ff0efe28d5659da71ac059d25855ed54ce8b2039e7391a71372b6941224ebd5",
+    "site_visual_nav_base.png": "df18e7edcc2924bf998286c0a53afc0c912d75a275339869402b2363f0901a35",
+    "site_visual_preview.png": "e658685a441f3c59f8d8ee7912196b64d2f9bcb0ddd984935d83934b5e026d88",
+    "site_visual_main_area_preview.png": "a981e379f640401755b3c3402f43ef4fa6c8498b136801ea7e297b3f4cae3728",
+    "site_visual_overlay_preview.png": "f6d7026705692fbaef2940eedb5cc47e9452a770d1f7194cfabf8ccbfc294f1a",
+    "site_visual_manifest.json": "e8d2ea896eb0e411c4ac62294fec387096272d40cbcc967667e2fbe37a60012b",
+    "MAP_POC01_QA_REPORT.md": "86405fa5e5cf9ac6787f7a49534443013484993baf479e558142ea2b6f9e2a5d"
+  },
+  "qa": {
+    "status": "POC_01_PASS_WITH_VISUAL_SCOPE_LIMITS",
+    "source_pgm_sha256": "3021d2a9d9adca8f5b7d6b4f2d966a0eb30f3e2f4a89d72c3f30d8ad4f803720",
+    "source_yaml_sha256": "aa84e64d3b54278320da5aa8364b2982a12d6433a3398699a152b1595d8dd590",
+    "source_pcd_sha256": "a0bdd4efec1d44a0331972002996cec09ad96bb588f239c2f4d43bb7c41b26e9",
+    "canvas_px": [
+      3228,
+      2912
+    ],
+    "svg_viewbox": "0 0 3228 2912",
+    "coordinate_space": "nav_image_pixel_edges",
+    "trinary_counts": {
+      "occupied": 413214,
+      "free": 1173338,
+      "unknown": 7813384
+    },
+    "trinary_palette": {
+      "free": "#EEF4F6",
+      "occupied": "#304354",
+      "unknown": "#D8E1E6"
+    },
+    "occupied_feature_contours": 50,
+    "main_area_candidate_bbox_px": [
+      739,
+      513,
+      2906,
+      2342
+    ],
+    "preview_crop_box_px": [
+      700,
+      480,
+      2945,
+      2380
+    ],
+    "checks": {
+      "pgm_sha_verified": true,
+      "yaml_sha_verified": true,
+      "svg_xml_parse": true,
+      "svg_canvas_exact": true,
+      "svg_hash_binding": true,
+      "no_script_or_foreign_object": true,
+      "base_palette_pixel_classification": true,
+      "preview_dimensions_exact": true,
+      "no_business_semantics_embedded": true,
+      "pcd_used_as_authoritative_georef": false,
+      "video_used_as_georef": false
+    },
+    "limitations": [
+      "PGM occupied contours are not classified as buildings, walls, trees, or vehicles.",
+      "PCD XY alignment is a diagnostic observation only; MappingSession/TF/frame identity is unverified.",
+      "Video confirms appearance categories but is not georeferenced to map XY.",
+      "No HOME/W points, parking slot IDs, routes, vehicle sprites, or live poses are included."
+    ],
+    "output_sha256": {
+      "site_visual_overlay.svg": "4ff0efe28d5659da71ac059d25855ed54ce8b2039e7391a71372b6941224ebd5",
+      "site_visual_nav_base.png": "df18e7edcc2924bf998286c0a53afc0c912d75a275339869402b2363f0901a35",
+      "site_visual_preview.png": "e658685a441f3c59f8d8ee7912196b64d2f9bcb0ddd984935d83934b5e026d88",
+      "site_visual_main_area_preview.png": "a981e379f640401755b3c3402f43ef4fa6c8498b136801ea7e297b3f4cae3728",
+      "site_visual_overlay_preview.png": "f6d7026705692fbaef2940eedb5cc47e9452a770d1f7194cfabf8ccbfc294f1a",
+      "site_visual_manifest.json": "e8d2ea896eb0e411c4ac62294fec387096272d40cbcc967667e2fbe37a60012b",
+      "MAP_POC01_QA_REPORT.md": "86405fa5e5cf9ac6787f7a49534443013484993baf479e558142ea2b6f9e2a5d"
+    }
+  }
+}
