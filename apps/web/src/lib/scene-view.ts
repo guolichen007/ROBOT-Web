@@ -119,6 +119,57 @@ export class SceneGrid {
   }
 }
 
+export interface SceneGeometryForBounds {
+  parking_slots?: Array<{
+    polygon?: XY[]
+    center_x?: number
+    center_y?: number
+  }>
+  points?: Array<{ point_id?: string; x: number; y: number }>
+  routes?: Array<{ points?: Array<string | { point_id: string }> }>
+}
+
+/**
+ * POC-03: Collect all static business geometry vertices (parking slot polygons, valid points,
+ * and route-referenced points) for default fitBounds. Live vehicle pose is NEVER included.
+ */
+export function collectSceneBusinessGeometry(scene: SceneGeometryForBounds): XY[] {
+  const out: XY[] = []
+  const byId = new Map<string, XY>()
+
+  for (const pt of scene.points ?? []) {
+    if (Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
+      const xy = { x: pt.x, y: pt.y }
+      out.push(xy)
+      if (pt.point_id) byId.set(pt.point_id, xy)
+    }
+  }
+
+  for (const slot of scene.parking_slots ?? []) {
+    const poly = slot.polygon ?? []
+    let pushed = false
+    for (const v of poly) {
+      if (Number.isFinite(v.x) && Number.isFinite(v.y)) {
+        out.push({ x: v.x, y: v.y })
+        pushed = true
+      }
+    }
+    if (!pushed && Number.isFinite(slot.center_x) && Number.isFinite(slot.center_y)) {
+      out.push({ x: slot.center_x!, y: slot.center_y! })
+    }
+  }
+
+  for (const route of scene.routes ?? []) {
+    for (const ref of route.points ?? []) {
+      const pid = typeof ref === 'string' ? ref : ref.point_id
+      const pt = byId.get(pid)
+      if (pt) out.push(pt)
+    }
+  }
+
+  return out
+}
+
 /** preserveAspectRatio="xMidYMid meet": screen px per user unit and the letterbox offsets. */
 export function fitViewBox(vb: ViewBox, viewport: { width: number; height: number }) {
   const scale = Math.min(viewport.width / vb.w, viewport.height / vb.h)

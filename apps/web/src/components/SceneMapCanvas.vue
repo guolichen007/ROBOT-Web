@@ -20,7 +20,16 @@ import {
   type ServerSlot,
 } from '@/lib/scene-api'
 import { rasterizePgm, decodePgm, verifyNavAsset } from '@/lib/map-asset'
-import { SceneGrid, centerOn, matchAspect, scaleBar, zoomAt, type UV, type ViewBox } from '@/lib/scene-view'
+import {
+  SceneGrid,
+  centerOn,
+  collectSceneBusinessGeometry,
+  matchAspect,
+  scaleBar,
+  zoomAt,
+  type UV,
+  type ViewBox,
+} from '@/lib/scene-view'
 import { doorBandCorners, vehicleCorners } from '@/lib/operation-geometry'
 import { vehicleModelGeometry, type ProjectedModel } from '@/lib/vehicle-model'
 import type { PoseTrackPoint } from '@/lib/pose-track'
@@ -45,6 +54,8 @@ const props = withDefaults(
     /** W1 §5.3: highlighted parking slot; clicking a slot emits slotClick (never motion) */
     selectedSlotId?: string | null
     showSlots?: boolean
+    /** POC-03: Parking slot code labels hidden by default on home digital twin */
+    showSlotLabels?: boolean
     /** G2-C 有界位姿轨迹（仅 LIVE 入轨；boot/map/frame 边界已在 composable 内重置） */
     track?: PoseTrackPoint[]
     /** WP5: Optional detached PCD BEV diagnostic overlay (read-only SAMPLE_PREVIEW, never persisted) */
@@ -62,6 +73,7 @@ const props = withDefaults(
     showPoints: true,
     selectedSlotId: null,
     showSlots: true,
+    showSlotLabels: false,
     pcdOverlayLod: null,
     showPcdOverlay: false,
     showSiteVisual: false,
@@ -196,12 +208,14 @@ const selectedOpPolygons = computed(() => {
 /** user units per screen pixel: markers keep a constant on-screen size */
 const k = computed(() => vb.value.w / Math.max(1, size.value.width))
 const bar = computed(() => scaleBar(grid.value.r, 1 / k.value))
-/** points view (bbox + 6 m, integer pixels) with head-room for the status chips and the legend */
-const pointsView = () => grid.value.boundsView(points.value.map((p) => ({ x: p.x, y: p.y })))
+/** POC-03: merged business geometry (slot polygons + points + routes), never includes live vehicle pose */
+const pointsView = () => grid.value.boundsView(collectSceneBusinessGeometry(scene.value))
 const defaultView = (): ViewBox => {
-  const b = pointsView()
-  // WEB-R4 UI: more head-room so the status chips never cover the top points (corp WP04)
-  return { x: b.x, y: b.y - b.h * 0.16, w: b.w, h: b.h * 1.32 }
+  const geom = collectSceneBusinessGeometry(scene.value)
+  if (!geom.length) return grid.value.full()
+  const b = grid.value.boundsView(geom)
+  // Head-room so top status chips never cover business geometry
+  return { x: b.x, y: b.y - b.h * 0.12, w: b.w, h: b.h * 1.24 }
 }
 
 // ---------------------------------------------------------------- vehicle pose
@@ -745,7 +759,13 @@ defineExpose({
           @keydown.enter.prevent="emit('slotClick', item.slot)"
         >
           <polygon :points="item.polygon" class="slot-area" />
-          <text :x="item.center.u" :y="item.center.v - 7" text-anchor="middle" class="slot-label">
+          <text
+            v-if="showSlotLabels"
+            :x="item.center.u"
+            :y="item.center.v - 7"
+            text-anchor="middle"
+            class="slot-label"
+          >
             {{ item.slot.code }}
           </text>
         </g>
