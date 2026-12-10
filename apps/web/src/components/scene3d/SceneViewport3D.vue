@@ -4,6 +4,13 @@
     :data-mode="effectiveMode"
     :data-renderer="rendererKind"
     :data-fallback="fallbackReason || 'none'"
+    :data-sample-isolated="isConfirmedDisplay ? 'false' : 'true'"
+    :data-pcd-sha256="pcdLod?.sourceSha256 || ''"
+    :data-pcd-raw-points="pcdLod?.rawPointCount ?? 0"
+    :data-pcd-lod-points="pcdLod?.lodPointCount ?? 0"
+    :data-pcd-voxel-m="pcdLod?.voxelSizeM ?? 0"
+    :data-gpu-pcd-points="uploadedPcdCount"
+    :data-gpu-renderer="gpuRendererLabel"
   >
     <header class="vp-toolbar">
       <div class="vp-mode-group">
@@ -28,8 +35,20 @@
         >
           PCD LOD ({{ pcdLod.lodPointCount }})
         </button>
+        <select
+          v-if="pcdLod"
+          v-model="pcdColorMode"
+          class="vp-select"
+          data-testid="pcd-color-mode"
+          aria-label="点云着色模式"
+          @change="renderFrame()"
+        >
+          <option value="MONO">单色</option>
+          <option value="INTENSITY">强度分位</option>
+          <option value="HEIGHT">高程 Z</option>
+        </select>
       </div>
-      <div v-if="effectiveMode === '3D'" class="vp-camera-group">
+      <div v-if="effectiveMode === '3D' || effectiveMode === 'RAW'" class="vp-camera-group">
         <button
           v-for="corner in (['NW', 'NE', 'SE', 'SW', 'TOP'] as const)"
           :key="corner"
@@ -41,10 +60,18 @@
         >
           {{ corner }}
         </button>
+        <button
+          type="button"
+          class="vp-btn vp-btn-sm"
+          data-testid="camera-reset"
+          @click="resetCamera()"
+        >
+          重置
+        </button>
       </div>
       <div class="vp-badges">
         <span
-          v-if="reviewStatus !== 'CONFIRMED_DISPLAY'"
+          v-if="!isConfirmedDisplay"
           class="vp-badge vp-badge-warn"
           data-testid="preview-badge"
         >
@@ -62,9 +89,26 @@
       </div>
     </header>
 
-    <div class="vp-stage" @click="handleStageClick">
+    <div
+      v-if="!isConfirmedDisplay"
+      class="vp-identity-banner"
+      data-testid="detached-identity-banner"
+      role="status"
+    >
+      SAMPLE_PREVIEW / DETACHED / NAVIGATION_USE=false — 未验证 MappingSession 与 TF 身份；仅展示点云本身，已隔离实时车辆、车位、路线、报警及导航操作
+    </div>
+
+    <div
+      class="vp-stage"
+      @click="handleStageClick"
+      @pointerdown="onPointerDown"
+      @pointermove="onPointerMove"
+      @pointerup="onPointerUp"
+      @pointerleave="onPointerUp"
+      @wheel.prevent="onWheel"
+    >
       <canvas ref="canvasRef" class="vp-canvas" :width="canvasWidth" :height="canvasHeight" />
-      <div class="vp-slot-overlay">
+      <div v-if="isConfirmedDisplay && parkingSlots.length > 0" class="vp-slot-overlay">
         <button
           v-for="slot in parkingSlots"
           :key="slot.slot_id"
@@ -80,12 +124,17 @@
     </div>
 
     <footer class="vp-statusbar">
-      <span>Vehicle: {{ vehicleId || 'NONE' }}</span>
+      <span>Vehicle: {{ isConfirmedDisplay ? (vehicleId || 'NONE') : 'ISOLATED (PREVIEW)' }}</span>
       <span>Triangles: {{ meshStats.totalTriangles }}</span>
-      <span>PCD Points: {{ pcdLod ? `${pcdLod.lodPointCount}/${pcdLod.rawPointCount}` : '0' }}</span>
+      <span>
+        PCD: {{ pcdLod ? `${pcdLod.lodPointCount}/${pcdLod.rawPointCount} (${pcdLod.voxelSizeM}m, GPU:${uploadedPcdCount})` : '0' }}
+      </span>
       <span>DoubleSided: {{ meshStats.allDoubleSided ? 'YES' : 'NO' }}</span>
       <span>GPU: {{ gpuRendererLabel }}</span>
-      <span v-if="selectedSlotId">Selected: {{ selectedSlotId }} (READ-ONLY)</span>
+      <span v-if="pcdLod?.sourceSha256" data-testid="pcd-sha-short">
+        SHA: {{ pcdLod.sourceSha256.slice(0, 12) }}
+      </span>
+      <span v-if="isConfirmedDisplay && selectedSlotId">Selected: {{ selectedSlotId }} (READ-ONLY)</span>
     </footer>
   </div>
 </template>
@@ -103,6 +152,7 @@ import {
   type Vec3,
 } from '@/lib/scene3d/math'
 import type { ParsedPcdLod } from '@/lib/scene3d/pcd-loader'
+import { vehicleModelGeometry } from '@/lib/vehicle-model'
 
 export interface ViewportSlot {
   slot_id: string
@@ -134,12 +184,29 @@ export interface ViewportPose {
 }
 
 export type CameraPreset = 'NW' | 'NE' | 'SE' | 'SW' | 'TOP'
+export type PcdColorMode = 'MONO' | 'INTENSITY' | 'HEIGHT'
+
+export interface ViewportRenderStats {
+  sourceSha256: string | null
+  rawPointCount: number
+  validFiniteCount: number
+  lodPointCount: number
+  voxelSizeM: number
+  uploadedGpuPointCount: number
+  rendererKind: 'WEBGL2' | 'CANVAS2D_FALLBACK'
+  gpuRendererLabel: string
+  parseDurationMs: number
+  uploadDurationMs: number
+  firstVisibleFrameMs: number | null
+  fallbackReason: string | null
+}
 
 const props = withDefaults(
   defineProps<{
     vehicleId?: string | null
     scopeKey?: string | null
     manifest?: DisplaySceneManifest | null
+    actualDisplaySha256?: string | null
     glbBuffer?: ArrayBuffer | null
     pcdLod?: ParsedPcdLod | null
     originXyz?: Vec3
@@ -154,11 +221,14 @@ const props = withDefaults(
     canvasWidth?: number
     canvasHeight?: number
     orbitYawOffsetRad?: number
+    /** When true (default), unavailable WebGL2 emits WEBGL2_UNAVAILABLE fallback immediately. */
+    strictWebgl2?: boolean
   }>(),
   {
     vehicleId: null,
     scopeKey: null,
     manifest: null,
+    actualDisplaySha256: null,
     glbBuffer: null,
     pcdLod: null,
     originXyz: () => ROUND5_ORIGIN_XYZ,
@@ -173,6 +243,7 @@ const props = withDefaults(
     canvasWidth: 1196,
     canvasHeight: 720,
     orbitYawOffsetRad: 0,
+    strictWebgl2: true,
   },
 )
 
@@ -181,18 +252,31 @@ const emit = defineEmits<{
   (e: 'select-slot', slotId: string): void
   (e: 'mode-change', mode: '3D' | '2D' | 'RAW'): void
   (e: 'fallback', reason: string): void
+  (e: 'render-stats', stats: ViewportRenderStats): void
 }>()
 
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 const requestedMode = ref<'3D' | '2D' | 'RAW'>(props.initialMode)
 const cameraCorner = ref<CameraPreset>('SW')
-// Q11: Default lightweight GLB primary view; raw PCD LOD is opt-in on demand.
 const showPcdLayer = ref<boolean>(false)
+const pcdColorMode = ref<PcdColorMode>('INTENSITY')
 const fallbackReason = ref<string | null>(null)
 const parsedScene = ref<ParsedGlbScene | null>(null)
 const rendererKind = ref<'WEBGL2' | 'CANVAS2D_FALLBACK'>('CANVAS2D_FALLBACK')
 const gpuRendererLabel = ref<string>('UNAVAILABLE')
+const uploadedPcdCount = ref<number>(0)
+const uploadDurationMs = ref<number>(0)
+const firstVisibleFrameMs = ref<number | null>(null)
+const manifestValid = ref<boolean>(false)
+
+// Interactive camera offsets (orbit yaw, pitch scale, zoom scale, pan XZ)
+const userYawOffset = ref<number>(0)
+const userZoomScale = ref<number>(1.0)
+const userPanX = ref<number>(0)
+const userPanZ = ref<number>(0)
+let pointerDrag: { x: number; y: number; button: number; moved: boolean } | null = null
 let lastMvp: Float32Array | null = null
+let mountedAtMs = 0
 
 // WebGL2 GPU resources (disposed cleanly on unmount & asset swap)
 let gl: WebGL2RenderingContext | null = null
@@ -205,8 +289,24 @@ let pcdVbo: WebGLBuffer | null = null
 let pcdIntVbo: WebGLBuffer | null = null
 let pcdCount = 0
 
+const hasValidGlb = computed(() => Boolean(parsedScene.value && parsedScene.value.totalTriangles > 0))
+const hasValidPcd = computed(() => Boolean(props.pcdLod && props.pcdLod.lodPointCount > 0))
+const hasBaseGeometry = computed(() => hasValidGlb.value || hasValidPcd.value)
+
+/**
+ * WP3 Identity Gate:
+ * Semantic overlays (LIVE vehicle, parking slots, routes, alarms, slot picking) are STRICTLY
+ * gated on CONFIRMED_DISPLAY with a validated DisplaySceneManifest matching vehicle context & SHA.
+ * SAMPLE_PREVIEW / DETACHED renders ONLY base geometry (point cloud / GLB).
+ */
+const isConfirmedDisplay = computed(
+  () => props.reviewStatus === 'CONFIRMED_DISPLAY' && manifestValid.value,
+)
+
 const effectiveMode = computed<'3D' | '2D' | 'RAW'>(() => {
-  if (requestedMode.value === '3D' && fallbackReason.value) return '2D'
+  if ((requestedMode.value === '3D' || requestedMode.value === 'RAW') && fallbackReason.value) {
+    return '2D'
+  }
   return requestedMode.value
 })
 
@@ -217,14 +317,31 @@ const meshStats = computed(() => ({
     parsedScene.value!.meshes.every((m) => m.doubleSided),
 }))
 
+function triggerFallback(reason: string) {
+  fallbackReason.value = reason
+  emit('fallback', reason)
+}
+
 function setMode(m: '3D' | '2D' | 'RAW') {
   requestedMode.value = m
+  if ((m === '3D' || m === 'RAW') && !hasBaseGeometry.value && !fallbackReason.value) {
+    triggerFallback('NO_BASE_GEOMETRY')
+  }
   emit('mode-change', effectiveMode.value)
   renderFrame()
 }
 
 function setCorner(c: CameraPreset) {
   cameraCorner.value = c
+  userYawOffset.value = 0
+  renderFrame()
+}
+
+function resetCamera() {
+  userYawOffset.value = 0
+  userZoomScale.value = 1.0
+  userPanX.value = 0
+  userPanZ.value = 0
   renderFrame()
 }
 
@@ -234,7 +351,38 @@ function togglePcdLayer() {
 }
 
 function selectSlot(slotId: string) {
+  if (!isConfirmedDisplay.value) return
   emit('select-slot', slotId)
+}
+
+function onPointerDown(ev: PointerEvent) {
+  pointerDrag = { x: ev.clientX, y: ev.clientY, button: ev.button, moved: false }
+}
+
+function onPointerMove(ev: PointerEvent) {
+  if (!pointerDrag) return
+  const dx = ev.clientX - pointerDrag.x
+  const dy = ev.clientY - pointerDrag.y
+  if (Math.hypot(dx, dy) > 3) pointerDrag.moved = true
+  pointerDrag.x = ev.clientX
+  pointerDrag.y = ev.clientY
+  if (ev.shiftKey || pointerDrag.button === 2) {
+    userPanX.value -= dx * 0.15 * userZoomScale.value
+    userPanZ.value -= dy * 0.15 * userZoomScale.value
+  } else {
+    userYawOffset.value += dx * 0.008
+  }
+  renderFrame()
+}
+
+function onPointerUp() {
+  pointerDrag = null
+}
+
+function onWheel(ev: WheelEvent) {
+  const factor = ev.deltaY > 0 ? 1.12 : 0.89
+  userZoomScale.value = Math.max(0.15, Math.min(4.0, userZoomScale.value * factor))
+  renderFrame()
 }
 
 function projectToCanvas(p: Vec3, mvp: Float32Array, w: number, h: number): [number, number] | null {
@@ -250,8 +398,10 @@ function projectToCanvas(p: Vec3, mvp: Float32Array, w: number, h: number): [num
 function pointInPoly2d(px: number, py: number, poly: Array<[number, number]>): boolean {
   let inside = false
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const xi = poly[i][0], yi = poly[i][1]
-    const xj = poly[j][0], yj = poly[j][1]
+    const xi = poly[i][0]
+    const yi = poly[i][1]
+    const xj = poly[j][0]
+    const yj = poly[j][1]
     const intersect = yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi + 1e-12) + xi
     if (intersect) inside = !inside
   }
@@ -259,7 +409,9 @@ function pointInPoly2d(px: number, py: number, poly: Array<[number, number]>): b
 }
 
 function handleStageClick(ev?: MouseEvent) {
-  // Q11: Real geometric 3D spatial picking synced with 2D slot_id (strictly read-only, zero downlink).
+  // WP3: Strictly no semantic picking in SAMPLE_PREVIEW / DETACHED mode (zero downlink, zero creation)
+  if (!isConfirmedDisplay.value) return
+  if (pointerDrag?.moved) return
   if (!ev || !canvasRef.value || !lastMvp || props.parkingSlots.length === 0) return
   const rect = canvasRef.value.getBoundingClientRect()
   if (rect.width <= 0 || rect.height <= 0) return
@@ -268,7 +420,6 @@ function handleStageClick(ev?: MouseEvent) {
   const w = canvasRef.value.width
   const h = canvasRef.value.height
 
-  // 1. Exact projected polygon hit test
   for (const slot of props.parkingSlots) {
     if (slot.polygon.length < 3) continue
     const screenPoly: Array<[number, number]> = []
@@ -282,7 +433,6 @@ function handleStageClick(ev?: MouseEvent) {
       return
     }
   }
-  // 2. Nearest projected slot center within 28px
   let bestId: string | null = null
   let bestDist = 28
   for (const slot of props.parkingSlots) {
@@ -332,7 +482,14 @@ function initWebGL2() {
   if (!canvas || gl) return
   try {
     const ctx = canvas.getContext('webgl2', { antialias: true, preserveDrawingBuffer: true })
-    if (!ctx) return
+    if (!ctx) {
+      rendererKind.value = 'CANVAS2D_FALLBACK'
+      gpuRendererLabel.value = 'UNAVAILABLE'
+      if (props.strictWebgl2 && (requestedMode.value === '3D' || requestedMode.value === 'RAW')) {
+        triggerFallback('WEBGL2_UNAVAILABLE')
+      }
+      return
+    }
     gl = ctx
     rendererKind.value = 'WEBGL2'
     const dbg = ctx.getExtension('WEBGL_debug_renderer_info')
@@ -342,7 +499,6 @@ function initWebGL2() {
       gpuRendererLabel.value = String(ctx.getParameter(ctx.RENDERER) || 'WEBGL2')
     }
 
-    // Double-sided candidate surface shader (uses screen-space dFdx/dFdy normal with abs(dot))
     const meshVs = `#version 300 es
       in vec3 aPos;
       uniform mat4 uMvp;
@@ -369,19 +525,35 @@ function initWebGL2() {
       in vec3 aPos;
       in float aInt;
       uniform mat4 uMvp;
+      uniform float uMinY;
+      uniform float uMaxY;
       out float vInt;
+      out float vHeightNorm;
       void main() {
         vInt = aInt;
+        vHeightNorm = clamp((aPos.y - uMinY) / max(0.001, uMaxY - uMinY), 0.0, 1.0);
         gl_Position = uMvp * vec4(aPos, 1.0);
-        gl_PointSize = 2.2;
+        gl_PointSize = 2.4;
       }`
     const pcdFs = `#version 300 es
       precision mediump float;
       in float vInt;
+      in float vHeightNorm;
+      uniform int uColorMode;
       out vec4 fragColor;
       void main() {
-        vec3 col = mix(vec3(0.22, 0.46, 0.68), vec3(0.75, 0.92, 1.0), clamp(vInt, 0.0, 1.0));
-        fragColor = vec4(col, 0.82);
+        vec3 col;
+        if (uColorMode == 0) {
+          // Low-saturation industrial slate-cyan monochrome
+          col = vec3(0.56, 0.72, 0.84);
+        } else if (uColorMode == 2) {
+          // Elevation ramp (muted slate-blue -> teal -> warm sand)
+          col = mix(vec3(0.24, 0.44, 0.66), vec3(0.84, 0.76, 0.54), vHeightNorm);
+        } else {
+          // Percentile-normalized intensity ramp (never filtered by intensity >= 180)
+          col = mix(vec3(0.26, 0.50, 0.72), vec3(0.82, 0.94, 1.0), clamp(vInt, 0.0, 1.0));
+        }
+        fragColor = vec4(col, 0.88);
       }`
     pcdProg = createProgram(ctx, pcdVs, pcdFs)
 
@@ -403,30 +575,38 @@ function initWebGL2() {
 
     canvas.addEventListener('webglcontextlost', (e) => {
       e.preventDefault()
-      fallbackReason.value = 'WEBGL_CONTEXT_LOST'
       rendererKind.value = 'CANVAS2D_FALLBACK'
-      emit('fallback', 'WEBGL_CONTEXT_LOST')
+      triggerFallback('WEBGL_CONTEXT_LOST')
     })
   } catch {
     gl = null
     rendererKind.value = 'CANVAS2D_FALLBACK'
+    if (props.strictWebgl2 && (requestedMode.value === '3D' || requestedMode.value === 'RAW')) {
+      triggerFallback('WEBGL2_INIT_FAILED')
+    }
   }
 }
 
 function disposeGpuBuffers() {
-  if (!gl) return
-  for (const b of glBuffers) gl.deleteBuffer(b)
+  if (gl) {
+    for (const b of glBuffers) gl.deleteBuffer(b)
+    if (pcdVbo) gl.deleteBuffer(pcdVbo)
+    if (pcdIntVbo) gl.deleteBuffer(pcdIntVbo)
+  }
   glBuffers = []
   meshDrawItems = []
-  if (pcdVbo) gl.deleteBuffer(pcdVbo)
-  if (pcdIntVbo) gl.deleteBuffer(pcdIntVbo)
   pcdVbo = null
   pcdIntVbo = null
   pcdCount = 0
+  uploadedPcdCount.value = 0
 }
 
 function uploadSceneToGpu() {
-  if (!gl) return
+  if (!gl) {
+    uploadedPcdCount.value = 0
+    return
+  }
+  const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now()
   disposeGpuBuffers()
   if (parsedScene.value) {
     for (const mesh of parsedScene.value.meshes) {
@@ -453,7 +633,10 @@ function uploadSceneToGpu() {
     gl.bindBuffer(gl.ARRAY_BUFFER, pcdIntVbo)
     gl.bufferData(gl.ARRAY_BUFFER, props.pcdLod.intensities, gl.STATIC_DRAW)
     pcdCount = props.pcdLod.lodPointCount
+    uploadedPcdCount.value = pcdCount
   }
+  const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now()
+  uploadDurationMs.value = Math.round((t1 - t0) * 100) / 100
 }
 
 function mat4Multiply(a: Float32Array, b: Float32Array): Float32Array {
@@ -511,32 +694,64 @@ function mat4LookAt(eye: Vec3, center: Vec3, up: Vec3): Float32Array {
   return m
 }
 
-function loadGlb(buf: ArrayBuffer | null | undefined) {
+function validateAndLoadAssets(buf: ArrayBuffer | null | undefined) {
   parsedScene.value = null
   fallbackReason.value = null
-  // Q05: Enforce DisplaySceneManifest validation at the real viewport entry whenever manifest is supplied
+  manifestValid.value = false
+
+  // WP3 / Q05: Validate DisplaySceneManifest whenever supplied or required by CONFIRMED_DISPLAY
+  if (props.reviewStatus === 'CONFIRMED_DISPLAY' && !props.manifest) {
+    triggerFallback('CONFIRMED_DISPLAY_REQUIRES_MANIFEST')
+    return
+  }
   if (props.manifest) {
-    const check = validateDisplaySceneManifest(props.manifest)
+    const check = validateDisplaySceneManifest(
+      props.manifest,
+      props.actualDisplaySha256 ? { actualDisplaySha256: props.actualDisplaySha256 } : undefined,
+    )
     if (!check.ok) {
-      const code = `MANIFEST_INVALID:${check.errors[0] || 'UNKNOWN'}`
-      fallbackReason.value = code
-      emit('fallback', code)
+      triggerFallback(`MANIFEST_INVALID:${check.errors[0] || 'UNKNOWN'}`)
+      return
+    }
+    if (
+      props.reviewStatus === 'CONFIRMED_DISPLAY' &&
+      props.manifest.review_status !== 'CONFIRMED_DISPLAY'
+    ) {
+      triggerFallback('MANIFEST_REVIEW_STATUS_MISMATCH')
+      return
+    }
+    if (
+      props.reviewStatus === 'CONFIRMED_DISPLAY' &&
+      props.vehicleId &&
+      props.manifest.vehicle_context.vehicle_id !== props.vehicleId
+    ) {
+      triggerFallback('MANIFEST_VEHICLE_CONTEXT_MISMATCH')
+      return
+    }
+    manifestValid.value = true
+  }
+
+  if (buf) {
+    try {
+      parsedScene.value = parseGlbBinary(buf, true)
+    } catch (err) {
+      const code = err instanceof Error ? err.message : 'GLB_LOAD_FAILED'
+      triggerFallback(code)
       return
     }
   }
-  if (!buf) {
-    if (requestedMode.value === '3D' && !props.pcdLod && props.parkingSlots.length === 0) {
-      fallbackReason.value = 'NO_GLB_ASSET'
-      emit('fallback', 'NO_GLB_ASSET')
-    }
-    return
+
+  const validGlb = Boolean(parsedScene.value && parsedScene.value.totalTriangles > 0)
+  const validPcd = Boolean(props.pcdLod && props.pcdLod.lodPointCount > 0)
+
+  // WP2 #6: When PCD exists without GLB, auto-enable PCD layer so point cloud is immediately visible
+  if (validPcd && !validGlb) {
+    showPcdLayer.value = true
   }
-  try {
-    parsedScene.value = parseGlbBinary(buf, true)
-  } catch (err) {
-    const code = err instanceof Error ? err.message : 'GLB_LOAD_FAILED'
-    fallbackReason.value = code
-    emit('fallback', code)
+
+  // WP2 #7/#8/#9: Base geometry MUST be valid GLB or valid PCD (>0 pts); parkingSlots NEVER count!
+  if ((requestedMode.value === '3D' || requestedMode.value === 'RAW') && !validGlb && !validPcd) {
+    triggerFallback('NO_BASE_GEOMETRY')
   }
 }
 
@@ -555,35 +770,76 @@ function cornerAzimuthRad(corner: CameraPreset): number {
   }
 }
 
+function getRenderStats(): ViewportRenderStats {
+  return {
+    sourceSha256: props.pcdLod?.sourceSha256 ?? null,
+    rawPointCount: props.pcdLod?.rawPointCount ?? 0,
+    validFiniteCount: props.pcdLod?.validFiniteCount ?? 0,
+    lodPointCount: props.pcdLod?.lodPointCount ?? 0,
+    voxelSizeM: props.pcdLod?.voxelSizeM ?? 0,
+    uploadedGpuPointCount: uploadedPcdCount.value,
+    rendererKind: rendererKind.value,
+    gpuRendererLabel: gpuRendererLabel.value,
+    parseDurationMs: props.pcdLod?.parseDurationMs ?? 0,
+    uploadDurationMs: uploadDurationMs.value,
+    firstVisibleFrameMs: firstVisibleFrameMs.value,
+    fallbackReason: fallbackReason.value,
+  }
+}
+
+/** Reads actual WebGL2 framebuffer pixels to prove real non-background geometry was drawn. */
+function readNonBackgroundPixelCount(): { nonBgPixels: number; totalPixels: number } {
+  if (!gl || !canvasRef.value) return { nonBgPixels: 0, totalPixels: 0 }
+  const w = canvasRef.value.width
+  const h = canvasRef.value.height
+  const pixels = new Uint8Array(w * h * 4)
+  gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
+  // Clear color is (0.078, 0.098, 0.137) -> ~(20, 25, 35)
+  let nonBg = 0
+  for (let i = 0; i < pixels.length; i += 4) {
+    if (
+      Math.abs(pixels[i] - 20) > 6 ||
+      Math.abs(pixels[i + 1] - 25) > 6 ||
+      Math.abs(pixels[i + 2] - 35) > 6
+    ) {
+      nonBg++
+    }
+  }
+  return { nonBgPixels: nonBg, totalPixels: w * h }
+}
+
 function renderWebGL2() {
   if (!gl || !meshProg || !pcdProg || !lineProg || !canvasRef.value) return
   const w = canvasRef.value.width
   const h = canvasRef.value.height
   gl.viewport(0, 0, w, h)
-  // Industrial graphite-slate background (01 §5)
+  // Industrial graphite-slate background (~20, 25, 35)
   gl.clearColor(0.078, 0.098, 0.137, 1.0)
   gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
   gl.enable(gl.DEPTH_TEST)
   gl.disable(gl.CULL_FACE) // Double-sided candidate patches (R6-11)
 
-  // Fit camera around observed scene bounds (or PCD bounds)
-  const b = parsedScene.value?.bounds ?? props.pcdLod?.boundsGltf ?? { min: [-20, -2, -20], max: [20, 5, 20] }
-  const cx = (b.min[0] + b.max[0]) * 0.5
+  // WP2 #7: Camera bounds computed strictly from valid GLB or PCD bounds
+  const b = parsedScene.value?.bounds ?? props.pcdLod?.boundsGltf
+  if (!b) return
+  const cx = (b.min[0] + b.max[0]) * 0.5 + userPanX.value
   const cy = (b.min[1] + b.max[1]) * 0.5
-  const cz = (b.min[2] + b.max[2]) * 0.5
+  const cz = (b.min[2] + b.max[2]) * 0.5 + userPanZ.value
   const span = Math.max(12, Math.hypot(b.max[0] - b.min[0], b.max[2] - b.min[2]))
-  const dist = span * 0.78
-  const isTop = effectiveMode.value !== '3D' || cameraCorner.value === 'TOP'
-  const az = cornerAzimuthRad(cameraCorner.value) + props.orbitYawOffsetRad
+  const dist = span * 0.78 * userZoomScale.value
+  const isTop = effectiveMode.value === '2D' || cameraCorner.value === 'TOP'
+  const az = cornerAzimuthRad(cameraCorner.value) + props.orbitYawOffsetRad + userYawOffset.value
   const eye: Vec3 = isTop
     ? [cx, cy + dist * 1.15, cz + 0.01]
     : [cx + Math.cos(az) * dist * 0.72, cy + dist * 0.55, cz + Math.sin(az) * dist * 0.72]
-  const proj = mat4Perspective((45 * Math.PI) / 180, w / Math.max(1, h), 0.2, span * 8)
+  const proj = mat4Perspective((45 * Math.PI) / 180, w / Math.max(1, h), 0.2, Math.max(500, span * 10))
   const view = mat4LookAt(eye, [cx, cy, cz], [0, 1, 0])
   const mvp = mat4Multiply(proj, view)
   lastMvp = mvp
 
-  // 1. Observed GLB candidate surfaces (default light-gray / vertical blue-gray)
+  let drewGeometry = false
+
+  // 1. Observed GLB candidate surfaces
   if (effectiveMode.value !== 'RAW' && meshDrawItems.length > 0) {
     gl.useProgram(meshProg)
     gl.uniformMatrix4fv(gl.getUniformLocation(meshProg, 'uMvp'), false, mvp)
@@ -596,14 +852,19 @@ function renderWebGL2() {
       gl.vertexAttribPointer(posLoc, 3, gl.FLOAT, false, 0, 0)
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, item.ibo)
       gl.drawElements(gl.TRIANGLES, item.count, gl.UNSIGNED_INT, 0)
+      drewGeometry = true
     }
     gl.disableVertexAttribArray(posLoc)
   }
 
-  // 2. Real PCD LOD point cloud layer (always on in RAW, toggleable in 3D/2D)
+  // 2. Real PCD LOD point cloud layer (always on in RAW, auto-on when PCD is sole base geometry)
   if (pcdVbo && pcdIntVbo && pcdCount > 0 && (effectiveMode.value === 'RAW' || showPcdLayer.value)) {
     gl.useProgram(pcdProg)
     gl.uniformMatrix4fv(gl.getUniformLocation(pcdProg, 'uMvp'), false, mvp)
+    gl.uniform1f(gl.getUniformLocation(pcdProg, 'uMinY'), props.pcdLod?.boundsGltf.min[1] ?? -2)
+    gl.uniform1f(gl.getUniformLocation(pcdProg, 'uMaxY'), props.pcdLod?.boundsGltf.max[1] ?? 10)
+    const modeInt = pcdColorMode.value === 'MONO' ? 0 : pcdColorMode.value === 'HEIGHT' ? 2 : 1
+    gl.uniform1i(gl.getUniformLocation(pcdProg, 'uColorMode'), modeInt)
     const pLoc = gl.getAttribLocation(pcdProg, 'aPos')
     const iLoc = gl.getAttribLocation(pcdProg, 'aInt')
     gl.bindBuffer(gl.ARRAY_BUFFER, pcdVbo)
@@ -615,14 +876,16 @@ function renderWebGL2() {
     gl.drawArrays(gl.POINTS, 0, pcdCount)
     gl.disableVertexAttribArray(pLoc)
     gl.disableVertexAttribArray(iLoc)
+    drewGeometry = true
   }
 
-  // 3. Parking slots, patrol routes, active alarm beacons & real-dimension vehicle footprint (Q11)
+  // 3. Semantic overlays (ONLY when CONFIRMED_DISPLAY with validated DisplaySceneManifest — WP3)
   if (
-    props.parkingSlots.length > 0 ||
-    props.routes.length > 0 ||
-    props.alarms.length > 0 ||
-    (props.vehiclePose && props.vehiclePose.state === 'LIVE')
+    isConfirmedDisplay.value &&
+    (props.parkingSlots.length > 0 ||
+      props.routes.length > 0 ||
+      props.alarms.length > 0 ||
+      (props.vehiclePose && props.vehiclePose.state === 'LIVE'))
   ) {
     gl.useProgram(lineProg)
     gl.uniformMatrix4fv(gl.getUniformLocation(lineProg, 'uMvp'), false, mvp)
@@ -645,7 +908,7 @@ function renderWebGL2() {
       gl.uniform4fv(cLoc, sel ? [0.13, 0.83, 0.93, 1.0] : [0.75, 0.82, 0.90, 0.95])
       gl.drawArrays(gl.LINE_LOOP, 0, slot.polygon.length)
     }
-    // 3b. Patrol route polylines (amber/gold)
+    // 3b. Patrol route polylines
     for (const route of props.routes) {
       if (route.points.length < 2) continue
       const rVerts: number[] = []
@@ -658,7 +921,7 @@ function renderWebGL2() {
       gl.uniform4fv(cLoc, [0.96, 0.62, 0.04, 0.95])
       gl.drawArrays(gl.LINE_STRIP, 0, route.points.length)
     }
-    // 3c. Active fire alarm spatial markers (crimson vertical beacon + base ring)
+    // 3c. Active fire alarm spatial markers
     for (const alarm of props.alarms) {
       const base = mapToGltf([alarm.x, alarm.y, 0.15], props.originXyz, props.rotation)
       const top = mapToGltf([alarm.x, alarm.y, 2.2], props.originXyz, props.rotation)
@@ -669,37 +932,39 @@ function renderWebGL2() {
       gl.drawArrays(gl.LINES, 0, 2)
       gl.drawArrays(gl.POINTS, 0, 2)
     }
-    // 3d. Real-dimension vehicle footprint box (1.2m L x 0.8m W x 0.9m H) + heading arrow
+    // 3d. WP4: Unified 3.0m x 1.5m URDF ground footprint + heading (no invented Z vehicle height)
     if (props.vehiclePose && props.vehiclePose.state === 'LIVE') {
-      const { x, y, yaw } = props.vehiclePose
-      const c = Math.cos(yaw)
-      const s = Math.sin(yaw)
-      const hl = 0.6
-      const hw = 0.4
-      const cornersWorld: Array<[number, number]> = [
-        [x + c * hl - s * hw, y + s * hl + c * hw],
-        [x + c * hl + s * hw, y + s * hl - c * hw],
-        [x - c * hl + s * hw, y - s * hl - c * hw],
-        [x - c * hl - s * hw, y - s * hl + c * hw],
-      ]
-      const bot = cornersWorld.map(([wx, wy]) => mapToGltf([wx, wy, 0.05], props.originXyz, props.rotation))
-      const top = cornersWorld.map(([wx, wy]) => mapToGltf([wx, wy, 0.95], props.originXyz, props.rotation))
-      const boxLines: number[] = []
-      for (let i = 0; i < 4; i++) {
-        const j = (i + 1) % 4
-        boxLines.push(...bot[i], ...bot[j], ...top[i], ...top[j], ...bot[i], ...top[i])
+      const geom = vehicleModelGeometry({
+        x: props.vehiclePose.x,
+        y: props.vehiclePose.y,
+        yaw: props.vehiclePose.yaw,
+        frame_id: 'map',
+      })
+      const groundCorners = geom.corners.map((pt) =>
+        mapToGltf([pt.x, pt.y, 0.05], props.originXyz, props.rotation),
+      )
+      const footprintLines: number[] = []
+      for (let i = 0; i < groundCorners.length; i++) {
+        const j = (i + 1) % groundCorners.length
+        footprintLines.push(...groundCorners[i], ...groundCorners[j])
       }
-      const nose = mapToGltf([x + c * 1.4, y + s * 1.4, 0.5], props.originXyz, props.rotation)
-      const ctr = mapToGltf([x, y, 0.5], props.originXyz, props.rotation)
-      boxLines.push(...ctr, ...nose)
-      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(boxLines), gl.STREAM_DRAW)
+      const ctr = mapToGltf([geom.center.x, geom.center.y, 0.08], props.originXyz, props.rotation)
+      const nose = mapToGltf([geom.heading.x, geom.heading.y, 0.08], props.originXyz, props.rotation)
+      footprintLines.push(...ctr, ...nose)
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(footprintLines), gl.STREAM_DRAW)
       gl.vertexAttribPointer(lLoc, 3, gl.FLOAT, false, 0, 0)
       gl.uniform4fv(cLoc, [0.22, 0.74, 0.97, 1.0])
-      gl.drawArrays(gl.LINES, 0, boxLines.length / 3)
+      gl.drawArrays(gl.LINES, 0, footprintLines.length / 3)
     }
     gl.disableVertexAttribArray(lLoc)
     gl.deleteBuffer(tmpBuf)
   }
+
+  if (drewGeometry && firstVisibleFrameMs.value === null) {
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
+    firstVisibleFrameMs.value = Math.round((now - mountedAtMs) * 100) / 100
+  }
+  emit('render-stats', getRenderStats())
 }
 
 function renderFrame() {
@@ -707,6 +972,7 @@ function renderFrame() {
     renderWebGL2()
     return
   }
+  // Never pretend a blank Canvas2D is a real 2D navigation map; parent switches to SceneMapCanvas on fallback.
   const canvas = canvasRef.value
   if (!canvas) return
   let ctx: CanvasRenderingContext2D | null = null
@@ -723,21 +989,21 @@ function renderFrame() {
 watch(
   () => [props.scopeKey, props.vehicleId],
   () => {
-    // Q11: Immediately clear GPU buffers & cached MVP on vehicle/session/permission change
+    // WP2 #10: Immediately clear GPU buffers & cached MVP on vehicle/session/permission change
     disposeGpuBuffers()
     lastMvp = null
-    if (props.glbBuffer || props.pcdLod) {
-      loadGlb(props.glbBuffer)
-      uploadSceneToGpu()
-    }
+    firstVisibleFrameMs.value = null
+    validateAndLoadAssets(props.glbBuffer)
+    uploadSceneToGpu()
     renderFrame()
   },
 )
 
 watch(
-  () => [props.glbBuffer, props.pcdLod, props.manifest],
+  () => [props.glbBuffer, props.pcdLod, props.manifest, props.reviewStatus, props.actualDisplaySha256],
   () => {
-    loadGlb(props.glbBuffer)
+    firstVisibleFrameMs.value = null
+    validateAndLoadAssets(props.glbBuffer)
     uploadSceneToGpu()
     renderFrame()
   },
@@ -757,6 +1023,7 @@ watch(
 )
 
 onMounted(() => {
+  mountedAtMs = typeof performance !== 'undefined' ? performance.now() : Date.now()
   initWebGL2()
   uploadSceneToGpu()
   renderFrame()
@@ -773,7 +1040,16 @@ onUnmounted(() => {
   parsedScene.value = null
 })
 
-defineExpose({ renderFrame, setCorner, setMode, rendererKind, gpuRendererLabel })
+defineExpose({
+  renderFrame,
+  setCorner,
+  setMode,
+  resetCamera,
+  rendererKind,
+  gpuRendererLabel,
+  getRenderStats,
+  readNonBackgroundPixelCount,
+})
 </script>
 
 <style scoped>
@@ -791,34 +1067,51 @@ defineExpose({ renderFrame, setCorner, setMode, rendererKind, gpuRendererLabel }
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
   padding: 6px 10px;
   background: #1b2230;
   font-size: 12px;
 }
+.vp-identity-banner {
+  padding: 5px 10px;
+  background: rgba(245, 158, 11, 0.16);
+  border-top: 1px solid rgba(245, 158, 11, 0.35);
+  border-bottom: 1px solid rgba(245, 158, 11, 0.35);
+  color: #fcd34d;
+  font-size: 12px;
+  font-weight: 600;
+}
 .vp-mode-group,
 .vp-camera-group,
 .vp-badges {
   display: flex;
-  gap: 6px;
   align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
 }
-.vp-btn {
-  background: #273142;
-  color: #cbd5e1;
-  border: 1px solid #3b475c;
+.vp-btn,
+.vp-select {
+  background: #273245;
+  color: #e2e8f0;
+  border: 1px solid #3c4b66;
   border-radius: 4px;
-  padding: 2px 8px;
+  padding: 3px 8px;
+  font-size: 12px;
   cursor: pointer;
 }
 .vp-btn.active {
   background: #0ea5e9;
-  color: #0b1120;
   border-color: #38bdf8;
+  color: #0b1120;
+  font-weight: 600;
+}
+.vp-btn-sm {
+  padding: 2px 6px;
 }
 .vp-badge {
   padding: 2px 6px;
-  border-radius: 3px;
+  border-radius: 4px;
   font-size: 11px;
   font-weight: 600;
 }
@@ -826,13 +1119,13 @@ defineExpose({ renderFrame, setCorner, setMode, rendererKind, gpuRendererLabel }
   background: #78350f;
   color: #fde68a;
 }
-.vp-badge-info {
-  background: #0c4a6e;
-  color: #bae6fd;
-}
 .vp-badge-neutral {
   background: #334155;
-  color: #e2e8f0;
+  color: #cbd5e1;
+}
+.vp-badge-info {
+  background: #0c4a6e;
+  color: #7dd3fc;
 }
 .vp-badge-err {
   background: #7f1d1d;
@@ -840,28 +1133,37 @@ defineExpose({ renderFrame, setCorner, setMode, rendererKind, gpuRendererLabel }
 }
 .vp-stage {
   position: relative;
-  width: 100%;
-  min-height: 360px;
+  flex: 1;
+  min-height: 420px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #141923;
+  cursor: grab;
+}
+.vp-stage:active {
+  cursor: grabbing;
 }
 .vp-canvas {
   width: 100%;
-  height: auto;
+  height: 100%;
   display: block;
 }
 .vp-slot-overlay {
   position: absolute;
-  left: 8px;
-  bottom: 8px;
+  left: 10px;
+  bottom: 10px;
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 6px;
+  max-width: 70%;
 }
 .vp-slot-chip {
-  background: rgba(30, 41, 59, 0.85);
+  background: rgba(15, 23, 42, 0.85);
   color: #e2e8f0;
   border: 1px solid #475569;
-  border-radius: 3px;
-  padding: 2px 6px;
+  border-radius: 4px;
+  padding: 2px 8px;
   font-size: 11px;
   cursor: pointer;
 }

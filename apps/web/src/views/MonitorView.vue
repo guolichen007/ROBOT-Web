@@ -4,12 +4,15 @@ import { useRouter } from 'vue-router'
 import { ChevronDownIcon, LayersIcon } from 'tdesign-icons-vue-next'
 import MapCanvas from '@/components/MapCanvas.vue'
 import SceneMapCanvas from '@/components/SceneMapCanvas.vue'
-import SceneViewport3D, {
-  type ViewportAlarm,
-  type ViewportPose,
-  type ViewportRoute,
-  type ViewportSlot,
-} from '@/components/scene3d/SceneViewport3D.vue'
+import SceneViewport3D, { type ViewportRenderStats } from '@/components/scene3d/SceneViewport3D.vue'
+import { MAP_TO_GLTF_R, ROUND5_ORIGIN_XYZ } from '@/lib/scene3d/math'
+import {
+  REAL_OUTDOOR_3D_LOC_SHA256,
+  computeSha256Hex,
+  parsePcdBinaryToLod,
+  type ParsedPcdLod,
+} from '@/lib/scene3d/pcd-loader'
+import type { PcdWorkerResponse } from '@/lib/scene3d/pcd-worker'
 import ScenePointBar from '@/components/monitor/ScenePointBar.vue'
 import SceneSlotBar from '@/components/monitor/SceneSlotBar.vue'
 import SceneMissionStrip from '@/components/monitor/SceneMissionStrip.vue'
@@ -70,54 +73,163 @@ const CONTROL_TABS = [
   { id: 'monitor', label: '监测' },
 ] as const
 const mapMode = ref('live')
-// R002 RC1-FIX Q11: 正式工业首页 2D / 3D 视口切换（默认保持真实 2D 导航底图，支持一键切换 3D 并在异常时回退 2D）
+// R002 RC1-FIX Q11 & MAP-REAL-DATA-01: 正式工业首页 2D / 3D 视口切换（默认保持真实 2D 导航底图，支持切换 3D 并在异常时回退 2D）
+const isDevSamplePreviewEnabled = import.meta.env.DEV
 const sceneViewportMode = ref<'2D' | '3D'>('2D')
 const viewport3dFallbackNotice = ref('')
+const pcdSampleState = ref<'IDLE' | 'LOADING' | 'READY' | 'CHECKSUM_MISMATCH' | 'ERROR'>('IDLE')
+const pcdSampleVoxelM = ref<number>(0.3)
+const pcdSampleLod = ref<ParsedPcdLod | null>(null)
+const pcdSampleFileName = ref<string>('')
+const pcdRenderStats = ref<ViewportRenderStats | null>(null)
+const show2dPcdOverlay = ref<boolean>(false)
+let devPcdRawBuffer: ArrayBuffer | null = null
+let pcdLoadSeq = 0
+let pcdWorker: Worker | null = null
 
-const viewport3dSlots = computed<ViewportSlot[]>(() =>
-  (sceneView.value?.scene?.parking_slots ?? []).map((s) => ({
-    slot_id: s.slot_id,
-    code: s.code,
-    center_x: s.center_x,
-    center_y: s.center_y,
-    polygon: s.polygon ?? [],
-  })),
-)
+function terminatePcdWorker(): void {
+  if (pcdWorker) {
+    pcdWorker.terminate()
+    pcdWorker = null
+  }
+}
 
-const viewport3dRoutes = computed<ViewportRoute[]>(() => {
-  const sc = sceneView.value?.scene
-  if (!sc) return []
-  const byId = new Map(sc.points.map((p) => [p.point_id, p]))
-  return (sc.routes ?? []).map((r) => ({
-    route_id: r.route_id,
-    code: r.code,
-    points: (r.points ?? [])
-      .map((entry) => byId.get(typeof entry === 'string' ? entry : entry.point_id))
-      .filter((p): p is NonNullable<typeof p> => Boolean(p))
-      .map((p) => ({ x: p.x, y: p.y })),
-  }))
-})
+function clearDevPcdSample(): void {
+  pcdLoadSeq++
+  terminatePcdWorker()
+  devPcdRawBuffer = null
+  pcdSampleLod.value = null
+  pcdSampleFileName.value = ''
+  pcdSampleState.value = 'IDLE'
+  pcdRenderStats.value = null
+  show2dPcdOverlay.value = false
+}
 
-const viewport3dAlarms = computed<ViewportAlarm[]>(() =>
-  activeAlarms.value
-    .filter((a) => typeof a.source_position_json?.x === 'number' && typeof a.source_position_json?.y === 'number')
-    .map((a) => ({
-      id: a.id,
-      label: a.event_code,
-      x: Number(a.source_position_json!.x),
-      y: Number(a.source_position_json!.y),
-      severity: a.severity,
-    })),
-)
+function runPcdParseTask(
+  rawBuffer: ArrayBuffer,
+  voxelSizeM: number,
+  seq: number,
+): Promise<{ sha256: string; lod: ParsedPcdLod }> {
+  return new Promise((resolve, reject) => {
+    const copy = rawBuffer.slice(0)
+    if (typeof Worker !== 'undefined') {
+      try {
+        terminatePcdWorker()
+        const worker = new Worker(new URL('@/lib/scene3d/pcd-worker.ts', import.meta.url), {
+          type: 'module',
+        })
+        pcdWorker = worker
+        worker.onmessage = (event: MessageEvent<PcdWorkerResponse>) => {
+          if (seq !== pcdLoadSeq) {
+            worker.terminate()
+            return
+          }
+          const data = event.data
+          if (data.ok) {
+            resolve({ sha256: data.sha256, lod: data.lod })
+          } else {
+            reject(new Error(data.error))
+          }
+        }
+        worker.onerror = (err) => {
+          if (seq !== pcdLoadSeq) return
+          reject(new Error(err.message || 'PCD_WORKER_ERROR'))
+        }
+        worker.postMessage(
+          {
+            requestId: seq,
+            buffer: copy,
+            options: {
+              voxelSizeM,
+              originXyz: ROUND5_ORIGIN_XYZ,
+              rotation: MAP_TO_GLTF_R,
+            },
+            expectedSha256: REAL_OUTDOOR_3D_LOC_SHA256,
+          },
+          [copy],
+        )
+        return
+      } catch {
+        // Fallback to synchronous parse when Worker construction is unavailable (e.g. jsdom)
+      }
+    }
+    void computeSha256Hex(copy)
+      .then((sha256) => {
+        if (sha256.toLowerCase() !== REAL_OUTDOOR_3D_LOC_SHA256.toLowerCase()) {
+          throw new Error(`CHECKSUM_MISMATCH:${sha256}`)
+        }
+        const lod = parsePcdBinaryToLod(copy, {
+          voxelSizeM,
+          originXyz: ROUND5_ORIGIN_XYZ,
+          rotation: MAP_TO_GLTF_R,
+          sourceSha256: sha256,
+        })
+        resolve({ sha256, lod })
+      })
+      .catch(reject)
+  })
+}
 
-const viewport3dPose = computed<ViewportPose | null>(() => {
-  const p = sceneView.value?.pose
-  if (!p || p.x == null || p.y == null) return null
-  const st = consoleScene.poseState.value
-  const mapped: ViewportPose['state'] =
-    st === 'LIVE' ? 'LIVE' : st === 'STALE' ? 'STALE' : 'UNKNOWN'
-  return { x: p.x, y: p.y, yaw: p.theta ?? 0, state: mapped }
-})
+async function parseLoadedPcdSample(targetVoxelM: number, progressiveFromHalfM = false): Promise<void> {
+  if (!devPcdRawBuffer) return
+  const seq = ++pcdLoadSeq
+  pcdSampleState.value = 'LOADING'
+  viewport3dFallbackNotice.value = ''
+  try {
+    if (progressiveFromHalfM && targetVoxelM < 0.5) {
+      const fast = await runPcdParseTask(devPcdRawBuffer, 0.5, seq)
+      if (seq !== pcdLoadSeq) return
+      pcdSampleLod.value = fast.lod
+      pcdSampleState.value = 'READY'
+      sceneViewportMode.value = '3D'
+    }
+    const finalRes = await runPcdParseTask(devPcdRawBuffer, targetVoxelM, seq)
+    if (seq !== pcdLoadSeq) return
+    pcdSampleLod.value = finalRes.lod
+    pcdSampleState.value = 'READY'
+    sceneViewportMode.value = '3D'
+  } catch (err) {
+    if (seq !== pcdLoadSeq) return
+    const msg = err instanceof Error ? err.message : 'PCD_LOAD_FAILED'
+    pcdSampleLod.value = null
+    show2dPcdOverlay.value = false
+    if (msg.startsWith('CHECKSUM_MISMATCH')) {
+      pcdSampleState.value = 'CHECKSUM_MISMATCH'
+      viewport3dFallbackNotice.value = `PCD 样本校验失败：CHECKSUM_MISMATCH（已安全回退至 2D 导航底图）`
+    } else {
+      pcdSampleState.value = 'ERROR'
+      viewport3dFallbackNotice.value = `PCD 样本解析失败：${msg}（已安全回退至 2D 导航底图）`
+    }
+    sceneViewportMode.value = '2D'
+  }
+}
+
+async function onDevPcdFileSelected(event: Event): Promise<void> {
+  if (!isDevSamplePreviewEnabled) return
+  const input = event.target as HTMLInputElement | null
+  const file = input?.files?.[0]
+  if (input) input.value = ''
+  if (!file) return
+  pcdSampleFileName.value = file.name
+  try {
+    devPcdRawBuffer = await file.arrayBuffer()
+  } catch {
+    pcdSampleState.value = 'ERROR'
+    viewport3dFallbackNotice.value = 'PCD 样本读取失败（已安全回退至 2D 导航底图）'
+    sceneViewportMode.value = '2D'
+    return
+  }
+  await parseLoadedPcdSample(pcdSampleVoxelM.value, pcdSampleVoxelM.value === 0.3)
+}
+
+async function onDevPcdVoxelChange(): Promise<void> {
+  if (!isDevSamplePreviewEnabled || !devPcdRawBuffer) return
+  await parseLoadedPcdSample(pcdSampleVoxelM.value, false)
+}
+
+function onViewport3dRenderStats(stats: ViewportRenderStats): void {
+  pcdRenderStats.value = stats
+}
 
 function onViewport3dFallback(reason: string): void {
   viewport3dFallbackNotice.value = `3D 视口已安全回退至 2D 导航底图（${reason}）`
@@ -971,7 +1083,17 @@ async function resetEstop() {
 onMounted(() => {
   scheduleCoverage(0)
 })
+watch(
+  [() => robot.value?.vehicle_id ?? null, () => consoleScope.value.scopeKey, () => sceneView.value?.scene?.scene_id ?? null],
+  () => {
+    clearDevPcdSample()
+    if (sceneViewportMode.value === '3D') {
+      sceneViewportMode.value = '2D'
+    }
+  },
+)
 onUnmounted(() => {
+  clearDevPcdSample()
   coverageStopped = true
   window.clearTimeout(coverageTimer)
   window.clearInterval(stopTimer)
@@ -1003,7 +1125,7 @@ onUnmounted(() => {
       </div>
     </Teleport>
     <section class="yd-monitor-core">
-      <section class="panel operations-map-panel">
+      <section class="panel operations-map-panel" :data-pcd-sample-state="pcdSampleState">
         <header>
           <div v-if="mapKind === 'scene' && sceneView?.scene">
             <h2>运营地图</h2>
@@ -1049,6 +1171,49 @@ onUnmounted(() => {
                 @click="viewport3dFallbackNotice = ''; sceneViewportMode = '3D'"
               >
                 3D 视图
+              </button>
+            </div>
+            <div v-if="isDevSamplePreviewEnabled" class="dev-pcd-toolbar" data-testid="dev-pcd-toolbar">
+              <label class="dev-pcd-picker" data-testid="dev-pcd-picker-label">
+                <span>加载 PCD 样本</span>
+                <input
+                  type="file"
+                  accept=".pcd"
+                  class="dev-pcd-file-input"
+                  data-testid="dev-pcd-file-input"
+                  @change="onDevPcdFileSelected"
+                />
+              </label>
+              <select
+                v-if="pcdSampleLod"
+                v-model.number="pcdSampleVoxelM"
+                class="dev-pcd-select"
+                data-testid="dev-pcd-voxel-select"
+                aria-label="PCD LOD 体素尺寸"
+                @change="onDevPcdVoxelChange"
+              >
+                <option :value="0.5">0.5m LOD</option>
+                <option :value="0.3">0.3m LOD</option>
+                <option :value="0.2">0.2m LOD</option>
+              </select>
+              <button
+                v-if="pcdSampleLod && sceneViewportMode === '2D'"
+                type="button"
+                class="text-button"
+                data-testid="dev-pcd-2d-toggle"
+                :aria-pressed="show2dPcdOverlay"
+                @click="show2dPcdOverlay = !show2dPcdOverlay"
+              >
+                {{ show2dPcdOverlay ? '关闭2D点云叠加' : '2D点云叠加(预览)' }}
+              </button>
+              <button
+                v-if="pcdSampleLod"
+                type="button"
+                class="text-button"
+                data-testid="dev-pcd-clear"
+                @click="clearDevPcdSample(); sceneViewportMode = '2D'"
+              >
+                清除样本
               </button>
             </div>
             <span class="scene-slot-summary" data-testid="scene-slot-count">
@@ -1105,16 +1270,20 @@ onUnmounted(() => {
           data-testid="monitor-scene-viewport-3d"
           :vehicle-id="robot?.vehicle_id ?? null"
           :scope-key="`${consoleScope.scopeKey}|${sceneView.scene?.scene_id ?? ''}`"
-          :parking-slots="layers.slots ? viewport3dSlots : []"
-          :routes="layers.route ? viewport3dRoutes : []"
-          :alarms="viewport3dAlarms"
-          :vehicle-pose="viewport3dPose"
-          :selected-slot-id="selectedSceneSlotId"
+          :pcd-lod="pcdSampleLod"
+          :origin-xyz="ROUND5_ORIGIN_XYZ"
+          :rotation="MAP_TO_GLTF_R"
+          :parking-slots="[]"
+          :routes="[]"
+          :alarms="[]"
+          :vehicle-pose="null"
+          :selected-slot-id="null"
           review-status="SAMPLE_PREVIEW"
           initial-mode="3D"
-          @select-slot="selectSceneSlot($event)"
+          :strict-webgl2="true"
           @mode-change="($event === '2D') && (sceneViewportMode = '2D')"
           @fallback="onViewport3dFallback"
+          @render-stats="onViewport3dRenderStats"
         />
         <SceneMapCanvas
           v-else-if="mapKind === 'scene' && sceneView"
@@ -1127,6 +1296,8 @@ onUnmounted(() => {
           :show-route="layers.route"
           :show-points="layers.points"
           :show-slots="layers.slots"
+          :pcd-overlay-lod="pcdSampleLod"
+          :show-pcd-overlay="show2dPcdOverlay"
           @point-click="selectScenePoint($event.point_id)"
           @slot-click="selectSceneSlot($event.slot_id)"
         />
@@ -1498,3 +1669,68 @@ onUnmounted(() => {
     </section>
   </main>
 </template>
+
+<style scoped>
+.scene-fallback-banner {
+  position: absolute;
+  top: 58px;
+  left: 16px;
+  right: 16px;
+  z-index: 25;
+  margin: 0;
+  padding: 6px 12px;
+  border-radius: 6px;
+  background: rgba(120, 53, 15, 0.94);
+  border: 1px solid #f59e0b;
+  color: #fef3c7;
+  font-size: 12px;
+  font-weight: 600;
+  pointer-events: none;
+}
+.scene-slot-toolbar {
+  display: inline-flex !important;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+.scene-slot-toolbar .hmi-map-tabs {
+  display: inline-flex !important;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+}
+.dev-pcd-toolbar {
+  display: inline-flex !important;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+.dev-pcd-picker {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border: 1px dashed #38bdf8;
+  border-radius: 4px;
+  font-size: 12px;
+  color: #38bdf8;
+  cursor: pointer;
+}
+.dev-pcd-file-input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+.dev-pcd-select {
+  background: #1e293b;
+  color: #e2e8f0;
+  border: 1px solid #334155;
+  border-radius: 4px;
+  padding: 2px 6px;
+  font-size: 12px;
+}
+</style>
