@@ -10,7 +10,7 @@
  */
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { FullscreenIcon, ZoomInIcon, ZoomOutIcon } from 'tdesign-icons-vue-next'
-import VehicleModelSprite from '@/components/VehicleModelSprite.vue'
+import VehicleImageSprite, { type VehicleSpriteState } from '@/components/VehicleImageSprite.vue'
 import {
   fetchLayerUrl,
   loadNavImage,
@@ -31,7 +31,7 @@ import {
   type ViewBox,
 } from '@/lib/scene-view'
 import { doorBandCorners, vehicleCorners } from '@/lib/operation-geometry'
-import { vehicleModelGeometry, type ProjectedModel } from '@/lib/vehicle-model'
+import { vehicleModelGeometry, vehicleSpriteRotationDeg, type ProjectedModel } from '@/lib/vehicle-model'
 import type { PoseTrackPoint } from '@/lib/pose-track'
 import { computeSha256Hex, type ParsedPcdLod } from '@/lib/scene3d/pcd-loader'
 import {
@@ -61,6 +61,8 @@ const props = withDefaults(
     /** WP5: Optional detached PCD BEV diagnostic overlay (read-only SAMPLE_PREVIEW, never persisted) */
     pcdOverlayLod?: ParsedPcdLod | null
     showPcdOverlay?: boolean
+    /** POC-05: Optional real URDF 3.0x1.5m ground footprint overlay under PNG sprite */
+    showVehicleFootprint?: boolean
     /** POC-02: Georeferenced SITE_VISUAL overlay (default OFF; requires exact nav_map + SVG SHA match) */
     showSiteVisual?: boolean
     siteVisualManifestOverride?: SiteVisualManifest | null
@@ -76,6 +78,7 @@ const props = withDefaults(
     showSlotLabels: false,
     pcdOverlayLod: null,
     showPcdOverlay: false,
+    showVehicleFootprint: false,
     showSiteVisual: false,
     siteVisualManifestOverride: null,
     siteVisualSvgShaOverride: null,
@@ -225,11 +228,19 @@ const poseUv = computed<UV | null>(() =>
     ? toUv({ x: pose.value.x, y: pose.value.y })
     : null,
 )
-const poseHeading = computed(() =>
-  poseUv.value && pose.value.theta != null
-    ? grid.value.headingDeg({ x: pose.value.x!, y: pose.value.y! }, pose.value.theta)
-    : null,
+const poseSpriteRotation = computed(() =>
+  poseUv.value && pose.value.x != null && pose.value.y != null && pose.value.theta != null
+    ? vehicleSpriteRotationDeg(grid.value, { x: pose.value.x, y: pose.value.y }, pose.value.theta)
+    : 0,
 )
+const vehicleSpriteState = computed<VehicleSpriteState>(() => {
+  if (!poseUv.value || props.poseState === 'HIDDEN' || props.poseState === 'UNKNOWN') return 'HIDDEN'
+  if (props.poseState === 'LIVE') return 'LIVE'
+  if (props.poseState === 'UNVERIFIED') return 'UNVERIFIED'
+  if (props.poseState === 'STALE') return 'STALE'
+  if (props.poseState === 'OFFLINE') return 'OFFLINE'
+  return 'HIDDEN'
+})
 /** G2-B R002 车模：世界几何投影到 UV；无 pose / HIDDEN / 缺 yaw 一律不绘制（不画原点假车）。 */
 const poseModel = computed<ProjectedModel | null>(() => {
   if (!poseUv.value || pose.value.x == null || pose.value.y == null) return null
@@ -253,8 +264,6 @@ const isLive = computed(() => props.poseState === 'LIVE' && Boolean(poseUv.value
 const isGhost = computed(
   () => Boolean(poseUv.value) && (props.poseState === 'STALE' || props.poseState === 'OFFLINE'),
 )
-/** WEB-R3: identity not verified -> marked preview (amber, dashed), never the green live sprite */
-const isPreview = computed(() => props.poseState === 'UNVERIFIED' && Boolean(poseUv.value))
 const timeOf = (iso: string | null) =>
   iso ? new Date(iso).toLocaleTimeString('zh-CN', { hour12: false }) : '--'
 
@@ -834,33 +843,17 @@ defineExpose({
         data-testid="pose-track"
       />
 
-      <VehicleModelSprite v-if="isLive && poseModel && !pcdDiagnosticActive" :model="poseModel" :label="view.vehicle_id" />
-      <g
-        v-else-if="isPreview && poseUv && !pcdDiagnosticActive"
-        :transform="`translate(${poseUv.u} ${poseUv.v}) scale(${k})`"
-        class="robot-marker preview"
-        data-testid="scene-robot-preview"
-      >
-        <circle r="14" class="preview-ring" />
-        <g v-if="poseHeading != null" :transform="`rotate(${poseHeading})`">
-          <path d="M10,-6 L21,0 L10,6 Z" class="preview-head" />
-        </g>
-        <text x="0" y="29" text-anchor="middle" class="ghost-label">未核实预览</text>
-      </g>
-      <g
-        v-else-if="isGhost && poseUv && !pcdDiagnosticActive"
-        :transform="`translate(${poseUv.u} ${poseUv.v}) scale(${k})`"
-        class="robot-marker ghost"
-        data-testid="scene-robot-ghost"
-      >
-        <circle r="13" class="ghost-ring" />
-        <g v-if="poseHeading != null" :transform="`rotate(${poseHeading})`">
-          <path d="M10,-5 L19,0 L10,5 Z" class="ghost-head" />
-        </g>
-        <text x="0" y="28" text-anchor="middle" class="ghost-label">
-          最后位姿 {{ timeOf(pose.received_at) }}
-        </text>
-      </g>
+      <VehicleImageSprite
+        v-if="!pcdDiagnosticActive && poseUv && vehicleSpriteState !== 'HIDDEN'"
+        :uv="poseUv"
+        :rotation-deg="poseSpriteRotation"
+        :scale="k"
+        :pose-state="vehicleSpriteState"
+        :label="view.vehicle_id"
+        :footprint-corners="poseModel?.corners ?? null"
+        :show-footprint="showVehicleFootprint"
+        :subtitle="isGhost ? `最后位姿 ${timeOf(pose.received_at)}` : ''"
+      />
     </svg>
 
     <canvas

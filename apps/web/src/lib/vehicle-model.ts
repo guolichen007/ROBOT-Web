@@ -8,6 +8,25 @@
 import type { XY } from '@/lib/scene-editor'
 import { VEHICLE_LENGTH_M, VEHICLE_WIDTH_M, vehicleCorners } from '@/lib/operation-geometry'
 import type { Pose } from '@/lib/scene-editor'
+import type { SceneGrid } from '@/lib/scene-view'
+
+/** POC-05 PNG sprite intrinsic size (256x384 RGBA, nose facing UP) & initial screen size (28x42 CSS px). */
+export const VEHICLE_SPRITE_INTRINSIC_PX = { width: 256, height: 384 } as const
+export const VEHICLE_SPRITE_SCREEN_PX = { width: 28, height: 42 } as const
+
+/**
+ * POC-05: Compute SVG clockwise rotation degrees for top-down nose-up PNG sprite.
+ * `grid.headingDeg(pose, yaw)` returns degrees clockwise from +u (right);
+ * since the PNG nose points UP (-v = -90 deg), adding +90 deg aligns nose with world yaw,
+ * automatically accounting for non-zero `origin.yaw`.
+ */
+export function vehicleSpriteRotationDeg(grid: SceneGrid, pose: XY, yaw: number): number {
+  const raw = grid.headingDeg(pose, yaw) + 90
+  // Normalize into (-180, 180] for clean deterministic angles
+  let deg = ((raw + 180) % 360 + 360) % 360 - 180
+  if (deg <= -180) deg += 360
+  return deg
+}
 
 /** 车头箭头伸出车身前缘的距离（世界米）。 */
 export const HEAD_ARROW_REACH_M = 0.6
