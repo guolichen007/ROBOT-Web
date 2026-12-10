@@ -12,7 +12,7 @@ import { VEHICLE_SPRITE_SCREEN_PX } from '@/lib/vehicle-model'
 
 export type VehicleSpriteState = 'LIVE' | 'UNVERIFIED' | 'STALE' | 'OFFLINE' | 'HIDDEN' | 'SIM_PREVIEW'
 
-const props = withDefaults(
+withDefaults(
   defineProps<{
     uv: { u: number; v: number }
     rotationDeg: number
@@ -40,7 +40,13 @@ const heightPx = VEHICLE_SPRITE_SCREEN_PX.height
     v-if="poseState !== 'HIDDEN'"
     class="vehicle-image-sprite"
     :class="`state-${poseState.toLowerCase()}`"
-    data-testid="scene-robot"
+    :data-testid="
+      poseState === 'LIVE'
+        ? 'scene-robot'
+        : poseState === 'UNVERIFIED' || poseState === 'SIM_PREVIEW'
+          ? 'scene-robot-preview'
+          : 'scene-robot-ghost'
+    "
     :data-sprite-kind="'png-topdown'"
     :data-pose-state="poseState"
     :data-rotation-deg="rotationDeg.toFixed(2)"
