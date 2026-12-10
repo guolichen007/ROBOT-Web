@@ -253,7 +253,19 @@ const coverage = ref<DetectionCoverage | null>(null)
 const stopOperation = ref<StopOperation | null>(null)
 const notice = ref('')
 const layerMenuOpen = ref(false)
+// Legacy MapCanvas layer state (kept untouched to avoid legacy regressions)
 const layers = reactive({ route: true, coverage: true, semantic: false, points: true, slots: true })
+// MAP-HOME-DIGITAL-TWIN PHASE 6: 2D-First V2.1 scene defaults
+// Default: NAV_BASE + unlabelled real parking slots + valid PNG vehicle sprite.
+// W points, HOME, routes, slot labels, and SITE_VISUAL default OFF (toggleable in compact layer menu).
+const sceneLayers = reactive({
+  slots: true,
+  slotLabels: false,
+  points: false,
+  route: false,
+  siteVisual: false,
+  vehicleFootprint: false,
+})
 const otherEventsOpen = ref(false)
 const { activeAlarms, primaryAlarm, primaryAlarmId } = usePrimaryAlarm(
   computed(() => monitor.activeRobotAlarms),
@@ -477,7 +489,7 @@ function openSceneEditorForParking(): void {
   })
 }
 watch(
-  () => layers.slots,
+  () => sceneLayers.slots,
   (visible) => {
     if (!visible) selectedSceneSlotId.value = null
   },
@@ -1155,7 +1167,7 @@ onUnmounted(() => {
             </button>
           </nav>
           <div v-if="mapKind === 'scene' && sceneView?.scene" class="scene-slot-toolbar">
-            <div class="hmi-map-tabs" role="group" aria-label="视图维度">
+            <div v-if="isDevSamplePreviewEnabled" class="hmi-map-tabs" role="group" aria-label="视图维度">
               <button
                 type="button"
                 data-testid="monitor-view-2d"
@@ -1170,7 +1182,7 @@ onUnmounted(() => {
                 :aria-pressed="sceneViewportMode === '3D'"
                 @click="viewport3dFallbackNotice = ''; sceneViewportMode = '3D'"
               >
-                3D 视图
+                3D 预览
               </button>
             </div>
             <div v-if="isDevSamplePreviewEnabled" class="dev-pcd-toolbar" data-testid="dev-pcd-toolbar">
@@ -1241,19 +1253,57 @@ onUnmounted(() => {
               <LayersIcon /><span>图层</span><ChevronDownIcon class="layer-chevron" />
             </button>
             <div v-if="layerMenuOpen" class="layer-menu" data-testid="layer-menu">
-              <label><input v-model="layers.route" type="checkbox" /><span>巡检路线</span></label>
-              <label v-if="mapKind === 'legacy'"
-                ><input v-model="layers.coverage" type="checkbox" /><span>检测范围</span></label
-              >
-              <label v-if="mapKind === 'scene'"
-                ><input v-model="layers.points" type="checkbox" /><span>业务点位</span></label
-              >
-              <label v-if="mapKind === 'scene'" data-testid="layer-toggle-slots"
-                ><input v-model="layers.slots" type="checkbox" data-testid="layer-checkbox-slots" /><span
-                  >车位（{{ sceneSlotCount }}）</span
-                ></label
-              >
-              <label v-else><input v-model="layers.semantic" type="checkbox" /><span>语义点</span></label>
+              <template v-if="mapKind === 'scene'">
+                <label data-testid="layer-toggle-site-visual"
+                  ><input
+                    v-model="sceneLayers.siteVisual"
+                    type="checkbox"
+                    data-testid="layer-checkbox-site-visual"
+                  /><span>SITE_VISUAL 外观层</span></label
+                >
+                <label data-testid="layer-toggle-slots"
+                  ><input
+                    v-model="sceneLayers.slots"
+                    type="checkbox"
+                    data-testid="layer-checkbox-slots"
+                  /><span>车位轮廓（{{ sceneSlotCount }}）</span></label
+                >
+                <label data-testid="layer-toggle-slot-labels"
+                  ><input
+                    v-model="sceneLayers.slotLabels"
+                    type="checkbox"
+                    data-testid="layer-checkbox-slot-labels"
+                  /><span>车位编号</span></label
+                >
+                <label data-testid="layer-toggle-points"
+                  ><input
+                    v-model="sceneLayers.points"
+                    type="checkbox"
+                    data-testid="layer-checkbox-points"
+                  /><span>业务点位（W / HOME）</span></label
+                >
+                <label data-testid="layer-toggle-route"
+                  ><input
+                    v-model="sceneLayers.route"
+                    type="checkbox"
+                    data-testid="layer-checkbox-route"
+                  /><span>参考路线</span></label
+                >
+                <label data-testid="layer-toggle-footprint"
+                  ><input
+                    v-model="sceneLayers.vehicleFootprint"
+                    type="checkbox"
+                    data-testid="layer-checkbox-footprint"
+                  /><span>车体物理轮廓（3.0×1.5m）</span></label
+                >
+              </template>
+              <template v-else>
+                <label><input v-model="layers.route" type="checkbox" /><span>巡检路线</span></label>
+                <label v-if="mapKind === 'legacy'"
+                  ><input v-model="layers.coverage" type="checkbox" /><span>检测范围</span></label
+                >
+                <label><input v-model="layers.semantic" type="checkbox" /><span>语义点</span></label>
+              </template>
             </div>
           </div>
         </header>
@@ -1293,9 +1343,12 @@ onUnmounted(() => {
           :alarms="activeAlarms"
           :selected-point-id="selectedScenePointId"
           :selected-slot-id="selectedSceneSlotId"
-          :show-route="layers.route"
-          :show-points="layers.points"
-          :show-slots="layers.slots"
+          :show-route="sceneLayers.route"
+          :show-points="sceneLayers.points"
+          :show-slots="sceneLayers.slots"
+          :show-slot-labels="sceneLayers.slotLabels"
+          :show-site-visual="sceneLayers.siteVisual"
+          :show-vehicle-footprint="sceneLayers.vehicleFootprint"
           :pcd-overlay-lod="pcdSampleLod"
           :show-pcd-overlay="show2dPcdOverlay"
           @point-click="selectScenePoint($event.point_id)"
