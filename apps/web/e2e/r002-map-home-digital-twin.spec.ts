@@ -30,62 +30,75 @@ test.describe('MAP-HOME-DIGITAL-TWIN PHASE 7: 1920x1080 2D-First Acceptance', ()
       }
     })
 
-    // Realistic parking slots along the real bottom bay (world coords on outdoor_2d.pgm) + LIVE motion path
+    // Realistic raster-registered tilted parking slots (-2.60 deg matching outdoor_2d.pgm!) + LIVE motion path
+    const tiltRad = -0.045359 // -2.599 deg world axis tilt measured from outdoor_2d.pgm walls
+    const ex = Math.cos(tiltRad)
+    const ey = Math.sin(tiltRad) // slightly downward-right in world space
+    const nx = -ey
+    const ny = ex // 90 deg CCW from east (North-up in tilted campus frame)
+    const oxMap = -46.440819
+    const oyMap = -43.806923
+    const resMap = 0.05
+    const hMap = 2912
+    const uvToWorld = (u: number, v: number) => ({
+      x: oxMap + u * resMap,
+      y: oyMap + (hMap - v) * resMap,
+    })
+    const makeTiltedRow = (
+      startNum: number,
+      originU: number,
+      originV: number,
+      count: number,
+      pitchM: number,
+      depthM: number,
+      along: [number, number],
+      depth: [number, number],
+    ) => {
+      const o = uvToWorld(originU, originV)
+      const out = []
+      for (let i = 0; i < count; i++) {
+        const s0 = i * pitchM
+        const s1 = s0 + pitchM
+        const c0 = { x: o.x + along[0] * s0, y: o.y + along[1] * s0 }
+        const c1 = { x: o.x + along[0] * s1, y: o.y + along[1] * s1 }
+        const c2 = { x: c1.x + depth[0] * depthM, y: c1.y + depth[1] * depthM }
+        const c3 = { x: c0.x + depth[0] * depthM, y: c0.y + depth[1] * depthM }
+        const code = `P${String(startNum + i).padStart(2, '0')}`
+        out.push({
+          slot_id: `reg-slot-${code.toLowerCase()}`,
+          code,
+          center_x: (c0.x + c2.x) * 0.5,
+          center_y: (c0.y + c2.y) * 0.5,
+          center_yaw: Math.atan2(depth[1], depth[0]),
+          enabled: true,
+          polygon: [c0, c1, c2, c3],
+        })
+      }
+      return out
+    }
+    const registeredTiltedSlots = [
+      ...makeTiltedRow(1, 926, 2116, 27, 2.675, 5.2, [ex, ey], [-nx, -ny]),
+      ...makeTiltedRow(28, 2146, 1142, 14, 3.025, 5.0, [-nx, -ny], [ex, ey]),
+      ...makeTiltedRow(42, 1950, 676, 6, 2.675, 4.7, [ex, ey], [-nx, -ny]),
+      ...makeTiltedRow(48, 2428, 1044, 6, 2.6, 4.7, [ex, ey], [-nx, -ny]),
+      ...makeTiltedRow(54, 2374, 1384, 6, 2.625, 4.8, [ex, ey], [-nx, -ny]),
+    ]
+
     let poseMode: 'NONE' | 'LIVE' | 'OFFLINE' | 'MISMATCH' = 'NONE'
     let poseStep = 0
     const simWaypoints = [
-      { x: 46.0, y: -5.0, theta: 0.0 },
-      { x: 56.0, y: -5.0, theta: 0.1 },
-      { x: 65.0, y: 10.0, theta: Math.PI / 2 },
-      { x: 65.0, y: 30.0, theta: Math.PI / 2 },
+      { x: 48.0, y: -4.2, theta: tiltRad },
+      { x: 58.0, y: -4.7, theta: tiltRad + 0.1 },
+      { x: 67.5, y: 12.0, theta: Math.PI / 2 + tiltRad },
+      { x: 66.2, y: 34.0, theta: Math.PI / 2 + tiltRad },
     ]
 
     await page.route(`**/api/v1/scenes/console/${E2E_VEHICLE_ID}**`, async (route) => {
       const resp = await route.fetch()
       const json = await resp.json()
       if (json && json.scene) {
-        // Inject deterministic sample parking slots along the real parking bays if isolated DB scene has none yet
         if (!json.scene.parking_slots || json.scene.parking_slots.length === 0) {
-          const slots = []
-          // South row (y ≈ -10.5 to -5.5, x from 12 to 60 in 3.0m pitch)
-          for (let i = 0; i < 12; i++) {
-            const cx = 18 + i * 3.0
-            const cy = -9.5
-            slots.push({
-              slot_id: `sim-slot-s${i + 1}`,
-              code: `P${String(i + 1).padStart(2, '0')}`,
-              center_x: cx,
-              center_y: cy,
-              center_yaw: Math.PI / 2,
-              enabled: true,
-              polygon: [
-                { x: cx - 1.25, y: cy - 2.4 },
-                { x: cx + 1.25, y: cy - 2.4 },
-                { x: cx + 1.25, y: cy + 2.4 },
-                { x: cx - 1.25, y: cy + 2.4 },
-              ],
-            })
-          }
-          // Middle vertical row (x ≈ 62.5, y from 4 to 40 in 3.0m pitch)
-          for (let i = 0; i < 10; i++) {
-            const cx = 62.5
-            const cy = 6 + i * 3.0
-            slots.push({
-              slot_id: `sim-slot-m${i + 1}`,
-              code: `P${String(i + 13).padStart(2, '0')}`,
-              center_x: cx,
-              center_y: cy,
-              center_yaw: 0,
-              enabled: true,
-              polygon: [
-                { x: cx - 2.4, y: cy - 1.25 },
-                { x: cx + 2.4, y: cy - 1.25 },
-                { x: cx + 2.4, y: cy + 1.25 },
-                { x: cx - 2.4, y: cy + 1.25 },
-              ],
-            })
-          }
-          json.scene.parking_slots = slots
+          json.scene.parking_slots = registeredTiltedSlots
         }
         if (!json.scene.points || json.scene.points.length === 0) {
           json.scene.points = [
@@ -176,8 +189,9 @@ test.describe('MAP-HOME-DIGITAL-TWIN PHASE 7: 1920x1080 2D-First Acceptance', ()
     await expect(map2d).toHaveAttribute('data-site-visual-compatible', 'true', { timeout: 15_000 })
     await expect(map2d).toHaveAttribute('data-site-visual-state', 'VISIBLE', { timeout: 15_000 })
 
-    // 1. Default 2D Home assertions: Plan A flat 2D SITE_VISUAL ON, real slots visible WITHOUT labels, points/routes hidden
-    await expect(map2d.locator('[data-testid="scene-slots"] polygon')).toHaveCount(22)
+    // 1. Default 2D Home assertions: Plan A NanoBanana 3 flat 2D SITE_VISUAL ON, 59 tilted slots visible WITHOUT labels
+    await expect(map2d.locator('[data-testid="scene-slots"] polygon')).toHaveCount(59)
+    await expect(map2d.getByTestId('dt-follow-pill')).toBeVisible()
     await expect(map2d.locator('.slot-label')).toHaveCount(0)
     await expect(map2d.locator('.scene-points')).toHaveCount(0)
     await expect(map2d.locator('.scene-route')).toHaveCount(0)

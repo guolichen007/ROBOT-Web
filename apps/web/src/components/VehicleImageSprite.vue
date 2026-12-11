@@ -66,9 +66,15 @@ const heightPx = VEHICLE_SPRITE_SCREEN_PX.height
         class="sprite-preview-ring"
         :class="{ sim: poseState === 'SIM_PREVIEW' }"
       />
-      <circle v-else-if="poseState === 'LIVE'" r="22" class="sprite-live-halo" />
+      <circle v-else-if="poseState === 'LIVE'" r="25" class="sprite-live-halo" />
 
       <g :transform="`rotate(${rotationDeg})`" data-testid="vehicle-sprite-rotator">
+        <polygon
+          v-if="poseState === 'LIVE'"
+          points="0,-39 -6,-28 6,-28"
+          class="sprite-heading-pointer"
+          data-testid="vehicle-heading-pointer"
+        />
         <image
           :href="robotTopdownImg"
           :x="-widthPx / 2"
@@ -118,9 +124,14 @@ const heightPx = VEHICLE_SPRITE_SCREEN_PX.height
   stroke-dasharray: 4 3;
 }
 .sprite-live-halo {
-  fill: rgba(34, 197, 94, 0.14);
-  stroke: rgba(22, 163, 74, 0.72);
-  stroke-width: 1.5;
+  fill: rgba(56, 189, 248, 0.18);
+  stroke: #38bdf8;
+  stroke-width: 2.2;
+}
+.sprite-heading-pointer {
+  fill: #38bdf8;
+  stroke: #ffffff;
+  stroke-width: 1.2;
 }
 .sprite-preview-ring {
   fill: rgba(245, 158, 11, 0.14);

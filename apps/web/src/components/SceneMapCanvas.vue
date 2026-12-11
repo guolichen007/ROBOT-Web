@@ -40,7 +40,7 @@ import {
   type SiteVisualManifest,
 } from '@/lib/site-visual'
 import siteVisualManifestJson from '@/assets/site_visual/r002-2d-v2/site_visual_manifest.json'
-import siteVisualOverlayAssetUrl from '@/assets/site_visual/r002-2d-v2/site_visual_2d.png?url'
+import siteVisualOverlayAssetUrl from '@/assets/site_visual/r002-2d-v2/site_visual_2d.webp?url'
 import type { Alarm } from '@/types'
 
 const props = withDefaults(
@@ -823,6 +823,7 @@ defineExpose({
   <div
     ref="frame"
     class="map-canvas operations-map scene-map"
+    :class="{ 'has-site-visual': siteVisualState === 'VISIBLE' }"
     data-testid="scene-map"
     :data-scene-id="scene.scene_id"
     :data-layer="activeLayer?.kind || 'NONE'"
@@ -1022,6 +1023,24 @@ defineExpose({
     </div>
 
     <div class="scene-status" data-testid="scene-status">
+      <div class="dt-follow-pill" data-testid="dt-follow-pill">
+        <button
+          type="button"
+          class="dt-follow-btn"
+          :class="{ active: follow, ready: isLive }"
+          :disabled="!isLive"
+          data-testid="dt-follow-pill-btn"
+          @click.stop="toggleFollow"
+        >
+          <span class="dt-follow-dot"></span>
+          {{ follow ? 'FOLLOW ON' : 'FOLLOW OFF' }}
+        </button>
+        <span class="dt-follow-sep"></span>
+        <span class="dt-follow-loc" :title="poseProvenance">
+          {{ view.vehicle_id }}
+          {{ poseState === 'LIVE' ? '实时位置' : poseState === 'OFFLINE' ? '离线' : poseState === 'STALE' ? '陈旧' : '待定位' }}
+        </span>
+      </div>
       <span class="chip" :class="`mode-${view.mode.toLowerCase()}`" data-testid="scene-mode">
         {{ MODE_LABEL[view.mode] || view.mode }}
       </span>
@@ -1172,12 +1191,77 @@ defineExpose({
   touch-action: none;
   cursor: grab;
 }
+.scene-map.has-site-visual {
+  background: #f4f7fa;
+}
+.scene-map.has-site-visual .scene-void {
+  fill: #f4f7fa;
+}
+.scene-map.has-site-visual .scene-extent {
+  stroke: transparent;
+}
 .pose-track {
   fill: none;
-  stroke: #1565c0;
-  stroke-width: 2;
-  stroke-opacity: 0.55;
+  stroke: #38bdf8;
+  stroke-width: 4.5;
+  stroke-opacity: 0.92;
+  stroke-linecap: round;
   stroke-linejoin: round;
+  stroke-dasharray: 0.1 11;
+  vector-effect: non-scaling-stroke;
+}
+.dt-follow-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 10px 3px 4px;
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid #dbe4ef;
+  border-radius: 999px;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+  pointer-events: auto;
+}
+.dt-follow-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border: none;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  background: #e2e8f0;
+  color: #475569;
+  cursor: pointer;
+}
+.dt-follow-btn.ready {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+.dt-follow-btn.active {
+  background: #16a34a;
+  color: #ffffff;
+}
+.dt-follow-btn:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+.dt-follow-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.dt-follow-sep {
+  width: 1px;
+  height: 14px;
+  background: #cbd5e1;
+}
+.dt-follow-loc {
+  font-size: 12px;
+  font-weight: 600;
+  color: #1e293b;
 }
 .scene-map svg {
   width: 100%;
@@ -1213,12 +1297,21 @@ defineExpose({
   stroke-width: 1.5;
   vector-effect: non-scaling-stroke;
 }
+.scene-map.has-site-visual .scene-slot .slot-area {
+  fill: rgba(114, 128, 145, 0.76);
+  stroke: #f8fafc;
+  stroke-width: 1.8;
+}
 .scene-slot:hover .slot-area {
   fill: rgba(20, 108, 255, 0.18);
 }
+.scene-map.has-site-visual .scene-slot:hover .slot-area {
+  fill: rgba(94, 110, 128, 0.88);
+  stroke: #ffffff;
+}
 .scene-slot.selected .slot-area {
-  fill: rgba(255, 207, 74, 0.25);
-  stroke: #b77900;
+  fill: rgba(14, 165, 233, 0.34);
+  stroke: #38bdf8;
   stroke-width: 2.5;
 }
 .scene-slot.disabled .slot-area {

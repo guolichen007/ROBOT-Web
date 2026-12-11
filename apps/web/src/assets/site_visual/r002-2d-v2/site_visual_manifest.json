@@ -1,10 +1,10 @@
 {
   "schema": "firebot.site-visual/1",
-  "asset_id": "r002-site-visual-2d-plan-a",
+  "asset_id": "r002-site-visual-2d-plan-a-nb3",
   "visual_only": true,
   "coordinate_space": "nav_image_pixel_edges",
-  "overlay_file": "site_visual_2d.png",
-  "overlay_mime": "image/png",
+  "overlay_file": "site_visual_2d.webp",
+  "overlay_mime": "image/webp",
   "width_px": 3228,
   "height_px": 2912,
   "nav_image_sha256": "3021d2a9d9adca8f5b7d6b4f2d966a0eb30f3e2f4a89d72c3f30d8ad4f803720",
@@ -24,7 +24,10 @@
     "se2_dy_m": -3.130305,
     "se2_dtheta_deg": -0.40772,
     "inlier_25cm_rmse_m": 0.0678,
-    "median_dist_m": 0.05
+    "median_dist_m": 0.05,
+    "art_restyling_model": "nanobanana-3-geometry-locked",
+    "ecc_affine_correlation": 0.96137,
+    "edge_alignment_median_m": 0.1
   },
   "features": [
     {
@@ -35,7 +38,7 @@
     },
     {
       "id": "campus-buildings-2d-footprints",
-      "source": "SCANS_PCD_Z_ABOVE_2_4M_ICP",
+      "source": "SCANS_PCD_Z_ABOVE_2_4M_ICP_RESTYLED_ECC",
       "confidence": "HIGH",
       "review_status": "CANDIDATE_2D_VISUAL"
     },
@@ -54,6 +57,6 @@
     "vehicles"
   ],
   "output_sha256": {
-    "site_visual_2d.png": "8a357422bbdbe30b39e8db574aadd6a9eb3474b3a6bab969cf2e2bc24352c94e"
+    "site_visual_2d.webp": "29306e43a23d9f8973d1078b8e02bb236eff8bbfc3315f9890336bd695d4a79f"
   }
 }

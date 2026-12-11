@@ -57,8 +57,8 @@ export type SiteVisualState =
 
 export const POC01_EXPECTED_SVG_SHA256 =
   '4ff0efe28d5659da71ac059d25855ed54ce8b2039e7391a71372b6941224ebd5'
-export const PLAN_A_2D_EXPECTED_PNG_SHA256 =
-  '8a357422bbdbe30b39e8db574aadd6a9eb3474b3a6bab969cf2e2bc24352c94e'
+export const PLAN_A_2D_EXPECTED_ASSET_SHA256 =
+  '29306e43a23d9f8973d1078b8e02bb236eff8bbfc3315f9890336bd695d4a79f'
 
 export function checkSiteVisualCompatibility(
   navMap: NavMapIdentity | null | undefined,

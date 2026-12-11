@@ -3,7 +3,7 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { computeSha256Hex } from '@/lib/scene3d/pcd-loader'
 import {
-  PLAN_A_2D_EXPECTED_PNG_SHA256,
+  PLAN_A_2D_EXPECTED_ASSET_SHA256,
   POC01_EXPECTED_SVG_SHA256,
   checkSiteVisualCompatibility,
   resolveSiteVisualState,
@@ -17,9 +17,9 @@ const SVG_DISK_PATH = path.resolve(
   __dirname,
   '../assets/site_visual/r002-poc01/site_visual_overlay.svg',
 )
-const PLAN_A_2D_PNG_PATH = path.resolve(
+const PLAN_A_2D_ASSET_PATH = path.resolve(
   __dirname,
-  '../assets/site_visual/r002-2d-v2/site_visual_2d.png',
+  '../assets/site_visual/r002-2d-v2/site_visual_2d.webp',
 )
 
 const REAL_NAV_MAP: NavMapIdentity = {
@@ -45,16 +45,16 @@ describe('MAP-HOME-DIGITAL-TWIN PHASE 1 (POC-02): SITE_VISUAL contract', () => {
     )
     expect(res).toEqual({ compatible: true, reason: 'COMPATIBLE' })
 
-    // Also verify Plan A flat 2D PNG manifest & actual disk SHA-256
-    const pngBuf = fs.readFileSync(PLAN_A_2D_PNG_PATH)
-    const pngAb = pngBuf.buffer.slice(pngBuf.byteOffset, pngBuf.byteOffset + pngBuf.byteLength)
-    const actualPngSha = await computeSha256Hex(pngAb)
-    expect(actualPngSha).toBe(PLAN_A_2D_EXPECTED_PNG_SHA256)
+    // Also verify Plan A flat 2D WebP manifest & actual disk SHA-256
+    const webpBuf = fs.readFileSync(PLAN_A_2D_ASSET_PATH)
+    const webpAb = webpBuf.buffer.slice(webpBuf.byteOffset, webpBuf.byteOffset + webpBuf.byteLength)
+    const actualWebpSha = await computeSha256Hex(webpAb)
+    expect(actualWebpSha).toBe(PLAN_A_2D_EXPECTED_ASSET_SHA256)
     expect(
       checkSiteVisualCompatibility(
         REAL_NAV_MAP,
         planA2dManifestJson as SiteVisualManifest,
-        actualPngSha,
+        actualWebpSha,
       ),
     ).toEqual({ compatible: true, reason: 'COMPATIBLE' })
   })
