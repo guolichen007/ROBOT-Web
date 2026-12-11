@@ -12,6 +12,8 @@ export interface SiteVisualManifest {
   asset_id: string
   visual_only: boolean
   coordinate_space: string
+  overlay_file?: string
+  overlay_mime?: string
   width_px: number
   height_px: number
   nav_image_sha256: string
@@ -55,6 +57,8 @@ export type SiteVisualState =
 
 export const POC01_EXPECTED_SVG_SHA256 =
   '4ff0efe28d5659da71ac059d25855ed54ce8b2039e7391a71372b6941224ebd5'
+export const PLAN_A_2D_EXPECTED_PNG_SHA256 =
+  '8a357422bbdbe30b39e8db574aadd6a9eb3474b3a6bab969cf2e2bc24352c94e'
 
 export function checkSiteVisualCompatibility(
   navMap: NavMapIdentity | null | undefined,
@@ -106,11 +110,13 @@ export function checkSiteVisualCompatibility(
     return { compatible: false, reason: 'ORIGIN_YAW_MISMATCH' }
   }
 
-  const expectedSvgSha = (
-    manifest.output_sha256?.['site_visual_overlay.svg'] || POC01_EXPECTED_SVG_SHA256
+  const overlayFile = manifest.overlay_file || 'site_visual_overlay.svg'
+  const expectedAssetSha = (
+    manifest.output_sha256?.[overlayFile] ||
+    (overlayFile === 'site_visual_overlay.svg' ? POC01_EXPECTED_SVG_SHA256 : '')
   ).toLowerCase()
   const normActualSvgSha = (actualSvgSha256 || '').toLowerCase()
-  if (!normActualSvgSha || normActualSvgSha !== expectedSvgSha) {
+  if (!expectedAssetSha || !normActualSvgSha || normActualSvgSha !== expectedAssetSha) {
     return { compatible: false, reason: 'SVG_SHA_MISMATCH' }
   }
 

@@ -39,8 +39,8 @@ import {
   resolveSiteVisualState,
   type SiteVisualManifest,
 } from '@/lib/site-visual'
-import siteVisualManifestJson from '@/assets/site_visual/r002-poc01/site_visual_manifest.json'
-import siteVisualOverlayAssetUrl from '@/assets/site_visual/r002-poc01/site_visual_overlay.svg?url'
+import siteVisualManifestJson from '@/assets/site_visual/r002-2d-v2/site_visual_manifest.json'
+import siteVisualOverlayAssetUrl from '@/assets/site_visual/r002-2d-v2/site_visual_2d.png?url'
 import type { Alarm } from '@/types'
 
 const props = withDefaults(
@@ -524,8 +524,11 @@ watch(
   { immediate: true },
 )
 watch(
-  () => [scene.value.scene_id, activeLayer.value?.sha256 ?? null] as const,
-  async ([sceneId, layerSha]) => {
+  () =>
+    `${scene.value.scene_id}|${activeLayer.value?.sha256 ?? ''}|${scene.value.nav_map.image_sha256 ?? ''}`,
+  async () => {
+    const sceneId = scene.value.scene_id
+    const layerSha = activeLayer.value?.sha256 ?? null
     imageError.value = ''
     imageUrl.value = ''
     assetState.value = 'LOADING'
@@ -708,7 +711,9 @@ async function verifySiteVisualSvgAsset(): Promise<void> {
     if (seq !== siteVisualVerifySeq) return
     siteVisualVerifiedSha.value = sha
     if (siteVisualBlobUrl.value) URL.revokeObjectURL(siteVisualBlobUrl.value)
-    siteVisualBlobUrl.value = URL.createObjectURL(new Blob([buf], { type: 'image/svg+xml' }))
+    siteVisualBlobUrl.value = URL.createObjectURL(
+      new Blob([buf], { type: activeSiteVisualManifest.value.overlay_mime || 'image/png' }),
+    )
   } catch {
     if (seq === siteVisualVerifySeq) siteVisualVerifiedSha.value = null
   }

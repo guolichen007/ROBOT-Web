@@ -30,73 +30,67 @@ test.describe('MAP-HOME-DIGITAL-TWIN PHASE 7: 1920x1080 2D-First Acceptance', ()
       }
     })
 
-    // Deterministic SIM pose playback state injected into GET /api/v1/scenes/console/SIM-R002
-    // (purely read-only UI test playback; never mutates DB or dispatches vehicle commands)
+    // Realistic parking slots along the real bottom bay (world coords on outdoor_2d.pgm) + LIVE motion path
     let poseMode: 'NONE' | 'LIVE' | 'OFFLINE' | 'MISMATCH' = 'NONE'
     let poseStep = 0
     const simWaypoints = [
-      { x: 18.0, y: 12.0, theta: 0.0 },
-      { x: 24.0, y: 12.0, theta: 0.2 },
-      { x: 30.0, y: 15.0, theta: Math.PI / 2 },
-      { x: 30.0, y: 22.0, theta: Math.PI / 2 },
+      { x: 46.0, y: -5.0, theta: 0.0 },
+      { x: 56.0, y: -5.0, theta: 0.1 },
+      { x: 65.0, y: 10.0, theta: Math.PI / 2 },
+      { x: 65.0, y: 30.0, theta: Math.PI / 2 },
     ]
 
     await page.route(`**/api/v1/scenes/console/${E2E_VEHICLE_ID}**`, async (route) => {
       const resp = await route.fetch()
       const json = await resp.json()
       if (json && json.scene) {
-        // Inject deterministic sample parking slots & W/HOME points into the real outdoor_2d.pgm scene
-        // if the isolated DB scene has none yet (never mutating DB).
+        // Inject deterministic sample parking slots along the real parking bays if isolated DB scene has none yet
         if (!json.scene.parking_slots || json.scene.parking_slots.length === 0) {
-          json.scene.parking_slots = [
-            {
-              slot_id: 'sim-slot-p01',
-              code: 'P01',
-              center_x: 18,
-              center_y: 6,
+          const slots = []
+          // South row (y ≈ -10.5 to -5.5, x from 12 to 60 in 3.0m pitch)
+          for (let i = 0; i < 12; i++) {
+            const cx = 18 + i * 3.0
+            const cy = -9.5
+            slots.push({
+              slot_id: `sim-slot-s${i + 1}`,
+              code: `P${String(i + 1).padStart(2, '0')}`,
+              center_x: cx,
+              center_y: cy,
+              center_yaw: Math.PI / 2,
+              enabled: true,
+              polygon: [
+                { x: cx - 1.25, y: cy - 2.4 },
+                { x: cx + 1.25, y: cy - 2.4 },
+                { x: cx + 1.25, y: cy + 2.4 },
+                { x: cx - 1.25, y: cy + 2.4 },
+              ],
+            })
+          }
+          // Middle vertical row (x ≈ 62.5, y from 4 to 40 in 3.0m pitch)
+          for (let i = 0; i < 10; i++) {
+            const cx = 62.5
+            const cy = 6 + i * 3.0
+            slots.push({
+              slot_id: `sim-slot-m${i + 1}`,
+              code: `P${String(i + 13).padStart(2, '0')}`,
+              center_x: cx,
+              center_y: cy,
               center_yaw: 0,
               enabled: true,
               polygon: [
-                { x: 16.5, y: 3.5 },
-                { x: 19.5, y: 3.5 },
-                { x: 19.5, y: 8.5 },
-                { x: 16.5, y: 8.5 },
+                { x: cx - 2.4, y: cy - 1.25 },
+                { x: cx + 2.4, y: cy - 1.25 },
+                { x: cx + 2.4, y: cy + 1.25 },
+                { x: cx - 2.4, y: cy + 1.25 },
               ],
-            },
-            {
-              slot_id: 'sim-slot-p02',
-              code: 'P02',
-              center_x: 22,
-              center_y: 6,
-              center_yaw: 0,
-              enabled: true,
-              polygon: [
-                { x: 20.5, y: 3.5 },
-                { x: 23.5, y: 3.5 },
-                { x: 23.5, y: 8.5 },
-                { x: 20.5, y: 8.5 },
-              ],
-            },
-            {
-              slot_id: 'sim-slot-p03',
-              code: 'P03',
-              center_x: 26,
-              center_y: 6,
-              center_yaw: 0,
-              enabled: true,
-              polygon: [
-                { x: 24.5, y: 3.5 },
-                { x: 27.5, y: 3.5 },
-                { x: 27.5, y: 8.5 },
-                { x: 24.5, y: 8.5 },
-              ],
-            },
-          ]
+            })
+          }
+          json.scene.parking_slots = slots
         }
         if (!json.scene.points || json.scene.points.length === 0) {
           json.scene.points = [
-            { point_id: 'sim-pt-w04', code: 'W04', kind: 'RETURN_HOME', x: 14, y: 12, yaw: 0, slot_id: null },
-            { point_id: 'sim-pt-w01', code: 'W01', kind: 'WAYPOINT', x: 32, y: 12, yaw: 0, slot_id: null },
+            { point_id: 'sim-pt-w04', code: 'W04', kind: 'RETURN_HOME', x: 14, y: -4, yaw: 0, slot_id: null },
+            { point_id: 'sim-pt-w01', code: 'W01', kind: 'WAYPOINT', x: 66, y: -4, yaw: 0, slot_id: null },
           ]
           json.scene.routes = [
             { route_id: 'sim-rt-1', code: 'R1', points: [{ point_id: 'sim-pt-w04' }, { point_id: 'sim-pt-w01' }] },
@@ -180,29 +174,30 @@ test.describe('MAP-HOME-DIGITAL-TWIN PHASE 7: 1920x1080 2D-First Acceptance', ()
     await expect(map2d).toHaveAttribute('data-asset-state', 'READY', { timeout: 15_000 })
     await expect(map2d).toHaveAttribute('data-grid-loaded', 'true', { timeout: 15_000 })
     await expect(map2d).toHaveAttribute('data-site-visual-compatible', 'true', { timeout: 15_000 })
-    await expect(map2d).toHaveAttribute('data-site-visual-state', 'OFF')
+    await expect(map2d).toHaveAttribute('data-site-visual-state', 'VISIBLE', { timeout: 15_000 })
 
-    // 1. Default 2D Home assertions: slots visible WITHOUT labels, points/routes/SITE_VISUAL hidden
-    await expect(map2d.locator('[data-testid="scene-slots"] polygon')).toHaveCount(3)
+    // 1. Default 2D Home assertions: Plan A flat 2D SITE_VISUAL ON, real slots visible WITHOUT labels, points/routes hidden
+    await expect(map2d.locator('[data-testid="scene-slots"] polygon')).toHaveCount(22)
     await expect(map2d.locator('.slot-label')).toHaveCount(0)
     await expect(map2d.locator('.scene-points')).toHaveCount(0)
     await expect(map2d.locator('.scene-route')).toHaveCount(0)
-    await expect(map2d.locator('[data-testid="scene-site-visual-layer"]')).toHaveCount(0)
+    await expect(map2d.locator('[data-testid="scene-site-visual-layer"]')).toHaveCount(1)
 
     if (OUTPUT_DIR) {
-      await page.screenshot({ path: path.join(OUTPUT_DIR, '01_home_default_2d.png') })
+      await page.screenshot({ path: path.join(OUTPUT_DIR, '01_home_default_2d_plan_a.png') })
     }
 
-    // 2. Toggle SITE_VISUAL ON via compact layer menu -> VISIBLE
+    // 2. Toggle SITE_VISUAL OFF via compact layer menu -> cleanly reveals raw outdoor_2d.pgm, then back ON
     await page.getByTestId('layer-menu-trigger').click()
+    await page.getByTestId('layer-checkbox-site-visual').uncheck()
+    await expect(map2d).toHaveAttribute('data-site-visual-state', 'OFF', { timeout: 5_000 })
+    await expect(map2d.locator('[data-testid="scene-site-visual-layer"]')).toHaveCount(0)
+    if (OUTPUT_DIR) {
+      await page.screenshot({ path: path.join(OUTPUT_DIR, '02_site_visual_off_raw_pgm.png') })
+    }
     await page.getByTestId('layer-checkbox-site-visual').check()
     await expect(map2d).toHaveAttribute('data-site-visual-state', 'VISIBLE', { timeout: 10_000 })
-    await expect(map2d.locator('[data-testid="scene-site-visual-layer"]')).toHaveCount(1)
     await page.getByTestId('layer-menu-trigger').click() // close menu for clean screenshot
-
-    if (OUTPUT_DIR) {
-      await page.screenshot({ path: path.join(OUTPUT_DIR, '02_site_visual_on.png') })
-    }
 
     // 3. Real parking slot coverage screenshot (reset default view to show tight slot bounds)
     const defaultBtn = map2d.locator('button', { hasText: '默认' }).first()
@@ -244,12 +239,12 @@ test.describe('MAP-HOME-DIGITAL-TWIN PHASE 7: 1920x1080 2D-First Acceptance', ()
       await page.screenshot({ path: path.join(OUTPUT_DIR, '05_follow_motion_and_manual_takeover.png') })
     }
 
-    // Manual drag on map automatically exits FOLLOW
+    // Manual drag on open map area automatically exits FOLLOW
     const mapBox = await map2d.boundingBox()
     expect(mapBox).not.toBeNull()
-    await page.mouse.move(mapBox!.x + mapBox!.width * 0.5, mapBox!.y + mapBox!.height * 0.5)
+    await page.mouse.move(mapBox!.x + mapBox!.width * 0.25, mapBox!.y + mapBox!.height * 0.35)
     await page.mouse.down()
-    await page.mouse.move(mapBox!.x + mapBox!.width * 0.5 + 80, mapBox!.y + mapBox!.height * 0.5 + 40, {
+    await page.mouse.move(mapBox!.x + mapBox!.width * 0.25 + 90, mapBox!.y + mapBox!.height * 0.35 + 45, {
       steps: 5,
     })
     await page.mouse.up()

@@ -263,7 +263,7 @@ const sceneLayers = reactive({
   slotLabels: false,
   points: false,
   route: false,
-  siteVisual: false,
+  siteVisual: true,
   vehicleFootprint: false,
 })
 const otherEventsOpen = ref(false)

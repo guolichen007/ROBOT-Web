@@ -1,0 +1,59 @@
+{
+  "schema": "firebot.site-visual/1",
+  "asset_id": "r002-site-visual-2d-plan-a",
+  "visual_only": true,
+  "coordinate_space": "nav_image_pixel_edges",
+  "overlay_file": "site_visual_2d.png",
+  "overlay_mime": "image/png",
+  "width_px": 3228,
+  "height_px": 2912,
+  "nav_image_sha256": "3021d2a9d9adca8f5b7d6b4f2d966a0eb30f3e2f4a89d72c3f30d8ad4f803720",
+  "nav_yaml_sha256": "aa84e64d3b54278320da5aa8364b2982a12d6433a3398699a152b1595d8dd590",
+  "resolution_m_per_px": 0.05,
+  "origin": [
+    -46.440819,
+    -43.806923,
+    0.0
+  ],
+  "registration_provenance": {
+    "source_pcd": "scans.pcd",
+    "source_pcd_sha256": "12987d3f25c9655d8e46c0153a2c21a29575a241bf383fb57e4f0a9e3948b1a4",
+    "source_pcd_points": 38086182,
+    "se2_pivot_xy": [52.54613, 37.798867],
+    "se2_dx_m": 1.882742,
+    "se2_dy_m": -3.130305,
+    "se2_dtheta_deg": -0.40772,
+    "inlier_25cm_rmse_m": 0.0678,
+    "median_dist_m": 0.05
+  },
+  "features": [
+    {
+      "id": "campus-roadway-and-curbs",
+      "source": "PGM_TRINARY_AND_SCANS_GROUND_ICP",
+      "confidence": "HIGH",
+      "review_status": "CANDIDATE_2D_VISUAL"
+    },
+    {
+      "id": "campus-buildings-2d-footprints",
+      "source": "SCANS_PCD_Z_ABOVE_2_4M_ICP",
+      "confidence": "HIGH",
+      "review_status": "CANDIDATE_2D_VISUAL"
+    },
+    {
+      "id": "perimeter-greenery-and-trees",
+      "source": "SCANS_PCD_VEGETATION_AND_VIDEO_APPEARANCE",
+      "confidence": "MEDIUM",
+      "review_status": "CANDIDATE_2D_VISUAL"
+    }
+  ],
+  "excluded_semantics": [
+    "parking_slots",
+    "home",
+    "waypoints",
+    "routes",
+    "vehicles"
+  ],
+  "output_sha256": {
+    "site_visual_2d.png": "8a357422bbdbe30b39e8db574aadd6a9eb3474b3a6bab969cf2e2bc24352c94e"
+  }
+}
