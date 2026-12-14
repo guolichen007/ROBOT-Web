@@ -7,6 +7,10 @@ export interface UserProfile {
   must_change_password: boolean
   roles: string[]
   permissions: string[]
+  scope_mode?: 'GLOBAL' | 'ASSIGNED'
+  site_ids?: string[]
+  robot_ids?: string[]
+  authz_revision?: number
 }
 
 export interface TelemetryView {

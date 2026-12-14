@@ -544,6 +544,200 @@ def permissions(
     ]
 
 
+PERMISSION_GROUPS: list[dict] = [
+    {
+        "key": "pages",
+        "title": "页面访问权限",
+        "description": "逐页控制用户登录后可见与可访问的界面模块（客户操作员默认仅开放综合监控工作台）",
+        "codes": [
+            "page.monitor",
+            "page.robots",
+            "page.tasks",
+            "page.patrol",
+            "page.alarms",
+            "page.maps",
+            "page.parking",
+            "page.scene_editor",
+            "page.history",
+            "page.audit",
+            "page.users",
+            "page.settings",
+        ],
+    },
+    {
+        "key": "monitoring",
+        "title": "车辆监控与视频",
+        "description": "控制车辆状态、位置、遥测、50车车队底盘健康及可见光/红外视频权限",
+        "codes": [
+            "robot.read",
+            "robot.telemetry.read",
+            "robot.location.read",
+            "fleet.telemetry.read",
+            "media.live.read",
+            "media.thermal.read",
+        ],
+    },
+    {
+        "key": "control",
+        "title": "运动、机构与任务控制",
+        "description": "精细控制手动驾驶、急停、巡检、灭火、底盘机构及语音播报等可点击操作",
+        "codes": [
+            "robot.control.manual",
+            "robot.control.stop",
+            "robot.control.estop",
+            "robot.control.reset_estop",
+            "robot.control.force_release",
+            "robot.control.task",
+            "robot.control.device",
+            "robot.control.voice",
+            "task.read",
+            "patrol.create",
+            "extinguish.create",
+        ],
+    },
+    {
+        "key": "alarms_reports",
+        "title": "告警处置与历史报告",
+        "description": "控制火情告警确认/排除/解决、业务历史查看与报告导出",
+        "codes": [
+            "alarm.read",
+            "alarm.ack",
+            "alarm.confirm",
+            "alarm.dismiss",
+            "alarm.resolve",
+            "patrol.report.read",
+            "patrol.report.export",
+            "history.read",
+        ],
+    },
+    {
+        "key": "maps",
+        "title": "地图与场景编辑",
+        "description": "控制地图查看、车位/点位/路线编辑、发布与资产导出",
+        "codes": [
+            "map.read",
+            "map.edit",
+            "map.asset.upload",
+            "map.edit.parking",
+            "map.edit.points",
+            "map.edit.routes",
+            "map.display.edit",
+            "map.publish",
+            "map.history.read",
+            "asset.export",
+        ],
+    },
+    {
+        "key": "governance",
+        "title": "设备管理、人员与审计",
+        "description": "控制车辆/场地管理、账号权限分配、操作日志审计及系统配置",
+        "codes": [
+            "robot.manage",
+            "site.manage",
+            "user.manage",
+            "role.manage",
+            "permission.assign",
+            "scope.manage",
+            "audit.read",
+            "settings.manage",
+        ],
+    },
+]
+
+
+@router.get("/permission-catalog")
+def permission_catalog(
+    db: DbSession,
+    auth: AuthContext = Depends(require_permission("user.manage")),
+) -> dict:
+    """一次性返回成熟人员权限配置中心所需的完整元数据：分组权限目录、角色默认权限、可授权场地与车辆。"""
+    from app.core.scope import allowed_site_ids, scoped_robot_ids
+    from app.db.models import Robot, Site, role_permissions as rp_table
+
+    perm_rows = db.scalars(select(Permission).order_by(Permission.code)).all()
+    perm_by_code = {p.code: p for p in perm_rows}
+
+    groups = []
+    covered: set[str] = set()
+    for grp in PERMISSION_GROUPS:
+        items = []
+        for code in grp["codes"]:
+            p = perm_by_code.get(code)
+            if p:
+                covered.add(code)
+                items.append({"code": p.code, "name": p.name})
+        if items:
+            groups.append(
+                {
+                    "key": grp["key"],
+                    "title": grp["title"],
+                    "description": grp["description"],
+                    "permissions": items,
+                }
+            )
+    extra = [{"code": p.code, "name": p.name} for p in perm_rows if p.code not in covered]
+    if extra:
+        groups.append(
+            {
+                "key": "other",
+                "title": "其他权限",
+                "description": "扩展权限项",
+                "permissions": extra,
+            }
+        )
+
+    role_rows = db.scalars(select(Role).order_by(Role.code)).all()
+    rp_rows = db.execute(
+        select(Role.code, Permission.code)
+        .join(rp_table, rp_table.c.role_id == Role.id)
+        .join(Permission, Permission.id == rp_table.c.permission_id)
+    ).all()
+    role_perm_map: dict[str, list[str]] = {r.code: [] for r in role_rows}
+    for rcode, pcode in rp_rows:
+        role_perm_map.setdefault(rcode, []).append(pcode)
+
+    roles_out = [
+        {
+            "code": r.code,
+            "name": r.name,
+            "permissions": sorted(role_perm_map.get(r.code, [])),
+        }
+        for r in role_rows
+    ]
+
+    site_query = select(Site).where(Site.active.is_(True)).order_by(Site.code)
+    allowed_sites = allowed_site_ids(db, auth)
+    if allowed_sites is not None:
+        site_query = site_query.where(Site.id.in_(allowed_sites or {""}))
+    sites_out = [
+        {"id": s.id, "code": s.code, "name": s.name} for s in db.scalars(site_query).all()
+    ]
+
+    robot_query = select(Robot).order_by(Robot.vehicle_id)
+    allowed_robots = scoped_robot_ids(db, auth)
+    if allowed_robots is not None:
+        robot_query = robot_query.where(Robot.id.in_(allowed_robots or {""}))
+    robots_out = [
+        {
+            "id": r.id,
+            "vehicle_id": r.vehicle_id,
+            "name": r.name,
+            "site_id": r.site_id,
+            "online_state": r.online_state,
+        }
+        for r in db.scalars(robot_query).all()
+    ]
+
+    return {
+        "groups": groups,
+        "roles": roles_out,
+        "sites": sites_out,
+        "robots": robots_out,
+        "actor_scope_mode": auth.scope_mode,
+        "actor_permissions": sorted(auth.permissions),
+    }
+
+
 @router.get("/audit")
 def audit(
     db: DbSession, auth: AuthContext = Depends(require_permission("audit.read")), limit: int = 500

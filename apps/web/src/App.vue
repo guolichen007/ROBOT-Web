@@ -41,8 +41,9 @@ interface NavItem {
   label: string
   path?: string
   icon: Component
+  pagePermission?: string
   permission?: string
-  children?: Array<{ label: string; path: string; permission: string }>
+  children?: Array<{ label: string; path: string; pagePermission: string; permission: string }>
 }
 
 const auth = useAuthStore()
@@ -52,37 +53,58 @@ const router = useRouter()
 const { now } = useSystemClock()
 
 const nav: NavItem[] = [
-  { label: '总览监控', path: '/monitor', icon: DashboardIcon, permission: 'robot.read' },
+  {
+    label: '总览监控',
+    path: '/monitor',
+    icon: DashboardIcon,
+    pagePermission: 'page.monitor',
+    permission: 'robot.read',
+  },
   {
     label: '任务管理',
     icon: TaskIcon,
-    permission: 'robot.read',
     children: [
-      { label: '任务调度', path: '/tasks', permission: 'robot.read' },
-      { label: '巡检计划', path: '/patrol', permission: 'map.read' },
+      { label: '任务调度', path: '/tasks', pagePermission: 'page.tasks', permission: 'robot.read' },
+      { label: '巡检计划', path: '/patrol', pagePermission: 'page.patrol', permission: 'map.read' },
     ],
   },
-  { label: '数据分析', path: '/history', icon: HistoryIcon, permission: 'robot.read' },
+  {
+    label: '数据分析',
+    path: '/history',
+    icon: HistoryIcon,
+    pagePermission: 'page.history',
+    permission: 'robot.read',
+  },
   {
     label: '设备管理',
     icon: VehicleIcon,
-    permission: 'robot.read',
     children: [
-      { label: '车辆配置', path: '/robots', permission: 'robot.read' },
-      { label: '地图版本', path: '/maps', permission: 'map.read' },
-      { label: '地图与点位', path: '/parking', permission: 'map.read' },
-      { label: '场景编辑器', path: '/maps/editor', permission: 'map.edit' },
+      { label: '车队与设备', path: '/robots', pagePermission: 'page.robots', permission: 'robot.read' },
+      { label: '地图版本', path: '/maps', pagePermission: 'page.maps', permission: 'map.read' },
+      { label: '地图与点位', path: '/parking', pagePermission: 'page.parking', permission: 'map.read' },
+      { label: '场景编辑器', path: '/maps/editor', pagePermission: 'page.scene_editor', permission: 'map.edit' },
     ],
   },
-  { label: '告警中心', path: '/alarms', icon: AlarmIcon, permission: 'alarm.read' },
-  { label: '日志管理', path: '/audit', icon: NotificationIcon, permission: 'audit.read' },
+  {
+    label: '告警中心',
+    path: '/alarms',
+    icon: AlarmIcon,
+    pagePermission: 'page.alarms',
+    permission: 'alarm.read',
+  },
+  {
+    label: '操作日志',
+    path: '/audit',
+    icon: NotificationIcon,
+    pagePermission: 'page.audit',
+    permission: 'audit.read',
+  },
   {
     label: '系统设置',
     icon: SettingIcon,
-    permission: 'settings.manage',
     children: [
-      { label: '系统状态', path: '/settings', permission: 'settings.manage' },
-      { label: '用户权限', path: '/users', permission: 'user.manage' },
+      { label: '人员与权限', path: '/users', pagePermission: 'page.users', permission: 'user.manage' },
+      { label: '系统状态', path: '/settings', pagePermission: 'page.settings', permission: 'settings.manage' },
     ],
   },
 ]
@@ -90,13 +112,28 @@ const nav: NavItem[] = [
 const visibleNav = computed<NavItem[]>(() => {
   const result: NavItem[] = []
   for (const item of nav) {
-    const children = (item.children || []).filter((child) => auth.can(child.permission))
-    const selfVisible = !item.permission || auth.can(item.permission)
-    if (!selfVisible && !children.length) continue
-    result.push({ ...item, children: children.length ? children : undefined })
+    if (item.children) {
+      const children = item.children.filter((child) => auth.canPage(child.pagePermission, child.permission))
+      if (!children.length) continue
+      result.push({ ...item, children })
+      continue
+    }
+    const visible = item.pagePermission
+      ? auth.canPage(item.pagePermission, item.permission)
+      : auth.can(item.permission)
+    if (!visible) continue
+    result.push({ ...item })
   }
   return result
 })
+
+/** 客户场地操作员单页一站式模式：当账号仅被授予综合监控工作台时，隐藏后台多页菜单，释放全部空间给操作与监控 */
+const isSinglePageOperator = computed(
+  () =>
+    visibleNav.value.length === 1 &&
+    visibleNav.value[0]?.path === '/monitor' &&
+    !visibleNav.value[0]?.children,
+)
 
 const isLogin = computed(() => ['/login', '/change-password'].includes(route.path))
 const isMonitor = computed(() => route.path === '/monitor')
@@ -268,11 +305,15 @@ function onUserMenuClick(data: { value?: unknown }): void {
        不随 App 重渲染（props 不变即跳过），页面只随自身依赖更新。key 语义不变（按 path 重建）。 -->
   <RouterView v-if="isLogin" :key="route.path" />
   <div v-else class="app-shell">
-    <aside class="sidebar" :class="{ 'sidebar--console': isMonitor }">
+    <aside
+      class="sidebar"
+      :class="{ 'sidebar--console': isMonitor, 'sidebar--operator-single': isSinglePageOperator }"
+      :data-operator-mode="isSinglePageOperator ? 'single-page' : 'multi-page'"
+    >
       <div class="brand">
         <img class="brand-logo" :src="brandLogo" alt="友道智造" />
       </div>
-      <nav aria-label="主导航">
+      <nav v-if="!isSinglePageOperator" aria-label="主导航">
         <template v-for="item in visibleNav" :key="item.label">
           <RouterLink
             v-if="!item.children"
@@ -318,7 +359,12 @@ function onUserMenuClick(data: { value?: unknown }): void {
     <main class="workspace">
       <div id="workspace-alert" class="workspace-alert"></div>
       <header class="topbar">
-        <div v-if="isMonitor" class="hmi-title"><h1>智能灭火机器人监控系统</h1></div>
+        <div v-if="isMonitor" class="hmi-title">
+          <h1>智能灭火机器人监控系统</h1>
+          <span v-if="isSinglePageOperator" class="operator-mode-badge" data-testid="operator-workstation-badge"
+            >客户现场操作工作台</span
+          >
+        </div>
         <div v-else class="status-area">
           <div class="status-primary">
             <span class="status-cell"
@@ -387,3 +433,22 @@ function onUserMenuClick(data: { value?: unknown }): void {
     </main>
   </div>
 </template>
+
+<style scoped>
+.operator-mode-badge {
+  display: inline-block;
+  margin-left: 10px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: #edf4ff;
+  border: 1px solid #bfdbfe;
+  color: #146cff;
+  font-size: 12px;
+  font-weight: 600;
+  vertical-align: middle;
+}
+.hmi-title {
+  display: flex;
+  align-items: center;
+}
+</style>

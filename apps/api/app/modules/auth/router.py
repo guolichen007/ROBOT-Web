@@ -48,6 +48,8 @@ class ChangePasswordRequest(BaseModel):
 
 
 def user_payload(db: Session, user: User) -> dict:
+    from app.core.dependencies import load_user_scopes
+
     permissions = sorted(load_permissions(db, user.id))
     roles = list(
         db.execute(
@@ -56,6 +58,7 @@ def user_payload(db: Session, user: User) -> dict:
             .where(user_roles.c.user_id == user.id)
         ).scalars()
     )
+    scope_mode, site_ids, robot_ids = load_user_scopes(db, user)
     return {
         "id": user.id,
         "username": user.username,
@@ -63,6 +66,10 @@ def user_payload(db: Session, user: User) -> dict:
         "must_change_password": user.must_change_password,
         "roles": roles,
         "permissions": permissions,
+        "scope_mode": scope_mode,
+        "site_ids": sorted(site_ids),
+        "robot_ids": sorted(robot_ids),
+        "authz_revision": int(user.token_version or 0),
     }
 
 

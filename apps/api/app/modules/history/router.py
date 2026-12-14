@@ -338,6 +338,122 @@ def operations(
     )
 
 
+from datetime import UTC, timedelta
+from pydantic import BaseModel, Field
+from app.core.events import get_redis
+
+
+class UiClickEventInput(BaseModel):
+    action: str = Field(min_length=2, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
+    page: str = Field(default="/monitor", max_length=128)
+    target: str = Field(default="", max_length=128)
+    robot_id: str | None = Field(default=None, max_length=64)
+    detail: dict[str, Any] = Field(default_factory=dict)
+
+
+@router.post("/ui-events", status_code=201)
+def record_ui_click_event(
+    payload: UiClickEventInput,
+    request: Request,
+    db: DbSession,
+    auth: CurrentAuth,
+) -> dict:
+    """记录操作员/管理员在 Web 端的关键点击与交互行为，供管理员日志监控追溯。"""
+    try:
+        r = get_redis()
+        rate_key = f"ui-audit-rate:{auth.user.id}"
+        count = int(r.incr(rate_key))
+        if count == 1:
+            r.expire(rate_key, 10)
+        if count > 80:
+            raise HTTPException(429, "操作日志上报频率过高")
+    except HTTPException:
+        raise
+    except Exception:
+        pass
+
+    resolved_robot_id: str | None = None
+    vehicle_id_label: str | None = None
+    if payload.robot_id:
+        try:
+            robot = find_robot(db, payload.robot_id, auth)
+            resolved_robot_id = robot.id
+            vehicle_id_label = robot.vehicle_id
+        except HTTPException:
+            resolved_robot_id = None
+
+    action_code = payload.action.upper()
+    if not action_code.startswith("UI_CLICK_"):
+        action_code = f"UI_CLICK_{action_code}"
+
+    # 限制 detail 大小，避免恶意大报文污染审计库
+    safe_detail = {}
+    for k, v in list(payload.detail.items())[:16]:
+        if isinstance(v, (str, int, float, bool)) or v is None:
+            safe_detail[str(k)[:48]] = v if not isinstance(v, str) else v[:200]
+
+    row = write_audit(
+        db,
+        action=action_code[:64],
+        resource_type="UI_ACTION",
+        user_id=auth.user.id,
+        robot_id=resolved_robot_id,
+        resource_id=payload.target[:64] if payload.target else None,
+        after={
+            "page": payload.page,
+            "target": payload.target,
+            "vehicle_id": vehicle_id_label or payload.robot_id,
+            "detail": safe_detail,
+        },
+        **request_meta(request),
+    )
+    db.commit()
+    return {"id": row.id, "action": row.action, "created_at": row.created_at.isoformat()}
+
+
+@router.get("/operations/summary")
+def operations_summary(db: DbSession, auth: CurrentAuth) -> dict:
+    """管理员操作日志监控 24 小时统计汇总。"""
+    _require(auth, "audit.read")
+    since = datetime.now(UTC) - timedelta(hours=24)
+    rows = db.scalars(
+        select(AuditLog)
+        .where(AuditLog.actor_type == "USER", AuditLog.created_at >= since, *audit_scope_filters(db, auth))
+        .order_by(AuditLog.created_at.desc())
+        .limit(5000)
+    ).all()
+    ui_clicks = 0
+    control_actions = 0
+    auth_events = 0
+    denied = 0
+    active_users: set[str] = set()
+    action_counts: dict[str, int] = {}
+    for row in rows:
+        if row.user_id:
+            active_users.add(row.user_id)
+        act = str(row.action or "")
+        action_counts[act] = action_counts.get(act, 0) + 1
+        if act.startswith("UI_CLICK_"):
+            ui_clicks += 1
+        if any(k in act for k in ("COMMAND", "TASK", "MANUAL", "ESTOP", "STOP", "HOME", "PATROL", "SLOT", "DEVICE", "VOICE")):
+            control_actions += 1
+        if act.startswith("AUTH_") or act.startswith("USER_"):
+            auth_events += 1
+        if str(row.result or "").upper() not in ("OK", "SUCCESS"):
+            denied += 1
+    top_actions = sorted(action_counts.items(), key=lambda kv: kv[1], reverse=True)[:8]
+    return {
+        "window_hours": 24,
+        "total_24h": len(rows),
+        "ui_clicks_24h": ui_clicks,
+        "control_actions_24h": control_actions,
+        "auth_events_24h": auth_events,
+        "denied_24h": denied,
+        "active_users_24h": len(active_users),
+        "top_actions": [{"action": k, "count": v} for k, v in top_actions],
+    }
+
+
 @router.get("/audit")
 def audit(
     db: DbSession,

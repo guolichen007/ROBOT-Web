@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import PageHeader from '@/components/PageHeader.vue'
 import VehicleIntegrationContract from '@/components/VehicleIntegrationContract.vue'
@@ -12,6 +12,52 @@ import { selectSensorTelemetry } from '@/lib/telemetry-view'
 import { useSystemClock } from '@/composables/useSystemClock'
 import type { RobotState } from '@/types'
 
+interface FleetVehicleSummary {
+  id: string
+  vehicle_id: string
+  name: string
+  site_id: string
+  site_code: string
+  site_name: string
+  online_state: string
+  chassis_mode: string
+  avoidance_mode: string | null
+  battery_pct: number | null
+  battery_voltage: number | null
+  battery_current: number | null
+  battery_temp: number | null
+  thermal_max_temp: number | null
+  smog_pct: number | null
+  smog_raw: number | null
+  smog_alarm: boolean
+  wheel_faults: Record<string, number>
+  active_wheel_fault_count: number
+  wheel_speeds: Record<string, number>
+  limit_io_mask: number | null
+  host_cpu_load: number | null
+  host_mem_used_pct: number | null
+  host_disk_free_pct: number | null
+  active_alarm_count: number
+  has_fault: boolean
+  heartbeat_age_s: number | null
+}
+
+interface FleetSummaryResponse {
+  summary: {
+    total: number
+    online: number
+    working: number
+    idle: number
+    stale: number
+    offline: number
+    alarm_active: number
+    fault_active: number
+    low_battery: number
+  }
+  sites: Array<{ id: string; code: string; name: string }>
+  vehicles: FleetVehicleSummary[]
+}
+
 const auth = useAuthStore()
 const monitor = useMonitorStore()
 const router = useRouter()
@@ -20,10 +66,81 @@ const expandedId = ref<string | null>(null)
 const confirmDisable = ref<string | null>(null)
 const busyVehicleId = ref('')
 const notice = ref('')
+const fleetData = ref<FleetSummaryResponse | null>(null)
+const fleetFilters = reactive({
+  q: '',
+  site_id: '',
+  online_state: '',
+  only_fault: false,
+})
 
-const sortedRobots = computed(() =>
-  [...monitor.snapshot.robots].sort((left, right) => left.vehicle_id.localeCompare(right.vehicle_id)),
-)
+const LIMIT_SWITCH_DEFS: Array<[number, string]> = [
+  [0x0001, '升降下限位'],
+  [0x0002, '升降上限位'],
+  [0x0010, '门闭限位'],
+  [0x0020, '门开限位'],
+  [0x0040, '钢丝绳收限位'],
+  [0x0080, '钢丝绳放限位'],
+  [0x4000, '伸缩架后限位'],
+  [0x8000, '伸缩架前限位'],
+]
+
+const WHEEL_FAULT_LABELS: Record<string, string> = {
+  FL_drive: '左前行走',
+  FR_drive: '右前行走',
+  RL_drive: '左后行走',
+  RR_drive: '右后行走',
+  FL_steer: '左前转向',
+  FR_steer: '右前转向',
+  RL_steer: '左后转向',
+  RR_steer: '右后转向',
+}
+
+async function loadFleetSummary(): Promise<void> {
+  try {
+    fleetData.value = (await api.get('/robots/fleet-summary')).data
+  } catch {
+    fleetData.value = null
+  }
+}
+
+const fleetByVehicleId = computed(() => {
+  const m = new Map<string, FleetVehicleSummary>()
+  for (const item of fleetData.value?.vehicles ?? []) {
+    m.set(item.vehicle_id, item)
+  }
+  return m
+})
+
+const sortedRobots = computed(() => {
+  const q = fleetFilters.q.trim().toLowerCase()
+  return [...monitor.snapshot.robots]
+    .sort((left, right) => left.vehicle_id.localeCompare(right.vehicle_id))
+    .filter((robot) => {
+      const fv = fleetByVehicleId.value.get(robot.vehicle_id)
+      if (
+        q &&
+        !robot.vehicle_id.toLowerCase().includes(q) &&
+        !(robot.name || '').toLowerCase().includes(q) &&
+        !(fv?.site_name || '').toLowerCase().includes(q)
+      ) {
+        return false
+      }
+      if (fleetFilters.site_id && fv?.site_id !== fleetFilters.site_id) return false
+      if (fleetFilters.online_state && String(robot.online_state || 'OFFLINE').toUpperCase() !== fleetFilters.online_state) {
+        return false
+      }
+      if (fleetFilters.only_fault) {
+        const lowBat = fv?.battery_pct != null && fv.battery_pct < 20
+        if (!fv?.has_fault && !(fv && fv.active_alarm_count > 0) && !lowBat) return false
+      }
+      return true
+    })
+})
+
+onMounted(() => {
+  void loadFleetSummary()
+})
 
 const CHANNEL_LABELS: Array<[string, string]> = [
   ['heartbeat', '心跳'],
@@ -146,11 +263,65 @@ function toast(value: string): void {
 
 <template>
   <PageHeader
-    eyebrow="设备管理"
-    title="车辆配置"
-    description="管理已接入平台的机器人，选择当前监控车辆。展开查看接入、传感器、地图与控制能力。"
-  />
+    eyebrow="车队与设备管理（支持 50+ 灭火机器人）"
+    title="车队与设备状态监控"
+    description="集中监控全车队在线、电量、热成像、烟雾、8 轮底盘故障码与 8 路限位开关状态；支持按场地/状态快速筛选与一键进入单车监控。"
+    ><button class="secondary-button compact" type="button" @click="loadFleetSummary">刷新状态</button></PageHeader
+  >
   <div v-if="notice" class="toast">{{ notice }}</div>
+
+  <section v-if="fleetData" class="fleet-kpi-grid" data-testid="fleet-kpi-grid">
+    <div class="fleet-kpi-card">
+      <span>车队总数</span>
+      <strong>{{ fleetData.summary.total }}</strong>
+    </div>
+    <div class="fleet-kpi-card">
+      <span>在线运行</span>
+      <strong class="ok">{{ fleetData.summary.online }}</strong>
+    </div>
+    <div class="fleet-kpi-card">
+      <span>作业中</span>
+      <strong class="accent">{{ fleetData.summary.working }}</strong>
+    </div>
+    <div class="fleet-kpi-card">
+      <span>待命空闲</span>
+      <strong>{{ fleetData.summary.idle }}</strong>
+    </div>
+    <div class="fleet-kpi-card">
+      <span>故障 / 告警</span>
+      <strong :class="{ danger: fleetData.summary.fault_active + fleetData.summary.alarm_active > 0 }">
+        {{ fleetData.summary.fault_active }} / {{ fleetData.summary.alarm_active }}
+      </strong>
+    </div>
+    <div class="fleet-kpi-card">
+      <span>低电量 / 离线</span>
+      <strong :class="{ warn: fleetData.summary.low_battery + fleetData.summary.offline > 0 }">
+        {{ fleetData.summary.low_battery }} / {{ fleetData.summary.offline }}
+      </strong>
+    </div>
+  </section>
+
+  <form class="filter-bar fleet-filter-bar" @submit.prevent>
+    <label>搜索车辆<input v-model="fleetFilters.q" placeholder="车号 / 名称 / 场地" /></label>
+    <label v-if="fleetData?.sites.length"
+      >场地<select v-model="fleetFilters.site_id">
+        <option value="">全部场地</option>
+        <option v-for="s in fleetData.sites" :key="s.id" :value="s.id">{{ s.name }}</option>
+      </select></label
+    >
+    <label
+      >在线状态<select v-model="fleetFilters.online_state">
+        <option value="">全部</option>
+        <option value="ONLINE">在线</option>
+        <option value="STALE">数据陈旧</option>
+        <option value="OFFLINE">离线</option>
+      </select></label
+    >
+    <label class="fleet-fault-check">
+      <input v-model="fleetFilters.only_fault" type="checkbox" />
+      <span>仅看故障 / 告警 / 低电</span>
+    </label>
+  </form>
 
   <section class="panel vehicle-panel">
     <div v-if="sortedRobots.length === 0" class="empty-state">
@@ -291,6 +462,94 @@ function toast(value: string): void {
           </div>
 
           <div class="detail-group">
+            <h4>底盘硬件与健康（50车采集通道）</h4>
+            <dl>
+              <div>
+                <dt>所属场地</dt>
+                <dd>{{ fleetByVehicleId.get(robot.vehicle_id)?.site_name || '—' }}</dd>
+              </div>
+              <div>
+                <dt>底盘模式</dt>
+                <dd>{{ fleetByVehicleId.get(robot.vehicle_id)?.chassis_mode || modeLabel(robot) }}</dd>
+              </div>
+              <div>
+                <dt>避障策略</dt>
+                <dd>
+                  {{
+                    fleetByVehicleId.get(robot.vehicle_id)?.avoidance_mode === 'AUTO_AVOID'
+                      ? '自动避障'
+                      : fleetByVehicleId.get(robot.vehicle_id)?.avoidance_mode === 'OBSTACLE_STOP'
+                        ? '遇障停车'
+                        : '—'
+                  }}
+                </dd>
+              </div>
+              <div>
+                <dt>电池电压 / 温度</dt>
+                <dd>
+                  {{
+                    fleetByVehicleId.get(robot.vehicle_id)?.battery_voltage != null
+                      ? `${fleetByVehicleId.get(robot.vehicle_id)?.battery_voltage} V / ${fleetByVehicleId.get(robot.vehicle_id)?.battery_temp ?? '--'} ℃`
+                      : '—'
+                  }}
+                </dd>
+              </div>
+              <div>
+                <dt>热成像最高温</dt>
+                <dd>
+                  {{
+                    fleetByVehicleId.get(robot.vehicle_id)?.thermal_max_temp != null
+                      ? `${fleetByVehicleId.get(robot.vehicle_id)?.thermal_max_temp} ℃`
+                      : '—'
+                  }}
+                </dd>
+              </div>
+              <div>
+                <dt>8 轮故障码</dt>
+                <dd>
+                  <template v-if="fleetByVehicleId.get(robot.vehicle_id)?.active_wheel_fault_count">
+                    <span
+                      v-for="(val, key) in fleetByVehicleId.get(robot.vehicle_id)?.wheel_faults"
+                      :key="key"
+                      class="wheel-fault-chip"
+                      v-show="val"
+                    >
+                      {{ WHEEL_FAULT_LABELS[key] || key }}: 0x{{ Number(val).toString(16).toUpperCase() }}
+                    </span>
+                  </template>
+                  <template v-else>正常（0 故障）</template>
+                </dd>
+              </div>
+              <div>
+                <dt>限位开关</dt>
+                <dd>
+                  <template v-if="fleetByVehicleId.get(robot.vehicle_id)?.limit_io_mask != null">
+                    <span
+                      v-for="[bit, lbl] in LIMIT_SWITCH_DEFS"
+                      :key="bit"
+                      class="limit-chip"
+                      :class="{ on: Boolean((fleetByVehicleId.get(robot.vehicle_id)?.limit_io_mask ?? 0) & bit) }"
+                    >
+                      {{ lbl }}
+                    </span>
+                  </template>
+                  <template v-else>未上报</template>
+                </dd>
+              </div>
+              <div>
+                <dt>工控机负载 / 内存 / 磁盘</dt>
+                <dd>
+                  {{
+                    fleetByVehicleId.get(robot.vehicle_id)?.host_cpu_load != null
+                      ? `Load ${fleetByVehicleId.get(robot.vehicle_id)?.host_cpu_load} · Mem ${fleetByVehicleId.get(robot.vehicle_id)?.host_mem_used_pct ?? '--'}% · Disk余 ${fleetByVehicleId.get(robot.vehicle_id)?.host_disk_free_pct ?? '--'}%`
+                      : '—'
+                  }}
+                </dd>
+              </div>
+            </dl>
+          </div>
+
+          <div class="detail-group">
             <h4>控制能力</h4>
             <ul class="capability-list">
               <li v-for="cap in capabilityRows(robot)" :key="cap.label" :class="{ ok: cap.ok }">
@@ -364,3 +623,78 @@ function toast(value: string): void {
     </div>
   </section>
 </template>
+
+<style scoped>
+.fleet-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.fleet-kpi-card {
+  background: #fff;
+  border: 1px solid #dee6f2;
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.fleet-kpi-card span {
+  font-size: 12px;
+  color: #5f6f89;
+}
+.fleet-kpi-card strong {
+  font-size: 22px;
+  font-weight: 700;
+  color: #1f3254;
+  font-variant-numeric: tabular-nums;
+}
+.fleet-kpi-card strong.ok {
+  color: #16a465;
+}
+.fleet-kpi-card strong.accent {
+  color: #146cff;
+}
+.fleet-kpi-card strong.warn {
+  color: #ee9a2c;
+}
+.fleet-kpi-card strong.danger {
+  color: #ed3f3f;
+}
+.fleet-filter-bar {
+  margin-bottom: 12px;
+}
+.fleet-fault-check {
+  display: inline-flex !important;
+  flex-direction: row !important;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.wheel-fault-chip {
+  display: inline-block;
+  margin: 0 4px 4px 0;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: #fff0f0;
+  color: #d93025;
+  font-size: 11px;
+  font-weight: 600;
+}
+.limit-chip {
+  display: inline-block;
+  margin: 0 4px 4px 0;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: #f1f5f9;
+  color: #64748b;
+  font-size: 11px;
+}
+.limit-chip.on {
+  background: #fff6e8;
+  color: #c26d0a;
+  font-weight: 600;
+}
+</style>

@@ -72,6 +72,10 @@ class Settings(BaseSettings):
     bootstrap_admin_password: str = ""
     bootstrap_admin_password_file: str | None = None
     bootstrap_admin_display_name: str = "系统管理员"
+    bootstrap_admin_must_change_password: bool = True
+    bootstrap_operator_username: str = "user"
+    bootstrap_operator_password: str = ""
+    bootstrap_operator_display_name: str = "场地操作员"
     cookie_secure: bool = False
     allowed_origins: str = "http://localhost,http://127.0.0.1"
     public_base_url: str = "http://localhost"

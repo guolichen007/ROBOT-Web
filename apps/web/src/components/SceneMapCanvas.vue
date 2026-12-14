@@ -41,6 +41,7 @@ import {
 } from '@/lib/site-visual'
 import siteVisualManifestJson from '@/assets/site_visual/r002-2d-v2/site_visual_manifest.json'
 import siteVisualOverlayAssetUrl from '@/assets/site_visual/r002-2d-v2/site_visual_2d.webp?url'
+import { R002_REGISTERED_52_SLOTS } from '@/lib/site-visual-slots'
 import type { Alarm } from '@/types'
 
 const props = withDefaults(
@@ -138,7 +139,13 @@ let observer: ResizeObserver | undefined
 const toUv = (p: { x: number; y: number }) => grid.value.worldToUv(p)
 const points = computed(() => scene.value.points)
 // W1 §5.3: V2 parking slots (same world transform as every other layer; click previews only)
-const slots = computed(() => scene.value.parking_slots ?? [])
+// When on matched outdoor_2d.pgm without server slots yet, show exact geo-registered 52 slots (A-01 ~ A-52).
+const slots = computed<ServerSlot[]>(() => {
+  const serverSlots = scene.value.parking_slots ?? []
+  if (serverSlots.length > 0) return serverSlots
+  if (siteVisualCompatible.value) return R002_REGISTERED_52_SLOTS
+  return []
+})
 const slotUv = computed(() =>
   slots.value.map((s) => ({
     slot: s,
@@ -218,8 +225,9 @@ const bar = computed(() => scaleBar(grid.value.r, 1 / k.value))
 const pointsView = () => grid.value.boundsView(collectSceneBusinessGeometry(scene.value))
 const defaultView = (): ViewBox => {
   const geom = collectSceneBusinessGeometry(scene.value)
-  if (!geom.length) return grid.value.full()
-  const b = grid.value.boundsView(geom)
+  const effectiveGeom = geom.length ? geom : slots.value.flatMap((s) => s.polygon)
+  if (!effectiveGeom.length) return grid.value.full()
+  const b = grid.value.boundsView(effectiveGeom)
   // Head-room so top status chips never cover business geometry
   return { x: b.x, y: b.y - b.h * 0.12, w: b.w, h: b.h * 1.24 }
 }

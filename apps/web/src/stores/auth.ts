@@ -54,5 +54,18 @@ export const useAuthStore = defineStore('auth', () => {
     return !permission || Boolean(user.value?.permissions.includes(permission))
   }
 
-  return { user, ready, loading, authenticated, login, restore, logout, invalidate, can }
+  /**
+   * 页面级权限检查：当账号携带任意 page.* 权限码时，严格按 pagePermission 判断（管理员逐页配置生效）；
+   * 仅在旧会话/测试夹具未下发任何 page.* 时平滑回退到功能权限 fallbackPermission。
+   */
+  function canPage(pagePermission: string, fallbackPermission?: string): boolean {
+    const perms = user.value?.permissions ?? []
+    const hasExplicitPageGrants = perms.some((code) => code.startsWith('page.'))
+    if (hasExplicitPageGrants) {
+      return perms.includes(pagePermission) && (!fallbackPermission || perms.includes(fallbackPermission))
+    }
+    return can(fallbackPermission)
+  }
+
+  return { user, ready, loading, authenticated, login, restore, logout, invalidate, can, canPage }
 })

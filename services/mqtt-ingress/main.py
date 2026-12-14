@@ -1709,7 +1709,7 @@ def service_heartbeat(realtime_client, durable_client) -> None:
 
 # R2-6 主题分流：realtime（clean session，高频遥测无离线 backlog）/
 # durable（持久会话短时恢复业务事件）。
-REALTIME_TOPICS = ("availability", "heartbeat", "capabilities", "location", "status", "sensor")
+REALTIME_TOPICS = ("availability", "heartbeat", "capabilities", "location", "status", "sensor", "chassis")
 DURABLE_TOPICS = ("alarm", "task_status", "command_ack")
 V1_REALTIME_TOPICS = ("status", "telemetry", "availability")
 V1_DURABLE_TOPICS = ("ack", "event")
@@ -1750,7 +1750,48 @@ def on_connect(client, userdata, flags, reason_code, properties):
     logger.info("MQTT ingress %s connected", "durable" if durable else "realtime")
 
 
+def handle_chassis_telemetry(vehicle_id: str, payload: bytes) -> bool:
+    """Ingest robot/{vehicle_id}/chassis hardware telemetry into Redis + Robot summary (50-vehicle ready)."""
+    from services.chassis_edge_bridge.schema import validate_chassis_payload
+
+    try:
+        raw = json.loads(payload.decode("utf-8"))
+        msg = validate_chassis_payload(raw, vehicle_id)
+    except (UnicodeDecodeError, ValueError) as exc:
+        logger.warning("invalid chassis telemetry for %s: %s", vehicle_id, exc)
+        increment_mqtt_metric("invalid:chassis")
+        return False
+
+    now = datetime.now(UTC)
+    with SessionLocal() as db:
+        robot = robot_for(db, vehicle_id)
+        if not robot:
+            increment_mqtt_metric("invalid:unknown_vehicle")
+            return False
+        bat = msg.get("battery") or {}
+        if bat.get("percentage") is not None:
+            robot.battery = float(bat["percentage"])
+        smog = msg.get("smog") or {}
+        if smog.get("percentage") is not None and hasattr(robot, "smoke"):
+            robot.smoke = float(smog["percentage"])
+        if msg.get("chassis_mode") and msg["chassis_mode"] != "UNKNOWN":
+            robot.current_mode = msg["chassis_mode"]
+        if msg.get("estop_active") is not None:
+            robot.estop_active = bool(msg["estop_active"])
+        robot.last_seen_at = now
+        robot.online_state = "ONLINE"
+        msg["server_received_at"] = now.isoformat()
+        queue_redis_set(db, f"robot:{vehicle_id}:chassis", json.dumps(msg, ensure_ascii=False), ttl_seconds=300)
+        queue_event(db, "vehicle.status", {"vehicle_id": vehicle_id, "chassis_mode": robot.current_mode, "online_state": "ONLINE"})
+        db.commit()
+    return True
+
+
 def on_message(client, userdata, message):
+    parts = message.topic.split("/")
+    if len(parts) == 3 and parts[0] == "robot" and parts[2] == "chassis":
+        handle_chassis_telemetry(parts[1], message.payload)
+        return
     process(message.topic, message.payload, retain=bool(message.retain))
 
 

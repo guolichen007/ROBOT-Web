@@ -61,6 +61,205 @@ def list_robots(
     return [serialize_model(row) for row in db.scalars(query).all()]
 
 
+@router.get("/fleet-summary")
+def fleet_summary(
+    db: DbSession,
+    auth: AuthContext = Depends(require_permission("robot.read")),
+    q: str | None = None,
+    site_id: str | None = None,
+    online_state: str | None = None,
+    only_fault: bool = False,
+) -> dict:
+    """面向 50+ 辆灭火车的后台车队与底盘硬件状态聚合视图（单次 SQL + 单次 Redis MGET，O(1) 往返）。"""
+    from sqlalchemy import func
+    from app.db.models import FireEvent, Site
+
+    query = select(Robot).order_by(Robot.vehicle_id)
+    visible = scoped_robot_ids(db, auth)
+    if visible is not None:
+        query = query.where(Robot.id.in_(visible or {""}))
+    robots = db.scalars(query).all()
+
+    site_ids = {r.site_id for r in robots if r.site_id}
+    sites_map = (
+        {s.id: s for s in db.scalars(select(Site).where(Site.id.in_(site_ids))).all()}
+        if site_ids
+        else {}
+    )
+    robot_ids = [r.id for r in robots]
+
+    active_tasks: dict[str, Task] = {}
+    if robot_ids:
+        for t in db.scalars(
+            select(Task)
+            .where(
+                Task.robot_id.in_(robot_ids),
+                Task.status.in_({"CREATED", "QUEUED", "ACCEPTED", "EXECUTING", "NEEDS_REVIEW"}),
+            )
+            .order_by(Task.created_at.desc())
+        ).all():
+            active_tasks.setdefault(t.robot_id, t)
+
+    active_alarms: dict[str, int] = {}
+    if robot_ids:
+        for rid, cnt in db.execute(
+            select(FireEvent.robot_id, func.count(FireEvent.id))
+            .where(
+                FireEvent.robot_id.in_(robot_ids),
+                FireEvent.state.in_({"NEW", "ACKNOWLEDGED", "CONFIRMED"}),
+            )
+            .group_by(FireEvent.robot_id)
+        ).all():
+            if rid:
+                active_alarms[str(rid)] = int(cnt)
+
+    # 批量从 Redis MGET 拉取实时遥测与底盘硬件状态（50-500 车单次往返）
+    latest_map: dict[str, dict] = {}
+    chassis_map: dict[str, dict] = {}
+    if robots:
+        try:
+            rclient = get_redis()
+            latest_keys = [f"robot:{r.vehicle_id}:latest" for r in robots]
+            chassis_keys = [f"robot:{r.vehicle_id}:chassis" for r in robots]
+            raw_vals = rclient.mget(latest_keys + chassis_keys)
+            n = len(robots)
+            for idx, r in enumerate(robots):
+                lv = raw_vals[idx]
+                cv = raw_vals[n + idx]
+                if lv:
+                    try:
+                        parsed = json.loads(lv)
+                        if isinstance(parsed, dict):
+                            latest_map[r.vehicle_id] = parsed
+                    except ValueError:
+                        pass
+                if cv:
+                    try:
+                        parsed = json.loads(cv)
+                        if isinstance(parsed, dict):
+                            chassis_map[r.vehicle_id] = parsed
+                    except ValueError:
+                        pass
+        except Exception:
+            pass
+
+    now = datetime.now(UTC)
+    summary = {
+        "total": len(robots),
+        "online": 0,
+        "working": 0,
+        "idle": 0,
+        "stale": 0,
+        "offline": 0,
+        "alarm_active": 0,
+        "fault_active": 0,
+        "low_battery": 0,
+    }
+    items: list[dict] = []
+    q_norm = (q or "").strip().lower()
+
+    for r in robots:
+        latest = latest_map.get(r.vehicle_id, {})
+        chassis = chassis_map.get(r.vehicle_id) or latest.get("chassis") or {}
+        bat_info = chassis.get("battery") or latest.get("battery_info") or {}
+        smog_info = chassis.get("smog") or latest.get("smog_status") or {}
+        thermal_info = chassis.get("thermal") or latest.get("thermal") or {}
+        host_info = chassis.get("host") or {}
+
+        wheel_faults = chassis.get("wheel_faults") or {}
+        active_wheel_faults = {k: v for k, v in wheel_faults.items() if v not in (0, None, "0", "0x0000")}
+        alarm_count = active_alarms.get(r.id, 0)
+        task_row = active_tasks.get(r.id)
+        battery_pct = bat_info.get("percentage", r.battery)
+        smog_alarm = bool(smog_info.get("alarm", False))
+        has_fault = bool(active_wheel_faults or smog_alarm or r.estop_active)
+
+        state = str(r.online_state or "OFFLINE").upper()
+        if state == "ONLINE":
+            summary["online"] += 1
+            if task_row:
+                summary["working"] += 1
+            else:
+                summary["idle"] += 1
+        elif state == "STALE":
+            summary["stale"] += 1
+        else:
+            summary["offline"] += 1
+        if alarm_count > 0:
+            summary["alarm_active"] += 1
+        if has_fault:
+            summary["fault_active"] += 1
+        if battery_pct is not None and float(battery_pct) < 20.0:
+            summary["low_battery"] += 1
+
+        last_ts = r.last_seen_at
+        heartbeat_age_s = round(max(0.0, (now - last_ts).total_seconds()), 1) if last_ts else None
+        site = sites_map.get(r.site_id)
+
+        row_item = {
+            "id": r.id,
+            "vehicle_id": r.vehicle_id,
+            "name": r.name,
+            "model": r.model,
+            "enabled": r.enabled,
+            "site_id": r.site_id,
+            "site_code": site.code if site else "",
+            "site_name": site.name if site else "未分配场地",
+            "online_state": state,
+            "localization_status": latest.get("localization_status"),
+            "estop_active": r.estop_active,
+            "heartbeat_age_s": heartbeat_age_s,
+            "last_seen_at": last_ts.isoformat() if last_ts else None,
+            "chassis_mode": chassis.get("chassis_mode") or r.current_mode or "UNKNOWN",
+            "avoidance_mode": chassis.get("avoidance_mode"),
+            "battery_pct": battery_pct,
+            "battery_voltage": bat_info.get("voltage"),
+            "battery_current": bat_info.get("current"),
+            "battery_temp": bat_info.get("temperature"),
+            "battery_charge_state": bat_info.get("charge_state"),
+            "thermal_max_temp": thermal_info.get("max_temp", latest.get("top_ir_max")),
+            "smog_pct": smog_info.get("percentage", latest.get("smoke")),
+            "smog_raw": smog_info.get("raw_value"),
+            "smog_alarm": smog_alarm,
+            "wheel_faults": wheel_faults,
+            "active_wheel_fault_count": len(active_wheel_faults),
+            "wheel_speeds": chassis.get("wheel_speeds") or {},
+            "limit_io_mask": chassis.get("limit_io_mask"),
+            "host_cpu_load": host_info.get("load_1m"),
+            "host_mem_used_pct": host_info.get("mem_used_pct"),
+            "host_disk_free_pct": host_info.get("disk_free_pct"),
+            "active_task": (
+                {
+                    "id": task_row.id,
+                    "task_code": task_row.task_code,
+                    "type": task_row.type,
+                    "status": task_row.status,
+                    "progress": task_row.progress,
+                }
+                if task_row
+                else None
+            ),
+            "active_alarm_count": alarm_count,
+            "has_fault": has_fault,
+        }
+
+        if q_norm and q_norm not in r.vehicle_id.lower() and q_norm not in (r.name or "").lower() and q_norm not in row_item["site_name"].lower():
+            continue
+        if site_id and r.site_id != site_id:
+            continue
+        if online_state and state != online_state.upper():
+            continue
+        if only_fault and not (has_fault or alarm_count > 0 or (battery_pct is not None and float(battery_pct) < 20.0)):
+            continue
+        items.append(row_item)
+
+    sites_out = [
+        {"id": s.id, "code": s.code, "name": s.name}
+        for s in sorted(sites_map.values(), key=lambda x: x.code)
+    ]
+    return {"summary": summary, "sites": sites_out, "vehicles": items}
+
+
 @router.get("/{robot_id}")
 def robot_detail(
     robot_id: str,
