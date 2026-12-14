@@ -101,8 +101,138 @@
         >
           发布
         </button>
+        <button
+          type="button"
+          class="se-btn-primary"
+          :class="{ active: remoteTeachOpen }"
+          data-testid="se-remote-teach-toggle"
+          title="打开实时双路视频（RGB + 雷达深度/红外）与远程遥控采点面板"
+          @click="remoteTeachOpen = !remoteTeachOpen"
+        >
+          {{ remoteTeachOpen ? '收起远程视频/遥控' : '远程视频与遥控采点' }}
+        </button>
+        <button
+          v-if="editor"
+          type="button"
+          class="se-btn-success"
+          data-testid="se-go-monitor"
+          title="前往总览监控页，按已标注车位与巡检路线执行任务"
+          @click="router.push('/monitor')"
+        >
+          前往监控执行 →
+        </button>
       </div>
     </header>
+
+    <!-- 5 步闭环地图编辑引导条：导入底图 → 标注车位 → 实车/自动标点 → 巡检路线 → 发布并下发监控 -->
+    <nav v-if="editor" class="se-workflow-bar" data-testid="se-workflow-bar" aria-label="地图编辑闭环流程">
+      <div class="wf-step done">
+        <span class="wf-num">1</span>
+        <div class="wf-text">
+          <strong>底图就绪</strong>
+          <small>{{ editor.scene.nav_map.map_code }}</small>
+        </div>
+      </div>
+      <span class="wf-arrow">→</span>
+      <div class="wf-step" :class="{ done: editor.scene.parking_slots.length > 0 }">
+        <span class="wf-num">2</span>
+        <div class="wf-text">
+          <strong>车位标注</strong>
+          <small>{{ editor.scene.parking_slots.length }} 个车位</small>
+        </div>
+        <button
+          v-if="editor.scene.status === 'DRAFT'"
+          type="button"
+          class="wf-action"
+          data-testid="se-wf-import-r002"
+          @click="importR002RegisteredSlots"
+        >
+          导入52车位
+        </button>
+      </div>
+      <span class="wf-arrow">→</span>
+      <div class="wf-step" :class="{ done: editor.scene.points.length > 0 }">
+        <span class="wf-num">3</span>
+        <div class="wf-text">
+          <strong>点位与遥控采点</strong>
+          <small>{{ editor.scene.points.length }} 个点位</small>
+        </div>
+        <button
+          type="button"
+          class="wf-action"
+          data-testid="se-wf-open-teach"
+          @click="remoteTeachOpen = true"
+        >
+          视频遥控采点
+        </button>
+      </div>
+      <span class="wf-arrow">→</span>
+      <div class="wf-step" :class="{ done: editor.scene.routes.length > 0 }">
+        <span class="wf-num">4</span>
+        <div class="wf-text">
+          <strong>沿车位巡检路线</strong>
+          <small>{{ editor.scene.routes.length }} 条路线</small>
+        </div>
+        <button
+          v-if="editor.scene.status === 'DRAFT'"
+          type="button"
+          class="wf-action"
+          :disabled="!editor.scene.parking_slots.length"
+          data-testid="se-wf-gen-patrol"
+          @click="generatePatrolFromSlots"
+        >
+          一键生成巡检
+        </button>
+      </div>
+      <span class="wf-arrow">→</span>
+      <div class="wf-step" :class="{ done: editor.scene.status === 'PUBLISHED' && Boolean(consoleState) }">
+        <span class="wf-num">5</span>
+        <div class="wf-text">
+          <strong>发布并下发首页</strong>
+          <small>
+            {{
+              editor.scene.status === 'PUBLISHED'
+                ? consoleState
+                  ? '已发布且已绑定车辆'
+                  : '已发布 · 待绑定车辆'
+                : editor.dirty
+                  ? '草稿有未保存修改'
+                  : '草稿已保存 · 可发布'
+            }}
+          </small>
+        </div>
+        <button
+          v-if="editor.scene.status === 'DRAFT' && editor.dirty && sceneId"
+          type="button"
+          class="wf-action primary"
+          :disabled="saving"
+          data-testid="se-wf-save"
+          @click="save"
+        >
+          保存草稿
+        </button>
+        <button
+          v-else-if="editor.scene.status === 'DRAFT' && sceneId && auth.can('map.publish')"
+          type="button"
+          class="wf-action primary"
+          :disabled="busy"
+          data-testid="se-wf-publish"
+          @click="publish"
+        >
+          发布版本
+        </button>
+        <button
+          v-else-if="sceneId"
+          type="button"
+          class="wf-action primary"
+          :disabled="busy || !consoleVehicle.trim()"
+          data-testid="se-wf-bind"
+          @click="bindConsole"
+        >
+          绑定到 {{ consoleVehicle || '车辆' }}
+        </button>
+      </div>
+    </nav>
 
     <p
       v-if="error"
@@ -194,7 +324,7 @@
       </p>
     </div>
 
-    <div v-else class="se-body">
+    <div v-else class="se-body" :class="{ 'with-teach-drawer': remoteTeachOpen }">
       <aside class="se-tree" aria-label="资产树">
         <!-- B1：点位编号搜索（对象列表查询；空查询显示全部） -->
         <input
@@ -475,6 +605,25 @@
               整排生成车位
             </button>
           </div>
+          <div v-if="editor.scene.status === 'DRAFT'" class="se-tools-line">
+            <button
+              type="button"
+              data-testid="se-import-r002-slots"
+              title="一键导入已配准的 R002 标准 52 车位 (A-01~A-52)，单步可撤销"
+              @click="importR002RegisteredSlots"
+            >
+              导入 R002 52车位
+            </button>
+            <button
+              type="button"
+              :disabled="!editor.scene.parking_slots.length"
+              data-testid="se-generate-slot-patrol"
+              title="按启用车位自动生成车位前巡检点并串联成巡检路线"
+              @click="generatePatrolFromSlots"
+            >
+              沿车位生成巡检路线
+            </button>
+          </div>
           <div v-if="parkingRowOpen && editor.scene.status === 'DRAFT'" class="se-parking-row-box" data-testid="se-parking-row-panel">
             <div class="se-tools-line">
               <label>前缀 <input v-model="rowSpec.prefix" type="text" data-testid="se-row-prefix" style="width: 56px" /></label>
@@ -636,6 +785,18 @@
             preserveAspectRatio="none"
             data-testid="se-base-image"
           />
+          <image
+            v-if="showSiteVisualOverlay && baseVisible"
+            :href="siteVisualOverlayAssetUrl"
+            :x="imgBox.x"
+            :y="imgBox.y"
+            :width="imgBox.w"
+            :height="imgBox.h"
+            :transform="imgBox.t"
+            :opacity="baseOpacity"
+            preserveAspectRatio="none"
+            data-testid="se-site-visual-overlay"
+          />
           <g v-if="overlayVisible.corridors" class="se-corridors">
             <g
               v-for="co in editor.scene.corridors"
@@ -780,6 +941,26 @@
             </g>
             <text x="11" y="-10">{{ p.code }}</text>
           </g>
+          <!-- 实时车辆位姿标记：边看视频遥控驾驶边在编辑器画布观察车辆位置 -->
+          <g
+            v-if="liveRobotMarker"
+            :transform="`translate(${liveRobotMarker.sx},${liveRobotMarker.sy})`"
+            class="se-live-robot"
+            data-testid="se-live-robot-marker"
+          >
+            <circle r="18" class="se-robot-halo" />
+            <g :transform="`rotate(${liveRobotMarker.rotDeg})`">
+              <image
+                :href="robotTopdownUrl"
+                x="-11"
+                y="-17"
+                width="22"
+                height="34"
+                preserveAspectRatio="xMidYMid meet"
+              />
+            </g>
+            <text y="-22" text-anchor="middle" class="se-robot-tag">{{ liveRobotMarker.vehicleId }}</text>
+          </g>
         </svg>
         <div class="se-cursor num" aria-live="polite">{{ cursorText }}</div>
         <div class="se-tools">
@@ -792,6 +973,15 @@
             @click="setBase(l.kind)"
           >
             {{ l.label }}
+          </button>
+          <button
+            type="button"
+            :class="{ active: showSiteVisualOverlay }"
+            data-testid="se-site-visual-toggle"
+            title="叠加配准后的 2D 美化场地图作为可视化参考"
+            @click="showSiteVisualOverlay = !showSiteVisualOverlay"
+          >
+            美化底图
           </button>
           <button type="button" data-testid="se-zoom-in" aria-label="放大" @click="zoomBy(1.25)">＋</button>
           <button type="button" data-testid="se-zoom-out" aria-label="缩小" @click="zoomBy(0.8)">－</button>
@@ -1422,6 +1612,18 @@
           <p v-for="(i, k) in issues" :key="k" :class="i.level">{{ issueText(i.code) }} · {{ i.ref }}</p>
         </div>
       </aside>
+
+      <EditorRemoteTeachDrawer
+        v-if="remoteTeachOpen"
+        v-model:vehicle-id="linkedVehicleId"
+        :is-draft="editor.scene.status === 'DRAFT'"
+        :scene-id="sceneId"
+        :teach-eligible="Boolean(teachCheck?.eligible)"
+        @focus-robot="focusRobotOnCanvas"
+        @record-pose-point="recordPointFromLivePose"
+        @check-teach="checkTeachForVehicle"
+        @close="remoteTeachOpen = false"
+      />
     </div>
 
     <section v-if="editor && compareOpen" class="se-compare" data-testid="se-compare" aria-label="版本比较">
@@ -1582,8 +1784,14 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, triggerRef, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import EditorRemoteTeachDrawer from '@/components/editor/EditorRemoteTeachDrawer.vue'
 import { useAuthStore } from '@/stores/auth'
+import { useMonitorStore } from '@/stores/monitor'
 import { api } from '@/lib/api'
+import { trackUiClick } from '@/lib/ui-audit'
+import { R002_REGISTERED_52_SLOTS } from '@/lib/site-visual-slots'
+import siteVisualOverlayAssetUrl from '@/assets/site_visual/r002-2d-v2/site_visual_2d.webp?url'
+import robotTopdownUrl from '@/assets/yd/map/robot_topdown_v4.png'
 import { previewParkingRow } from '@/lib/parking-row'
 import { compareScenes, isEmptyDiff, type SceneDiff, type DiffKind } from '@/lib/scene-diff'
 import { buildPublishChecks, type PublishCheckReport } from '@/lib/publish-checks'
@@ -1661,6 +1869,10 @@ const saving = ref(false)
 const busy = ref(false)
 const scenes = ref<SceneListItem[]>([])
 const auth = useAuthStore()
+const monitor = useMonitorStore()
+const remoteTeachOpen = ref(false)
+const showSiteVisualOverlay = ref(false)
+const linkedVehicleId = ref('R002')
 const sceneQ = ref('')
 const sceneStatus = ref<'DRAFT' | 'PUBLISHED' | 'ARCHIVED' | ''>('')
 const scenePage = ref(1)
@@ -3046,6 +3258,7 @@ async function openServerScene(id: string, localImage?: File): Promise<void> {
   baseKind.value = 'NAV'
   if (hasLayer) await setBase(layers.some((l) => l.kind === 'OPERATIONAL') ? 'OPERATIONAL' : 'RAW')
   applyServer(s)
+  showSiteVisualOverlay.value = s.nav_map.width_px === 3228 && s.nav_map.height_px === 2912
   sceneId.value = s.scene_id
   selectedId.value = null
   applyRouteQueryIntent()
@@ -3201,12 +3414,203 @@ function applyParkingRow(): void {
   }
   act(() => {
     const addedIds = editor.value!.applyParkingRowBatch(preview.slots)
+    if (rowSpec.autoCreatePoint) {
+      const offset = rowSpec.slotLengthM / 2 + 1.8
+      for (const s of preview.slots) {
+        const px = round(s.center.x + Math.cos(s.center.yaw) * offset)
+        const py = round(s.center.y + Math.sin(s.center.yaw) * offset)
+        editor.value!.addPoint({
+          kind: 'INSPECTION',
+          code: nextFreeCodeFor(
+            editor.value!.scene.points.map((p) => p.code),
+            `INSP-${s.code}`,
+          ),
+          pose: makePose(px, py, s.center.yaw),
+          parking_slot_code: s.code,
+          taught_from: 'MAP_CLICK',
+        })
+      }
+    }
     if (addedIds.length > 0) {
       selectedSlotId.value = addedIds[0]
       selectedId.value = null
     }
   })
   parkingRowOpen.value = false
+  trackUiClick('EDITOR_APPLY_PARKING_ROW', { target: `${rowSpec.prefix}x${rowSpec.count}` })
+}
+
+const r002SlotByCode = new Map(R002_REGISTERED_52_SLOTS.map((s) => [s.code, s]))
+
+function importR002RegisteredSlots(): void {
+  if (!editor.value) return
+  if (editor.value.scene.status !== 'DRAFT') {
+    error.value = '操作被拒绝：SCENE_NOT_DRAFT: 请先点击「复制为新草稿」再导入车位'
+    return
+  }
+  const existingCodes = new Set(editor.value.scene.parking_slots.map((s) => s.code))
+  const toImport = R002_REGISTERED_52_SLOTS.filter((s) => !existingCodes.has(s.code)).map((s) => ({
+    slot_id: newSceneId(),
+    code: s.code,
+    polygon: s.polygon.map((v) => ({ x: v.x, y: v.y })),
+    center: makePose(s.center_x, s.center_y, s.center_yaw),
+    enabled: s.enabled,
+  }))
+  if (!toImport.length) {
+    error.value = 'R002 标准 52 车位 (A-01~A-52) 已全部存在于当前草稿中'
+    return
+  }
+  if (
+    act(() => {
+      const ids = editor.value!.applyParkingRowBatch(toImport)
+      if (ids.length) {
+        selectedSlotId.value = ids[0]
+        selectedId.value = null
+      }
+    })
+  ) {
+    error.value = `已一键导入 ${toImport.length} 个 R002 已配准车位 (A-01~A-52)，单步可撤销`
+    trackUiClick('EDITOR_IMPORT_R002_52_SLOTS', { target: String(toImport.length) })
+  }
+}
+
+function generatePatrolFromSlots(): void {
+  if (!editor.value) return
+  if (editor.value.scene.status !== 'DRAFT') {
+    error.value = '操作被拒绝：SCENE_NOT_DRAFT: 请先复制为新草稿再生成巡检点与路线'
+    return
+  }
+  const enabledSlots = editor.value.scene.parking_slots.filter((s) => s.enabled !== false)
+  if (enabledSlots.length < 2) {
+    error.value = '至少需要 2 个已启用车位才能自动生成沿车位巡检路线'
+    return
+  }
+  let createdPoints = 0
+  let routeCode = ''
+  if (
+    act(() => {
+      const pointIds: string[] = []
+      for (const slot of enabledSlots) {
+        const existing = editor.value!.scene.points.find(
+          (p) => p.kind === 'INSPECTION' && p.parking_slot_code === slot.code,
+        )
+        if (existing) {
+          pointIds.push(existing.point_id)
+          continue
+        }
+        const registered = r002SlotByCode.get(slot.code)
+        const pose = registered
+          ? makePose(registered.front_x, registered.front_y, registered.front_yaw)
+          : makePose(
+              round(slot.center.x + Math.cos(slot.center.yaw) * 3.6),
+              round(slot.center.y + Math.sin(slot.center.yaw) * 3.6),
+              slot.center.yaw,
+            )
+        const preferred = `INSP-${slot.code.replace(/[^A-Za-z0-9_.-]/g, '')}`
+        const usedCodes = new Set(editor.value!.scene.points.map((p) => p.code))
+        const code = usedCodes.has(preferred)
+          ? nextFreeCodeFor(
+              editor.value!.scene.points.map((p) => p.code),
+              'INSP',
+            )
+          : preferred
+        const pid = editor.value!.addPoint({
+          kind: 'INSPECTION',
+          code,
+          pose,
+          parking_slot_code: slot.code,
+          taught_from: 'MAP_CLICK',
+        })
+        pointIds.push(pid)
+        createdPoints += 1
+      }
+      routeCode = nextFreeCodeFor(
+        editor.value!.scene.routes.map((r) => r.code),
+        'PATROL-SLOTS',
+      )
+      selectedRouteId.value = editor.value!.addRoute(routeCode, pointIds)
+    })
+  ) {
+    error.value = `已沿 ${enabledSlots.length} 个车位生成巡检路线 ${routeCode}（新增 ${createdPoints} 个车位巡检点），保存并发布后即可在监控页一键巡检`
+    trackUiClick('EDITOR_GENERATE_SLOT_PATROL', { target: `${routeCode}:${enabledSlots.length}` })
+  }
+}
+
+const linkedRobot = computed(() => {
+  const id = linkedVehicleId.value.trim()
+  if (id) {
+    const found = monitor.snapshot.robots.find((r) => r.vehicle_id === id)
+    if (found) return found
+  }
+  return monitor.robot ?? monitor.snapshot.robots[0]
+})
+
+const liveRobotMarker = computed(() => {
+  const r = linkedRobot.value
+  if (
+    !r ||
+    !editor.value ||
+    typeof r.x !== 'number' ||
+    typeof r.y !== 'number' ||
+    !Number.isFinite(r.x) ||
+    !Number.isFinite(r.y)
+  )
+    return null
+  const p = scr({ x: r.x, y: r.y })
+  const yaw = typeof r.theta === 'number' && Number.isFinite(r.theta) ? r.theta : 0
+  const ahead = scr({ x: r.x + Math.cos(yaw), y: r.y + Math.sin(yaw) })
+  const rotDeg = (Math.atan2(ahead.y - p.y, ahead.x - p.x) * 180) / Math.PI + 90
+  return { sx: p.x, sy: p.y, rotDeg, vehicleId: r.vehicle_id }
+})
+
+watch(linkedVehicleId, (next) => {
+  const trimmed = next.trim()
+  if (trimmed) {
+    teachVehicle.value = trimmed
+    consoleVehicle.value = trimmed
+  }
+})
+
+function focusRobotOnCanvas(pose: { x: number; y: number; yaw: number }): void {
+  if (!editor.value) return
+  adapter.centerOn({ x: pose.x, y: pose.y })
+  triggerRef(editor)
+}
+
+function recordPointFromLivePose(payload: {
+  kind: PointKind
+  x: number
+  y: number
+  yaw: number
+  vehicleId: string
+}): void {
+  if (!editor.value) return
+  if (editor.value.scene.status !== 'DRAFT') {
+    error.value = '操作被拒绝：SCENE_NOT_DRAFT: 请先复制为新草稿再以车辆位姿采点'
+    return
+  }
+  let createdCode = ''
+  if (
+    act(() => {
+      createdCode = nextFreePointCode(payload.kind)
+      const id = editor.value!.addPoint({
+        kind: payload.kind,
+        code: createdCode,
+        pose: makePose(round(payload.x), round(payload.y), round(payload.yaw)),
+        taught_from: 'VEHICLE_POSE',
+      })
+      selectedId.value = id
+      selectedSlotId.value = null
+      selectedCorridorId.value = null
+    })
+  ) {
+    error.value = `已按车辆 ${payload.vehicleId} 当前实时位姿 (${payload.x.toFixed(2)}, ${payload.y.toFixed(2)}) 创建${kindLabel[payload.kind]} ${createdCode}（可撤销）`
+  }
+}
+
+async function checkTeachForVehicle(vehicleId: string): Promise<void> {
+  teachVehicle.value = vehicleId
+  await checkTeach()
 }
 function addCorridor(): void {
   const pts = routeCandidates.value.map((p) => ({ x: p.pose.x, y: p.pose.y }))
@@ -3242,12 +3646,34 @@ function onKey(e: KeyboardEvent): void {
     routeDeleteId.value = null
     return
   }
-  if ((e.target as HTMLElement)?.tagName === 'INPUT') return
+  const tag = (e.target as HTMLElement)?.tagName
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z')
     act(() => (e.shiftKey ? editor.value!.redo() : editor.value!.undo()))
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') act(() => editor.value!.redo())
   if (e.key === 'Enter' && slotTool.value === 'poly') finishPolySlot()
   if (e.key === 'Enter' && corridorTool.value) finishCorridor()
+  if ((e.key === 'Delete' || e.key === 'Backspace') && editor.value.scene.status === 'DRAFT') {
+    if (selectedId.value) {
+      const id = selectedId.value
+      act(() => {
+        editor.value!.deletePoint(id)
+        selectedId.value = null
+      })
+    } else if (selectedSlotId.value) {
+      const id = selectedSlotId.value
+      act(() => {
+        editor.value!.deleteSlot(id)
+        selectedSlotId.value = null
+      })
+    } else if (selectedCorridorId.value) {
+      const id = selectedCorridorId.value
+      act(() => {
+        editor.value!.deleteCorridor(id)
+        selectedCorridorId.value = null
+      })
+    }
+  }
 }
 
 watch([selectedId, selectedSlotId], ([p, s]) => {
@@ -3355,6 +3781,9 @@ onMounted(() => {
   window.addEventListener('keydown', onKey)
   window.addEventListener('beforeunload', beforeUnload)
   void loadSites()
+  if (!monitor.snapshot.robots.length) {
+    void monitor.start().catch(() => {})
+  }
   const id = typeof route.query.scene === 'string' ? route.query.scene : ''
   loadSceneList().catch(() => (scenes.value = []))
   if (id) {
@@ -3559,8 +3988,129 @@ input:focus-visible {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 240px minmax(0, 1fr) 280px;
+  grid-template-columns: 260px minmax(0, 1fr) 280px;
   gap: 12px;
+}
+.se-body.with-teach-drawer {
+  grid-template-columns: 250px minmax(0, 1fr) 250px 356px;
+}
+.se-btn-primary {
+  background: #eff6ff !important;
+  border-color: #3b82f6 !important;
+  color: #1d4ed8 !important;
+  font-weight: 600;
+}
+.se-btn-primary.active {
+  background: #1d4ed8 !important;
+  color: #ffffff !important;
+}
+.se-btn-success {
+  background: #ecfdf5 !important;
+  border-color: #10b981 !important;
+  color: #047857 !important;
+  font-weight: 600;
+}
+.se-workflow-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  overflow-x: auto;
+}
+.wf-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  white-space: nowrap;
+}
+.wf-step.done {
+  border-color: #86efac;
+  background: #f0fdf4;
+}
+.wf-num {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 700;
+  background: #e2e8f0;
+  color: #334155;
+}
+.wf-step.done .wf-num {
+  background: #16a34a;
+  color: #ffffff;
+}
+.wf-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+.wf-text strong {
+  font-size: 12px;
+  color: #0f172a;
+}
+.wf-text small {
+  font-size: 11px;
+  color: #64748b;
+}
+.wf-arrow {
+  color: #94a3b8;
+  font-weight: 700;
+}
+.wf-action {
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #1e293b;
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.wf-action:hover:not(:disabled) {
+  border-color: #2563eb;
+  color: #1d4ed8;
+  background: #eff6ff;
+}
+.wf-action.primary {
+  background: #1d4ed8;
+  border-color: #1d4ed8;
+  color: #ffffff;
+}
+.wf-action.primary:hover:not(:disabled) {
+  background: #1e40af;
+  color: #ffffff;
+}
+.wf-action:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.se-live-robot {
+  pointer-events: none;
+}
+.se-robot-halo {
+  fill: rgba(37, 99, 235, 0.14);
+  stroke: #2563eb;
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+}
+.se-robot-tag {
+  font-size: 11px;
+  font-weight: 700;
+  fill: #1d4ed8;
+  paint-order: stroke;
+  stroke: #ffffff;
+  stroke-width: 3px;
 }
 .se-tree,
 .se-inspector {

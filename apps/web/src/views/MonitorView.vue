@@ -54,6 +54,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useMonitorStore } from '@/stores/monitor'
 import { api, errorMessage } from '@/lib/api'
 import { newUuid } from '@/lib/id'
+import { trackUiClick } from '@/lib/ui-audit'
 import { pollBackoff } from '@/lib/vehicle-diagnostics'
 import { operationalSituation } from '@/lib/operations'
 import { alarmStateLabel, alarmTypeLabel, reasonCodeLabel } from '@/lib/ui-labels'
@@ -67,11 +68,22 @@ const monitor = useMonitorStore()
 const selectedSlotId = ref<string | null>(null)
 // WEB-R1C 左侧车辆控制面板页签（设备 / 手动 / 监测）
 const controlTab = ref<'device' | 'manual' | 'monitor'>('device')
-const CONTROL_TABS = [
-  { id: 'device', label: '设备' },
-  { id: 'manual', label: '手动' },
-  { id: 'monitor', label: '监测' },
-] as const
+const CONTROL_TABS = computed(() =>
+  (
+    [
+      { id: 'device', label: '设备', perm: 'robot.control.device' },
+      { id: 'manual', label: '手动', perm: 'robot.control.manual' },
+      { id: 'monitor', label: '监测', perm: 'robot.telemetry.read' },
+    ] as const
+  ).filter((tab) => {
+    const perms = auth.user?.permissions ?? []
+    // 向后兼容未下发 robot.control.device 的旧角色夹具
+    if (tab.id === 'device' && !perms.includes('robot.control.device')) {
+      return auth.can('robot.read')
+    }
+    return auth.can(tab.perm)
+  }),
+)
 const mapMode = ref('live')
 // R002 RC1-FIX Q11 & MAP-REAL-DATA-01: 正式工业首页 2D / 3D 视口切换（默认保持真实 2D 导航底图，支持切换 3D 并在异常时回退 2D）
 const isDevSamplePreviewEnabled = import.meta.env.DEV
@@ -238,11 +250,16 @@ function onViewport3dFallback(reason: string): void {
 // WEB-HMI-UI-01：车端诊断独立折叠详情区（默认折叠）
 const diagnosticsOpen = ref(false)
 const videoFloatOpen = ref(false)
-// R1-VIDEO-01 互斥 owner：浮窗打开时 rgb/thermal 由浮窗独占，docked 面板不挂载相同 stream
+// R1-VIDEO-01 互斥 owner：浮窗打开时 rgb/depth_lidar/thermal 由浮窗独占，docked 面板不挂载相同 stream
 const floatingStreamTypes = computed(() =>
   videoFloatOpen.value
     ? monitor.activeRobotStreams
-        .filter((s) => s.camera_type === 'roof_rgb' || s.camera_type === 'roof_thermal')
+        .filter(
+          (s) =>
+            s.camera_type === 'roof_rgb' ||
+            s.camera_type === 'depth_lidar' ||
+            s.camera_type === 'roof_thermal',
+        )
         .map((s) => s.camera_type)
     : [],
 )
@@ -969,6 +986,7 @@ async function pollStop(id: string) {
   }, 500)
 }
 async function stop() {
+  trackUiClick('STOP_MOTION', { target: 'stop-btn', robotId: robot.value?.vehicle_id })
   if (!robot.value) {
     toast('当前无机器人，无法停止')
     return
@@ -992,6 +1010,7 @@ async function stop() {
   }
 }
 async function home() {
+  trackUiClick('RETURN_HOME', { target: 'home-btn', robotId: robot.value?.vehicle_id })
   if (!robot.value) {
     toast('当前无机器人，无法返回待命区')
     return
@@ -1026,6 +1045,7 @@ async function home() {
   }
 }
 async function estop() {
+  trackUiClick('EMERGENCY_STOP', { target: 'estop-btn', robotId: robot.value?.vehicle_id })
   if (!robot.value) {
     toast('当前无机器人，无法执行软件急停')
     return
@@ -1351,8 +1371,18 @@ onUnmounted(() => {
           :show-vehicle-footprint="sceneLayers.vehicleFootprint"
           :pcd-overlay-lod="pcdSampleLod"
           :show-pcd-overlay="show2dPcdOverlay"
-          @point-click="selectScenePoint($event.point_id)"
-          @slot-click="selectSceneSlot($event.slot_id)"
+          @point-click="
+            (pt) => {
+              trackUiClick('SELECT_POINT', { target: pt.code || pt.point_id, robotId: robot?.vehicle_id })
+              selectScenePoint(pt.point_id)
+            }
+          "
+          @slot-click="
+            (sl) => {
+              trackUiClick('SELECT_PARKING_SLOT', { target: sl.code || sl.slot_id, robotId: robot?.vehicle_id })
+              selectSceneSlot(sl.slot_id)
+            }
+          "
         />
         <div
           v-else-if="mapKind === 'none' || mapKind === 'loading'"

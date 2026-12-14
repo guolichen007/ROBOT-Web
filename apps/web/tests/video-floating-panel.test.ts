@@ -62,4 +62,21 @@ describe('VideoFloatingPanel（G2-D 浮窗）', () => {
     await wrapper.get('[data-testid="video-float-title"]').trigger('dblclick')
     expect(wrapper.get('[data-testid="video-float-window"]').classes()).not.toContain('maximized')
   })
+
+  it('支持在雷达深度图与红外热成像之间一键切换', async () => {
+    const DEPTH: StreamInfo = {
+      stream_id: 'st-depth',
+      id: 'r3',
+      robot_id: 'r1',
+      camera_type: 'depth_lidar',
+      state: 'LIVE',
+    }
+    const wrapper = mount(VideoFloatingPanel, {
+      props: { streams: [RGB, DEPTH, THERMAL], vehicleId: 'R002' },
+      global: { stubs: { VideoCard: true, 't-button': true } },
+    })
+    expect(wrapper.get('[data-testid="video-float-switch-depth"]').classes()).toContain('active')
+    await wrapper.get('[data-testid="video-float-switch-thermal"]').trigger('click')
+    expect(wrapper.get('[data-testid="video-float-switch-thermal"]').classes()).toContain('active')
+  })
 })

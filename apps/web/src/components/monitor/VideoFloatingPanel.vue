@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
- * G2-D 视频浮窗：RGB / Thermal 双路独立（各自显式点击才连接，VideoCard 内 WHEP/ticket/
- * 首帧门控/资源释放已实现）；拖动/缩放/最小化/最大化/吸附/关闭。
+ * G2-D 视频浮窗：RGB + 雷达深度图/红外热成像 双路独立（各自显式点击才连接，VideoCard 内
+ * WHEP/ticket/首帧门控/资源释放已实现）；拖动/缩放/最小化/最大化/吸附/关闭。
  * 切车：父组件以 :key=vehicle_id 重建本组件，全部 VideoCard 随 unmount 释放 peer/timer。
  * ticket 仅存内存（VideoCard 局部变量），不持久化。
  */
@@ -19,6 +19,8 @@ import {
 } from '@/lib/floating-window'
 import type { StreamInfo } from '@/types'
 
+type SecondaryCameraType = 'depth_lidar' | 'roof_thermal'
+
 const props = defineProps<{
   streams: StreamInfo[]
   vehicleId: string
@@ -27,15 +29,31 @@ const props = defineProps<{
 const emit = defineEmits<{ close: [] }>()
 
 const container = ref<HTMLDivElement>()
-const bounds = ref<FloatingBounds>({ x: 24, y: 48, w: 720, h: 420 })
+const bounds = ref<FloatingBounds>({ x: 24, y: 48, w: 740, h: 430 })
 const minimized = ref(false)
 const maximized = ref(false)
 const saved = ref<FloatingBounds | null>(null)
+const userSelectedSecondary = ref<SecondaryCameraType | null>(null)
 let dragStart: { px: number; py: number; b: FloatingBounds } | null = null
 let resizeStart: { px: number; py: number; b: FloatingBounds } | null = null
 
 const rgb = computed(() => props.streams.find((s) => s.camera_type === 'roof_rgb'))
+const depthLidar = computed(() => props.streams.find((s) => s.camera_type === 'depth_lidar'))
 const thermal = computed(() => props.streams.find((s) => s.camera_type === 'roof_thermal'))
+
+const activeSecondaryType = computed<SecondaryCameraType>(() => {
+  if (userSelectedSecondary.value) return userSelectedSecondary.value
+  if (depthLidar.value) return 'depth_lidar'
+  if (thermal.value) return 'roof_thermal'
+  return 'depth_lidar'
+})
+
+const secondaryStream = computed(() =>
+  activeSecondaryType.value === 'depth_lidar' ? depthLidar.value : thermal.value,
+)
+const secondaryTitle = computed(() =>
+  activeSecondaryType.value === 'depth_lidar' ? '雷达深度图' : '红外热成像',
+)
 
 function containerSize(): ContainerBounds {
   const el = container.value
@@ -166,14 +184,45 @@ onBeforeUnmount(() => {
           </button>
         </span>
       </header>
-      <div v-if="!minimized" class="video-float-body">
+      <div v-if="!minimized" class="video-float-body" data-testid="video-float-body">
         <div class="video-float-stream" data-testid="video-float-rgb">
+          <div class="video-float-pane-head">
+            <span>RGB 可见光</span>
+          </div>
           <VideoCard v-if="rgb" :stream="rgb" title="RGB 可见光" prominent />
           <p v-else class="video-float-empty">RGB 流未登记</p>
         </div>
         <div class="video-float-stream" data-testid="video-float-thermal">
-          <VideoCard v-if="thermal" :stream="thermal" title="热成像" />
-          <p v-else class="video-float-empty">Thermal 流未登记</p>
+          <div class="video-float-pane-head">
+            <span>{{ secondaryTitle }}</span>
+            <span class="float-switch-group">
+              <button
+                type="button"
+                class="float-switch-btn"
+                :class="{ active: activeSecondaryType === 'depth_lidar' }"
+                data-testid="video-float-switch-depth"
+                @click="userSelectedSecondary = 'depth_lidar'"
+              >
+                雷达深度
+              </button>
+              <button
+                type="button"
+                class="float-switch-btn"
+                :class="{ active: activeSecondaryType === 'roof_thermal' }"
+                data-testid="video-float-switch-thermal"
+                @click="userSelectedSecondary = 'roof_thermal'"
+              >
+                红外热成像
+              </button>
+            </span>
+          </div>
+          <VideoCard
+            v-if="secondaryStream"
+            :key="activeSecondaryType"
+            :stream="secondaryStream"
+            :title="secondaryTitle"
+          />
+          <p v-else class="video-float-empty">{{ secondaryTitle }}流未登记</p>
         </div>
       </div>
       <span
@@ -254,6 +303,39 @@ onBeforeUnmount(() => {
   min-width: 0;
   min-height: 0;
   overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.video-float-pane-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+  color: #1e293b;
+}
+.float-switch-group {
+  display: inline-flex;
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  border-radius: 5px;
+  padding: 1px;
+  gap: 2px;
+}
+.float-switch-btn {
+  border: none;
+  background: transparent;
+  color: #475569;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.float-switch-btn.active {
+  background: #1d4ed8;
+  color: #ffffff;
 }
 .video-float-empty {
   color: #6b7a90;

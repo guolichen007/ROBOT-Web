@@ -62,4 +62,24 @@ describe('VideoSurveillancePanel（R1-VIDEO-01 互斥 owner）', () => {
     expect(wrapper.findAllComponents(VideoCard)).toHaveLength(2)
     expect(wrapper.findAll('[data-testid="video-floating-owner"]')).toHaveLength(0)
   })
+
+  it('同时登记 depth_lidar 与 roof_thermal 时默认显示雷达深度图，并支持一键切换红外热成像', async () => {
+    const DEPTH: StreamInfo = {
+      stream_id: 'st-depth',
+      id: 'r3',
+      robot_id: 'r1',
+      camera_type: 'depth_lidar',
+      state: 'LIVE',
+    }
+    const wrapper = mount(VideoSurveillancePanel, {
+      props: { streams: [RGB, DEPTH, THERMAL], floatingTypes: [] },
+      global: { stubs: { VideoCard: true, 't-button': true } },
+    })
+    expect(wrapper.find('[data-testid="depth-scale-bar"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="video-switch-depth"]').classes()).toContain('active')
+
+    await wrapper.get('[data-testid="video-switch-thermal"]').trigger('click')
+    expect(wrapper.find('[data-testid="depth-scale-bar"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="video-switch-thermal"]').classes()).toContain('active')
+  })
 })

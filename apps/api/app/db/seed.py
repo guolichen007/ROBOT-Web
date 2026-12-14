@@ -33,6 +33,7 @@ from app.db.models import (
     TelemetrySample,
     Trajectory,
     User,
+    UserSiteScope,
     role_permissions,
     user_roles,
 )
@@ -46,29 +47,49 @@ from app.modules.navigation.route_builder import (
 )
 
 PERMISSIONS = {
+    # 页面访问权限（每个页面独立可控，支持管理员为人员逐项勾选）
+    "page.monitor": "综合监控工作台页面",
+    "page.robots": "车队与设备管理页面",
+    "page.tasks": "任务调度页面",
+    "page.patrol": "巡检计划页面",
+    "page.alarms": "告警中心页面",
+    "page.maps": "地图版本页面",
+    "page.parking": "地图与点位页面",
+    "page.scene_editor": "场景编辑器页面",
+    "page.history": "历史数据与分析页面",
+    "page.audit": "操作日志与审计页面",
+    "page.users": "人员与权限配置页面",
+    "page.settings": "系统设置页面",
+    # 车辆监控与数据权限
     "robot.read": "查看机器人",
     "robot.telemetry.read": "查看机器人遥测",
     "robot.location.read": "查看机器人位置",
+    "fleet.telemetry.read": "查看车队底盘健康与硬件状态",
     "robot.manage": "管理机器人",
     "site.manage": "管理场地",
     "media.live.read": "查看可见光视频",
     "media.thermal.read": "查看红外视频",
+    # 运动、机构与任务控制权限
     "robot.control.manual": "手动控制",
     "robot.control.stop": "停止运动",
     "robot.control.estop": "软件急停",
     "robot.control.reset_estop": "复位软件急停",
     "robot.control.force_release": "强制释放租约",
     "robot.control.task": "机器人任务控制",
+    "robot.control.device": "控制机构与避障模式",
+    "robot.control.voice": "语音播报控制",
     "task.read": "查看任务",
     "patrol.create": "创建巡检任务",
     "patrol.report.read": "查看巡检报告",
     "patrol.report.export": "导出巡检报告",
     "extinguish.create": "创建灭火任务",
+    # 告警处置权限
     "alarm.read": "查看报警",
     "alarm.ack": "确认报警",
     "alarm.confirm": "确认火情",
     "alarm.dismiss": "排除报警",
     "alarm.resolve": "解决报警",
+    # 地图与资产权限
     "map.read": "查看地图",
     "map.edit": "编辑地图（旧兼容）",
     "map.asset.upload": "上传建图资产",
@@ -80,6 +101,7 @@ PERMISSIONS = {
     "map.history.read": "查看历史地图",
     "history.read": "查看业务历史",
     "asset.export": "下载原始资产与诊断导出",
+    # 人员、审计与系统设置权限
     "user.manage": "管理用户",
     "role.manage": "管理角色",
     "permission.assign": "分配个体权限覆盖",
@@ -92,9 +114,16 @@ ROLE_GRANTS = {
     "super_admin": list(PERMISSIONS),
     "administrator": list(PERMISSIONS),
     "dispatcher": [
+        "page.monitor",
+        "page.tasks",
+        "page.patrol",
+        "page.alarms",
+        "page.history",
+        "page.audit",
         "robot.read",
         "robot.telemetry.read",
         "robot.location.read",
+        "fleet.telemetry.read",
         "robot.control.stop",
         "robot.control.estop",
         "robot.control.task",
@@ -110,7 +139,10 @@ ROLE_GRANTS = {
         "map.read",
         "audit.read",
     ],
+    # 客户场地操作员默认模板：一站式单页面集成所有操作与监控（仅 page.monitor），
+    # 管理员可在「人员与权限配置」中按需为其勾选额外页面或精细裁剪单个按钮权限。
     "operator": [
+        "page.monitor",
         "robot.read",
         "robot.telemetry.read",
         "robot.location.read",
@@ -120,6 +152,9 @@ ROLE_GRANTS = {
         "robot.control.stop",
         "robot.control.estop",
         "robot.control.reset_estop",
+        "robot.control.task",
+        "robot.control.device",
+        "robot.control.voice",
         "task.read",
         "patrol.create",
         "patrol.report.read",
@@ -128,6 +163,9 @@ ROLE_GRANTS = {
         "map.read",
     ],
     "viewer": [
+        "page.monitor",
+        "page.alarms",
+        "page.history",
         "robot.read",
         "robot.telemetry.read",
         "robot.location.read",
@@ -136,6 +174,9 @@ ROLE_GRANTS = {
         "patrol.report.read",
     ],
     "auditor": [
+        "page.monitor",
+        "page.history",
+        "page.audit",
         "robot.read",
         "alarm.read",
         "map.read",
@@ -201,7 +242,7 @@ def seed() -> None:
                 username=settings.bootstrap_admin_username,
                 password_hash=hash_password(password),
                 display_name=settings.bootstrap_admin_display_name,
-                must_change_password=True,
+                must_change_password=settings.bootstrap_admin_must_change_password,
                 scope_mode="GLOBAL",
             )
             db.add(admin)
@@ -365,7 +406,7 @@ def seed() -> None:
                 "battery": 96,
             },
         )
-        _get_or_create(
+        cap1 = _get_or_create(
             db,
             RobotCapability,
             robot_id=robot.id,
@@ -382,9 +423,11 @@ def seed() -> None:
                     "cancel_task",
                 ],
                 "sensors_json": ["smoke", "bottom_ir", "top_ir"],
-                "media_json": ["roof_rgb", "roof_thermal", "bottom_ir"],
+                "media_json": ["roof_rgb", "depth_lidar", "roof_thermal", "bottom_ir"],
             },
         )
+        if "depth_lidar" not in (cap1.media_json or []):
+            cap1.media_json = [*list(cap1.media_json or []), "depth_lidar"]
         integration = db.get(RobotIntegrationProfile, robot.id)
         if integration and integration.source_kind == "MOCK":
             integration.bidirectional_bridge_verified = True
@@ -562,7 +605,7 @@ def seed() -> None:
                     ],
                 },
             )
-        for camera_type in ("roof_rgb", "roof_thermal", "bottom_ir"):
+        for camera_type in ("roof_rgb", "depth_lidar", "roof_thermal", "bottom_ir"):
             _get_or_create(
                 db,
                 StreamRegistry,
@@ -591,7 +634,7 @@ def seed() -> None:
                 "battery": 88,
             },
         )
-        _get_or_create(
+        cap2 = _get_or_create(
             db,
             RobotCapability,
             robot_id=robot2.id,
@@ -608,9 +651,11 @@ def seed() -> None:
                     "cancel_task",
                 ],
                 "sensors_json": ["smoke", "bottom_ir", "top_ir"],
-                "media_json": ["roof_rgb", "roof_thermal", "bottom_ir"],
+                "media_json": ["roof_rgb", "depth_lidar", "roof_thermal", "bottom_ir"],
             },
         )
+        if "depth_lidar" not in (cap2.media_json or []):
+            cap2.media_json = [*list(cap2.media_json or []), "depth_lidar"]
         _get_or_create(
             db,
             RobotIntegrationProfile,
@@ -666,7 +711,7 @@ def seed() -> None:
                     "last_received_at": datetime.now(UTC),
                 },
             )
-        for camera_type in ("roof_rgb", "roof_thermal", "bottom_ir"):
+        for camera_type in ("roof_rgb", "depth_lidar", "roof_thermal", "bottom_ir"):
             _get_or_create(
                 db,
                 StreamRegistry,
@@ -770,6 +815,29 @@ def seed() -> None:
                     seq=20,
                 )
             )
+        # 客户场地操作员账号（user）：默认 operator 角色 + 绑定 DEMO_PARKING 站点，
+        # 仅开放一站式综合监控工作台（page.monitor），管理员可在后台逐项增减页面/功能权限。
+        operator_username = settings.bootstrap_operator_username.strip() or "user"
+        operator_password = settings.bootstrap_operator_password.strip() or password
+        operator_user = db.scalar(select(User).where(User.username == operator_username))
+        if not operator_user:
+            operator_user = User(
+                username=operator_username,
+                password_hash=hash_password(operator_password),
+                display_name=settings.bootstrap_operator_display_name,
+                must_change_password=False,
+                scope_mode="ASSIGNED",
+                department_label="客户现场操作组",
+            )
+            db.add(operator_user)
+            db.flush()
+            db.execute(
+                insert(user_roles).values(
+                    user_id=operator_user.id, role_id=role_rows["operator"].id
+                )
+            )
+            db.add(UserSiteScope(user_id=operator_user.id, site_id=site.id))
+
         for key, value in {
             "retention": {"telemetry_days": 30, "sensor_days": 90, "audit_days": 365},
             "system": {"site": "DEMO_PARKING", "server_deployed": False},
@@ -778,7 +846,7 @@ def seed() -> None:
                 db, AppSetting, key=key, defaults={"value_json": value, "updated_by": admin.id}
             )
 
-    print("seed completed: roles, bootstrap admin, DEMO_PARKING, parking_v1, R001, R002")
+    print("seed completed: roles, bootstrap admin, user, DEMO_PARKING, parking_v1, R001, R002")
 
 
 if __name__ == "__main__":
