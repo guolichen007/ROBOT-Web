@@ -263,8 +263,34 @@ def seed() -> None:
             if has_super and int(admin.token_version or 0) == 0 and admin.scope_mode != "GLOBAL":
                 admin.scope_mode = "GLOBAL"
 
+        # 为已有登记了 roof_rgb 的车辆幂等补齐 depth_lidar（雷达深度图）流，
+        # 确保云端升级后既有真实车辆（如 R002）首页与编辑器立即可见深度/红外切换。
+        rgb_streams = db.scalars(
+            select(StreamRegistry).where(StreamRegistry.camera_type == "roof_rgb")
+        ).all()
+        for rgb_row in rgb_streams:
+            robot_row = db.get(Robot, rgb_row.robot_id)
+            if not robot_row:
+                continue
+            _get_or_create(
+                db,
+                StreamRegistry,
+                stream_id=f"{robot_row.vehicle_id}-depth_lidar",
+                defaults={
+                    "robot_id": robot_row.id,
+                    "camera_type": "depth_lidar",
+                    "provider": rgb_row.provider or "MEDIAMTX",
+                    "playback_url": f"/media/{robot_row.vehicle_id}-depth_lidar/whep",
+                    "codec": rgb_row.codec or "H264",
+                    "state": "OFFLINE",
+                },
+            )
+            cap_row = db.get(RobotCapability, robot_row.id)
+            if cap_row and "depth_lidar" not in (cap_row.media_json or []):
+                cap_row.media_json = [*list(cap_row.media_json or []), "depth_lidar"]
+
         if not settings.seed_demo:
-            print("seed completed: roles and bootstrap admin (demo data disabled)")
+            print("seed completed: roles, bootstrap admin and depth_lidar streams (demo data disabled)")
             return
 
         site = _get_or_create(
