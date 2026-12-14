@@ -282,4 +282,41 @@ describe('SceneMapCanvas — real corp geometry in one SVG user space', () => {
     expect(w.find('.scene-point[data-code="WP01"] circle.point-dot').exists()).toBe(true)
     expect(w.text()).toContain('巡检● 消防▲ 返航■')
   })
+
+  it('默认锁定视窗平移与缩放，点击「移动」解锁且车位标签仅显示数字', async () => {
+    const v = view()
+    v.scene!.parking_slots = [
+      {
+        slot_id: 'slot-01',
+        code: 'A-01',
+        polygon: [
+          { x: 1, y: 1 },
+          { x: 3.5, y: 1 },
+          { x: 3.5, y: 6 },
+          { x: 1, y: 6 },
+        ],
+        center_x: 2.25,
+        center_y: 3.5,
+        center_yaw: 0,
+        enabled: true,
+      },
+    ]
+    get.mockResolvedValue({ data: new Blob(['png']) })
+    const w = mount(SceneMapCanvas, {
+      props: { view: v, poseState: v.pose.state, showSlotLabels: true },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    const zoomIn = w.get('[aria-label="放大"]')
+    const moveBtn = w.get('[data-testid="scene-move-toggle"]')
+    expect(zoomIn.attributes('disabled')).toBeDefined()
+    expect(moveBtn.text()).toContain('移动')
+    await moveBtn.trigger('click')
+    expect(zoomIn.attributes('disabled')).toBeUndefined()
+    expect(moveBtn.text()).toContain('移动中')
+    // A-01 renders as numeric-only "01"
+    const labels = w.findAll('.slot-label').map((el) => el.text().trim())
+    expect(labels).toContain('01')
+    expect(labels).not.toContain('A-01')
+  })
 })

@@ -1,4 +1,4 @@
-// R002 52 registered slots A-01..A-52 (-2.599 deg)
+// R002 52 registered slots 01..52 (-2.599 deg)
 import type { ServerSlot } from '@/lib/scene-api'
 
 export interface RegisteredSiteSlot extends ServerSlot {
@@ -10,7 +10,7 @@ export interface RegisteredSiteSlot extends ServerSlot {
 export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   {
     "slot_id": "r002-slot-a-01",
-    "code": "A-01",
+    "code": "01",
     "center_x": 0.45,
     "center_y": -6.6,
     "center_yaw": 1.5254,
@@ -39,7 +39,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-02",
-    "code": "A-02",
+    "code": "02",
     "center_x": 3.0873,
     "center_y": -6.7197,
     "center_yaw": 1.5254,
@@ -68,7 +68,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-03",
-    "code": "A-03",
+    "code": "03",
     "center_x": 5.7246,
     "center_y": -6.8394,
     "center_yaw": 1.5254,
@@ -97,7 +97,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-04",
-    "code": "A-04",
+    "code": "04",
     "center_x": 8.3619,
     "center_y": -6.9591,
     "center_yaw": 1.5254,
@@ -126,7 +126,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-05",
-    "code": "A-05",
+    "code": "05",
     "center_x": 10.9991,
     "center_y": -7.0788,
     "center_yaw": 1.5254,
@@ -155,7 +155,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-06",
-    "code": "A-06",
+    "code": "06",
     "center_x": 13.6364,
     "center_y": -7.1986,
     "center_yaw": 1.5254,
@@ -184,7 +184,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-07",
-    "code": "A-07",
+    "code": "07",
     "center_x": 16.2737,
     "center_y": -7.3183,
     "center_yaw": 1.5254,
@@ -213,7 +213,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-08",
-    "code": "A-08",
+    "code": "08",
     "center_x": 18.911,
     "center_y": -7.438,
     "center_yaw": 1.5254,
@@ -242,7 +242,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-09",
-    "code": "A-09",
+    "code": "09",
     "center_x": 21.5483,
     "center_y": -7.5577,
     "center_yaw": 1.5254,
@@ -271,7 +271,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-10",
-    "code": "A-10",
+    "code": "10",
     "center_x": 24.1856,
     "center_y": -7.6774,
     "center_yaw": 1.5254,
@@ -300,7 +300,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-11",
-    "code": "A-11",
+    "code": "11",
     "center_x": 26.8228,
     "center_y": -7.7971,
     "center_yaw": 1.5254,
@@ -329,7 +329,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-12",
-    "code": "A-12",
+    "code": "12",
     "center_x": 29.4601,
     "center_y": -7.9168,
     "center_yaw": 1.5254,
@@ -358,7 +358,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-13",
-    "code": "A-13",
+    "code": "13",
     "center_x": 32.0974,
     "center_y": -8.0365,
     "center_yaw": 1.5254,
@@ -387,7 +387,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-14",
-    "code": "A-14",
+    "code": "14",
     "center_x": 34.7347,
     "center_y": -8.1563,
     "center_yaw": 1.5254,
@@ -416,7 +416,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-15",
-    "code": "A-15",
+    "code": "15",
     "center_x": 37.372,
     "center_y": -8.276,
     "center_yaw": 1.5254,
@@ -445,7 +445,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-16",
-    "code": "A-16",
+    "code": "16",
     "center_x": 40.0093,
     "center_y": -8.3957,
     "center_yaw": 1.5254,
@@ -474,7 +474,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-17",
-    "code": "A-17",
+    "code": "17",
     "center_x": 42.6466,
     "center_y": -8.5154,
     "center_yaw": 1.5254,
@@ -503,7 +503,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-18",
-    "code": "A-18",
+    "code": "18",
     "center_x": 45.2838,
     "center_y": -8.6351,
     "center_yaw": 1.5254,
@@ -532,7 +532,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-19",
-    "code": "A-19",
+    "code": "19",
     "center_x": 47.9211,
     "center_y": -8.7548,
     "center_yaw": 1.5254,
@@ -561,7 +561,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-20",
-    "code": "A-20",
+    "code": "20",
     "center_x": 50.5584,
     "center_y": -8.8745,
     "center_yaw": 1.5254,
@@ -590,7 +590,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-21",
-    "code": "A-21",
+    "code": "21",
     "center_x": 53.1957,
     "center_y": -8.9942,
     "center_yaw": 1.5254,
@@ -619,7 +619,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-22",
-    "code": "A-22",
+    "code": "22",
     "center_x": 55.833,
     "center_y": -9.114,
     "center_yaw": 1.5254,
@@ -648,7 +648,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-23",
-    "code": "A-23",
+    "code": "23",
     "center_x": 58.4703,
     "center_y": -9.2337,
     "center_yaw": 1.5254,
@@ -677,7 +677,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-24",
-    "code": "A-24",
+    "code": "24",
     "center_x": 61.1075,
     "center_y": -9.3534,
     "center_yaw": 1.5254,
@@ -706,7 +706,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-25",
-    "code": "A-25",
+    "code": "25",
     "center_x": 63.7448,
     "center_y": -9.4731,
     "center_yaw": 1.5254,
@@ -735,7 +735,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-26",
-    "code": "A-26",
+    "code": "26",
     "center_x": 66.3821,
     "center_y": -9.5928,
     "center_yaw": 1.5254,
@@ -764,7 +764,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-27",
-    "code": "A-27",
+    "code": "27",
     "center_x": 69.0194,
     "center_y": -9.7125,
     "center_yaw": 1.5254,
@@ -793,7 +793,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-28",
-    "code": "A-28",
+    "code": "28",
     "center_x": 72.5,
     "center_y": 30.0,
     "center_yaw": 1.5254,
@@ -822,7 +822,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-29",
-    "code": "A-29",
+    "code": "29",
     "center_x": 75.0474,
     "center_y": 29.8844,
     "center_yaw": 1.5254,
@@ -851,7 +851,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-30",
-    "code": "A-30",
+    "code": "30",
     "center_x": 77.5948,
     "center_y": 29.7687,
     "center_yaw": 1.5254,
@@ -880,7 +880,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-31",
-    "code": "A-31",
+    "code": "31",
     "center_x": 80.1421,
     "center_y": 29.6531,
     "center_yaw": 1.5254,
@@ -909,7 +909,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-32",
-    "code": "A-32",
+    "code": "32",
     "center_x": 82.6895,
     "center_y": 29.5375,
     "center_yaw": 1.5254,
@@ -938,7 +938,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-33",
-    "code": "A-33",
+    "code": "33",
     "center_x": 85.2369,
     "center_y": 29.4218,
     "center_yaw": 1.5254,
@@ -967,7 +967,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-34",
-    "code": "A-34",
+    "code": "34",
     "center_x": 91.15,
     "center_y": 33.85,
     "center_yaw": 3.0962,
@@ -996,7 +996,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-35",
-    "code": "A-35",
+    "code": "35",
     "center_x": 91.2688,
     "center_y": 36.4673,
     "center_yaw": 3.0962,
@@ -1025,7 +1025,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-36",
-    "code": "A-36",
+    "code": "36",
     "center_x": 91.3876,
     "center_y": 39.0846,
     "center_yaw": 3.0962,
@@ -1054,7 +1054,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-37",
-    "code": "A-37",
+    "code": "37",
     "center_x": 91.5064,
     "center_y": 41.7019,
     "center_yaw": 3.0962,
@@ -1083,7 +1083,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-38",
-    "code": "A-38",
+    "code": "38",
     "center_x": 87.1,
     "center_y": 46.95,
     "center_yaw": -1.6162,
@@ -1112,7 +1112,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-39",
-    "code": "A-39",
+    "code": "39",
     "center_x": 84.5426,
     "center_y": 47.0661,
     "center_yaw": -1.6162,
@@ -1141,7 +1141,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-40",
-    "code": "A-40",
+    "code": "40",
     "center_x": 81.9853,
     "center_y": 47.1822,
     "center_yaw": -1.6162,
@@ -1170,7 +1170,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-41",
-    "code": "A-41",
+    "code": "41",
     "center_x": 79.4279,
     "center_y": 47.2983,
     "center_yaw": -1.6162,
@@ -1199,7 +1199,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-42",
-    "code": "A-42",
+    "code": "42",
     "center_x": 76.8705,
     "center_y": 47.4143,
     "center_yaw": -1.6162,
@@ -1228,7 +1228,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-43",
-    "code": "A-43",
+    "code": "43",
     "center_x": 74.3132,
     "center_y": 47.5304,
     "center_yaw": -1.6162,
@@ -1257,7 +1257,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-44",
-    "code": "A-44",
+    "code": "44",
     "center_x": 70.15,
     "center_y": 51.8,
     "center_yaw": 3.0962,
@@ -1286,7 +1286,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-45",
-    "code": "A-45",
+    "code": "45",
     "center_x": 70.2656,
     "center_y": 54.3474,
     "center_yaw": 3.0962,
@@ -1315,7 +1315,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-46",
-    "code": "A-46",
+    "code": "46",
     "center_x": 70.3813,
     "center_y": 56.8948,
     "center_yaw": 3.0962,
@@ -1344,7 +1344,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-47",
-    "code": "A-47",
+    "code": "47",
     "center_x": 64.35,
     "center_y": 64.55,
     "center_yaw": -1.6162,
@@ -1373,7 +1373,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-48",
-    "code": "A-48",
+    "code": "48",
     "center_x": 61.8126,
     "center_y": 64.6652,
     "center_yaw": -1.6162,
@@ -1402,7 +1402,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-49",
-    "code": "A-49",
+    "code": "49",
     "center_x": 59.2752,
     "center_y": 64.7804,
     "center_yaw": -1.6162,
@@ -1431,7 +1431,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-50",
-    "code": "A-50",
+    "code": "50",
     "center_x": 56.7378,
     "center_y": 64.8955,
     "center_yaw": -1.6162,
@@ -1460,7 +1460,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-51",
-    "code": "A-51",
+    "code": "51",
     "center_x": 54.2005,
     "center_y": 65.0107,
     "center_yaw": -1.6162,
@@ -1489,7 +1489,7 @@ export const R002_REGISTERED_52_SLOTS: RegisteredSiteSlot[] = [
   },
   {
     "slot_id": "r002-slot-a-52",
-    "code": "A-52",
+    "code": "52",
     "center_x": 51.6631,
     "center_y": 65.1259,
     "center_yaw": -1.6162,

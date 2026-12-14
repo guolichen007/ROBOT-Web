@@ -212,6 +212,17 @@
           保存草稿
         </button>
         <button
+          v-else-if="editor.scene.status === 'DRAFT' && sceneId && !editor.scene.nav_map.map_checksum"
+          type="button"
+          class="wf-action primary"
+          :disabled="busy"
+          data-testid="se-wf-register-checksum"
+          title="自动以当前导航底图 SHA256 登记车端 map_checksum，登记后即可发布"
+          @click="autoRegisterMapChecksum"
+        >
+          一键登记校验和
+        </button>
+        <button
           v-else-if="editor.scene.status === 'DRAFT' && sceneId && auth.can('map.publish')"
           type="button"
           class="wf-action primary"
@@ -335,6 +346,39 @@
           aria-label="搜索点位编号"
           data-testid="se-point-search"
         />
+        <!-- 巡检点多选与一键批量删除工具条 -->
+        <div
+          v-if="editor.scene.status === 'DRAFT' && editor.scene.points.length"
+          class="se-batch-bar"
+          data-testid="se-point-batch-bar"
+        >
+          <button
+            type="button"
+            class="se-mini-btn"
+            data-testid="se-select-all-inspection"
+            @click="toggleSelectAllInspectionPoints"
+          >
+            {{ allInspectionSelected ? '取消全选' : '全选巡检点' }}
+          </button>
+          <button
+            type="button"
+            class="se-mini-btn danger"
+            :disabled="!selectedPointIds.length"
+            data-testid="se-delete-selected-points"
+            @click="deleteSelectedPoints"
+          >
+            删除选中({{ selectedPointIds.length }})
+          </button>
+          <button
+            type="button"
+            class="se-mini-btn danger"
+            :disabled="!inspectionPointsCount"
+            data-testid="se-clear-inspection-points"
+            @click="clearAllInspectionPoints"
+          >
+            清空全部巡检点
+          </button>
+        </div>
         <div v-for="group in groups" :key="group.kind" class="se-group">
           <div class="se-group-head">
             <button
@@ -355,27 +399,40 @@
               {{ addKind === group.kind ? '点击地图放置…' : '新增' }}
             </button>
           </div>
-          <button
+          <div
             v-for="p in folded[group.kind] ? [] : group.items"
             :key="p.point_id"
-            type="button"
-            class="se-item"
-            :class="{ selected: p.point_id === selectedId }"
-            :data-testid="`se-list-point-${p.code}`"
-            @click="selectPointInTree(p.point_id)"
+            class="se-item-row"
           >
-            {{ p.code }}
-            <span class="num"
-              >{{ p.pose.x.toFixed(2) }}, {{ p.pose.y.toFixed(2) }}
-              <i
-                v-if="cellOf(p.point_id)"
-                class="se-cell"
-                :data-cell="cellOf(p.point_id)"
-                :title="CELL_LABEL[cellOf(p.point_id)!]"
-                >{{ CELL_MARK[cellOf(p.point_id)!] }}</i
-              ></span
+            <input
+              v-if="editor.scene.status === 'DRAFT'"
+              type="checkbox"
+              class="se-point-check"
+              :checked="selectedPointIds.includes(p.point_id)"
+              :aria-label="`多选点位 ${p.code}`"
+              :data-testid="`se-check-point-${p.code}`"
+              @change="togglePointMultiSelect(p.point_id)"
+            />
+            <button
+              type="button"
+              class="se-item"
+              :class="{ selected: p.point_id === selectedId }"
+              :data-testid="`se-list-point-${p.code}`"
+              @click="selectPointInTree(p.point_id)"
             >
-          </button>
+              {{ p.code }}
+              <span class="num"
+                >{{ p.pose.x.toFixed(2) }}, {{ p.pose.y.toFixed(2) }}
+                <i
+                  v-if="cellOf(p.point_id)"
+                  class="se-cell"
+                  :data-cell="cellOf(p.point_id)"
+                  :title="CELL_LABEL[cellOf(p.point_id)!]"
+                  >{{ CELL_MARK[cellOf(p.point_id)!] }}</i
+                ></span
+              >
+            </button>
+          </div>
         </div>
         <div class="se-group">
           <div class="se-group-head">
@@ -609,7 +666,7 @@
             <button
               type="button"
               data-testid="se-import-r002-slots"
-              title="一键导入已配准的 R002 标准 52 车位 (A-01~A-52)，单步可撤销"
+              title="一键导入已配准的 R002 标准 52 车位 (01~52)，单步可撤销"
               @click="importR002RegisteredSlots"
             >
               导入 R002 52车位
@@ -622,6 +679,25 @@
               @click="generatePatrolFromSlots"
             >
               沿车位生成巡检路线
+            </button>
+          </div>
+          <div v-if="editor.scene.status === 'DRAFT' && editor.scene.parking_slots.length" class="se-tools-line">
+            <button
+              type="button"
+              data-testid="se-strip-slot-prefix"
+              title="去除车位编号中的字母前缀（如 A-01 → 01），仅保留数字"
+              @click="stripSlotPrefixes"
+            >
+              车位仅留数字
+            </button>
+            <button
+              type="button"
+              class="danger"
+              data-testid="se-clear-all-slots"
+              title="一键清空当前草稿中的全部车位（支持撤销）"
+              @click="clearAllSlots"
+            >
+              清空车位
             </button>
           </div>
           <div v-if="parkingRowOpen && editor.scene.status === 'DRAFT'" class="se-parking-row-box" data-testid="se-parking-row-panel">
@@ -659,7 +735,7 @@
             :data-testid="`se-slot-item-${x.code}`"
             @click="selectedSlotId = x.slot_id"
           >
-            <span>{{ x.code }}<i v-if="!x.enabled" class="se-meta">· 已停用</i></span>
+            <span>{{ formatSlotLabel(x.code) }}<i v-if="!x.enabled" class="se-meta">· 已停用</i></span>
             <span class="num">{{ x.polygon.length }} 顶点</span>
           </button>
         </div>
@@ -736,7 +812,19 @@
           </p>
         </div>
         <div class="se-group" data-testid="se-checksum">
-          <div class="se-group-head"><span>导航地图校验和</span></div>
+          <div class="se-group-head">
+            <span>导航地图校验和</span>
+            <button
+              v-if="editor.scene.status === 'DRAFT'"
+              type="button"
+              :disabled="!sceneId || busy || editor.dirty"
+              data-testid="se-checksum-auto"
+              title="自动填入当前底图 SHA256 并登记"
+              @click="autoRegisterMapChecksum"
+            >
+              使用底图摘要
+            </button>
+          </div>
           <input v-model="checksumInput" data-testid="se-checksum-input" placeholder="车端 map_checksum" />
           <button
             type="button"
@@ -766,6 +854,7 @@
         <svg
           :width="vp.width"
           :height="vp.height"
+          :class="{ 'is-move-unlocked': panZoomUnlocked, 'is-drawing': Boolean(addKind || slotTool || corridorTool) }"
           @click="onCanvasClick"
           @pointerdown="startPan"
           @pointermove="onMove"
@@ -880,12 +969,12 @@
             />
             <text
               :x="scr(x.center).x"
-              :y="scr(x.center).y - 6"
+              :y="scr(x.center).y + 3"
               text-anchor="middle"
               class="se-slot-label"
               data-testid="se-slot-label"
             >
-              {{ x.code }}
+              {{ formatSlotLabel(x.code) }}
             </text>
             <g
               v-if="x.slot_id === selectedSlotId && editor.scene.status === 'DRAFT'"
@@ -983,8 +1072,36 @@
           >
             美化底图
           </button>
-          <button type="button" data-testid="se-zoom-in" aria-label="放大" @click="zoomBy(1.25)">＋</button>
-          <button type="button" data-testid="se-zoom-out" aria-label="缩小" @click="zoomBy(0.8)">－</button>
+          <button
+            type="button"
+            :class="{ active: panZoomUnlocked }"
+            :aria-pressed="panZoomUnlocked"
+            data-testid="se-move-toggle"
+            :title="panZoomUnlocked ? '点击固定画布视窗（禁止拖动与缩放）' : '当前画布固定，点击后可拖动平移和缩放'"
+            @click="panZoomUnlocked = !panZoomUnlocked"
+          >
+            {{ panZoomUnlocked ? '移动中' : '移动' }}
+          </button>
+          <button
+            type="button"
+            data-testid="se-zoom-in"
+            aria-label="放大"
+            :disabled="!panZoomUnlocked"
+            :title="panZoomUnlocked ? '放大画布' : '请先点击「移动」解锁拖动与缩放'"
+            @click="zoomBy(1.25)"
+          >
+            ＋
+          </button>
+          <button
+            type="button"
+            data-testid="se-zoom-out"
+            aria-label="缩小"
+            :disabled="!panZoomUnlocked"
+            :title="panZoomUnlocked ? '缩小画布' : '请先点击「移动」解锁拖动与缩放'"
+            @click="zoomBy(0.8)"
+          >
+            －
+          </button>
           <button type="button" data-testid="se-zoom-reset" aria-label="全图" @click="zoomReset">全图</button>
           <button
             type="button"
@@ -1872,7 +1989,214 @@ const auth = useAuthStore()
 const monitor = useMonitorStore()
 const remoteTeachOpen = ref(false)
 const showSiteVisualOverlay = ref(false)
+const panZoomUnlocked = ref(false)
 const linkedVehicleId = ref('R002')
+const selectedPointIds = ref<string[]>([])
+
+function formatSlotLabel(code: string): string {
+  const stripped = code.replace(/^[A-Za-z]+-/, '')
+  return stripped || code
+}
+
+const inspectionPointsCount = computed(
+  () => editor.value?.scene.points.filter((p) => p.kind === 'INSPECTION').length ?? 0,
+)
+const allInspectionSelected = computed(() => {
+  const insp = editor.value?.scene.points.filter((p) => p.kind === 'INSPECTION') ?? []
+  return insp.length > 0 && insp.every((p) => selectedPointIds.value.includes(p.point_id))
+})
+
+function togglePointMultiSelect(pointId: string): void {
+  if (selectedPointIds.value.includes(pointId)) {
+    selectedPointIds.value = selectedPointIds.value.filter((id) => id !== pointId)
+  } else {
+    selectedPointIds.value = [...selectedPointIds.value, pointId]
+  }
+}
+
+function toggleSelectAllInspectionPoints(): void {
+  const insp = editor.value?.scene.points.filter((p) => p.kind === 'INSPECTION') ?? []
+  if (!insp.length) {
+    selectedPointIds.value = []
+    return
+  }
+  const inspIds = new Set(insp.map((p) => p.point_id))
+  if (allInspectionSelected.value) {
+    selectedPointIds.value = selectedPointIds.value.filter((id) => !inspIds.has(id))
+  } else {
+    const merged = new Set(selectedPointIds.value)
+    for (const id of inspIds) merged.add(id)
+    selectedPointIds.value = Array.from(merged)
+  }
+}
+
+function deletePointsAndCleanRoutes(ids: Set<string>, label: string): void {
+  if (!editor.value || ids.size === 0) return
+  if (editor.value.scene.status !== 'DRAFT') {
+    error.value = '操作被拒绝：SCENE_NOT_DRAFT: 请先复制为新草稿再删除点位'
+    return
+  }
+  const s = editor.value.scene
+  const deletedCount = s.points.filter((p) => ids.has(p.point_id)).length
+  if (deletedCount === 0) return
+  const nextPoints = s.points.filter((p) => !ids.has(p.point_id))
+  let removedRoutes = 0
+  let updatedRoutes = 0
+  const nextRoutes: SceneState['routes'] = []
+  for (const r of s.routes) {
+    if (!r.point_refs.some((refId) => ids.has(refId))) {
+      nextRoutes.push(r)
+      continue
+    }
+    const keptRefs: string[] = []
+    const keptArrivals: SceneState['routes'][number]['arrivals'] = []
+    for (let i = 0; i < r.point_refs.length; i++) {
+      const refId = r.point_refs[i]
+      if (ids.has(refId)) continue
+      if (keptRefs.length > 0 && keptRefs[keptRefs.length - 1] === refId) continue
+      keptRefs.push(refId)
+      keptArrivals.push(r.arrivals[i] ?? 'STOP')
+    }
+    if (keptRefs.length < 2) {
+      removedRoutes += 1
+      continue
+    }
+    keptArrivals[keptArrivals.length - 1] = 'STOP'
+    updatedRoutes += 1
+    nextRoutes.push({ ...r, point_refs: keptRefs, arrivals: keptArrivals })
+  }
+  if (
+    act(() => {
+      editor.value!.replaceContent({
+        scene_id: s.scene_id,
+        nav_map: s.nav_map,
+        points: nextPoints,
+        parking_slots: s.parking_slots,
+        routes: nextRoutes,
+        corridors: s.corridors,
+      })
+    })
+  ) {
+    selectedPointIds.value = selectedPointIds.value.filter((id) => !ids.has(id))
+    if (selectedId.value && ids.has(selectedId.value)) selectedId.value = null
+    if (selectedRouteId.value && !nextRoutes.some((r) => r.route_id === selectedRouteId.value)) {
+      selectedRouteId.value = null
+    }
+    const routeNote =
+      removedRoutes || updatedRoutes
+        ? `（同步清理 ${removedRoutes} 条不足2点的路线，更新 ${updatedRoutes} 条路线）`
+        : ''
+    error.value = `已${label} ${deletedCount} 个点位${routeNote}，单步可撤销`
+    trackUiClick('EDITOR_BULK_DELETE_POINTS', { target: `${label}:${deletedCount}` })
+  }
+}
+
+function deleteSelectedPoints(): void {
+  if (!selectedPointIds.value.length) return
+  deletePointsAndCleanRoutes(new Set(selectedPointIds.value), '批量删除选中')
+}
+
+function clearAllInspectionPoints(): void {
+  if (!editor.value) return
+  const ids = new Set(
+    editor.value.scene.points.filter((p) => p.kind === 'INSPECTION').map((p) => p.point_id),
+  )
+  if (!ids.size) return
+  deletePointsAndCleanRoutes(ids, '一键清空全部巡检')
+}
+
+function stripSlotPrefixes(): void {
+  if (!editor.value) return
+  if (editor.value.scene.status !== 'DRAFT') {
+    error.value = '操作被拒绝：SCENE_NOT_DRAFT: 请先复制为新草稿再修改车位编号'
+    return
+  }
+  const s = editor.value.scene
+  const renameMap = new Map<string, string>()
+  const used = new Set<string>()
+  const nextSlots = s.parking_slots.map((slot) => {
+    const clean = formatSlotLabel(slot.code)
+    if (clean !== slot.code && !used.has(clean)) {
+      renameMap.set(slot.code, clean)
+      used.add(clean)
+      return { ...slot, code: clean }
+    }
+    used.add(slot.code)
+    return slot
+  })
+  if (renameMap.size === 0) {
+    error.value = '当前所有车位编号均已无字母前缀，无需转换'
+    return
+  }
+  const nextPoints = s.points.map((p) =>
+    p.parking_slot_code && renameMap.has(p.parking_slot_code)
+      ? { ...p, parking_slot_code: renameMap.get(p.parking_slot_code)! }
+      : p,
+  )
+  if (
+    act(() => {
+      editor.value!.replaceContent({
+        scene_id: s.scene_id,
+        nav_map: s.nav_map,
+        points: nextPoints,
+        parking_slots: nextSlots,
+        routes: s.routes,
+        corridors: s.corridors,
+      })
+    })
+  ) {
+    error.value = `已将 ${renameMap.size} 个车位编号去除前缀仅保留数字，单步可撤销`
+  }
+}
+
+function clearAllSlots(): void {
+  if (!editor.value) return
+  if (editor.value.scene.status !== 'DRAFT') {
+    error.value = '操作被拒绝：SCENE_NOT_DRAFT: 请先复制为新草稿再清空车位'
+    return
+  }
+  const s = editor.value.scene
+  if (!s.parking_slots.length) return
+  const count = s.parking_slots.length
+  const nextPoints = s.points.map((p) => (p.parking_slot_code ? { ...p, parking_slot_code: null } : p))
+  if (
+    act(() => {
+      editor.value!.replaceContent({
+        scene_id: s.scene_id,
+        nav_map: s.nav_map,
+        points: nextPoints,
+        parking_slots: [],
+        routes: s.routes,
+        corridors: s.corridors,
+      })
+    })
+  ) {
+    selectedSlotId.value = null
+    error.value = `已清空全部 ${count} 个车位，单步可撤销`
+  }
+}
+
+async function autoRegisterMapChecksum(): Promise<void> {
+  if (!editor.value || !sceneId.value) return
+  if (editor.value.scene.status !== 'DRAFT') {
+    error.value = '操作被拒绝：SCENE_NOT_DRAFT: 仅草稿可登记导航地图校验和'
+    return
+  }
+  if (editor.value.dirty) {
+    await save()
+    if (editor.value.dirty) return
+  }
+  const digestHex = editor.value.scene.nav_map.image_sha256?.trim()
+  if (!digestHex) {
+    error.value = '当前导航底图缺少 SHA256 摘要，请手工输入车端 map_checksum'
+    return
+  }
+  checksumInput.value = digestHex
+  await saveChecksum()
+  if (!error.value) {
+    error.value = `已登记导航地图校验和 (${digestHex.slice(0, 12)}…)，现在可以点击发布`
+  }
+}
 const sceneQ = ref('')
 const sceneStatus = ref<'DRAFT' | 'PUBLISHED' | 'ARCHIVED' | ''>('')
 const scenePage = ref(1)
@@ -2677,10 +3001,12 @@ function startPan(e: PointerEvent): void {
     drawSlot.value = { p0: at, p1: at }
     return
   }
+  if (!panZoomUnlocked.value) return
   const at = svgXY(e)
   pan = { x: at.x, y: at.y, moved: false }
 }
 function zoomBy(factor: number, at?: Point): void {
+  if (!panZoomUnlocked.value) return
   const anchor = at ?? { x: vp.width / 2, y: vp.height / 2 }
   const world = adapter.screenToWorld(anchor)
   adapter.setZoom(adapter.getZoom() * factor)
@@ -2693,6 +3019,7 @@ function zoomReset(): void {
   triggerRef(editor)
 }
 function onWheel(e: WheelEvent): void {
+  if (!panZoomUnlocked.value) return
   zoomBy(e.deltaY < 0 ? 1.2 : 1 / 1.2, svgXY(e))
 }
 async function setBase(kind: 'OPERATIONAL' | 'RAW' | 'NAV'): Promise<void> {
@@ -3316,6 +3643,7 @@ function applyServer(s: ServerScene): void {
   checksumInput.value = s.nav_map.map_checksum ?? checksumInput.value
   // W1: a fresh server snapshot never keeps stale local selections
   selectedId.value = null
+  selectedPointIds.value = []
   selectedSlotId.value = null
   selectedCorridorId.value = null
   selectedRouteId.value = null
@@ -3376,7 +3704,7 @@ function addSlotAtSelected(): void {
 
 const parkingRowOpen = ref(false)
 const rowSpec = reactive({
-  prefix: 'A-',
+  prefix: '',
   startIndex: 1,
   count: 4,
   startX: 2.0,
@@ -3448,8 +3776,8 @@ function importR002RegisteredSlots(): void {
     error.value = '操作被拒绝：SCENE_NOT_DRAFT: 请先点击「复制为新草稿」再导入车位'
     return
   }
-  const existingCodes = new Set(editor.value.scene.parking_slots.map((s) => s.code))
-  const toImport = R002_REGISTERED_52_SLOTS.filter((s) => !existingCodes.has(s.code)).map((s) => ({
+  const existingCodes = new Set(editor.value.scene.parking_slots.map((s) => formatSlotLabel(s.code)))
+  const toImport = R002_REGISTERED_52_SLOTS.filter((s) => !existingCodes.has(formatSlotLabel(s.code))).map((s) => ({
     slot_id: newSceneId(),
     code: s.code,
     polygon: s.polygon.map((v) => ({ x: v.x, y: v.y })),
@@ -3457,7 +3785,7 @@ function importR002RegisteredSlots(): void {
     enabled: s.enabled,
   }))
   if (!toImport.length) {
-    error.value = 'R002 标准 52 车位 (A-01~A-52) 已全部存在于当前草稿中'
+    error.value = 'R002 标准 52 车位 (01~52) 已全部存在于当前草稿中'
     return
   }
   if (
@@ -3469,7 +3797,7 @@ function importR002RegisteredSlots(): void {
       }
     })
   ) {
-    error.value = `已一键导入 ${toImport.length} 个 R002 已配准车位 (A-01~A-52)，单步可撤销`
+    error.value = `已一键导入 ${toImport.length} 个 R002 已配准车位 (01~52)，单步可撤销`
     trackUiClick('EDITOR_IMPORT_R002_52_SLOTS', { target: String(toImport.length) })
   }
 }
@@ -3498,7 +3826,7 @@ function generatePatrolFromSlots(): void {
           pointIds.push(existing.point_id)
           continue
         }
-        const registered = r002SlotByCode.get(slot.code)
+        const registered = r002SlotByCode.get(slot.code) ?? r002SlotByCode.get(formatSlotLabel(slot.code))
         const pose = registered
           ? makePose(registered.front_x, registered.front_y, registered.front_yaw)
           : makePose(
@@ -4160,6 +4488,48 @@ input:focus-visible {
   background: var(--yd-primary-soft);
   color: var(--yd-primary);
 }
+.se-batch-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.se-mini-btn {
+  padding: 3px 7px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--yd-border-strong);
+  border-radius: var(--yd-radius-sm);
+  background: var(--yd-surface);
+  color: var(--yd-text);
+  cursor: pointer;
+}
+.se-mini-btn.danger {
+  color: #b42323;
+  border-color: #f4b6b6;
+  background: #fff5f5;
+}
+.se-mini-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.se-item-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.se-item-row .se-item {
+  flex: 1;
+  min-width: 0;
+}
+.se-point-check {
+  width: 14px;
+  height: 14px;
+  margin: 0 2px;
+  accent-color: var(--yd-primary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
 .se-item.static {
   cursor: default;
   flex-wrap: wrap;
@@ -4222,7 +4592,17 @@ input:focus-visible {
   position: absolute;
   inset: 0;
   display: block;
+  cursor: default;
+}
+.se-canvas svg.is-move-unlocked {
+  cursor: grab;
+}
+.se-canvas svg.is-drawing {
   cursor: crosshair;
+}
+.se-tools button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 .se-cursor {
   position: absolute;
@@ -4349,6 +4729,11 @@ input:focus-visible {
   color: var(--yd-primary);
   background: var(--yd-primary-soft);
   border-color: var(--yd-primary);
+}
+.se-tools-line button.danger {
+  color: #b42323;
+  border-color: #f4b6b6;
+  background: #fff5f5;
 }
 .se-slot {
   fill: rgba(20, 108, 255, 0.08);

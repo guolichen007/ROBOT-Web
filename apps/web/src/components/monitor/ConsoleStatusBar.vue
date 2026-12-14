@@ -44,7 +44,9 @@ interface Dim {
 }
 
 const SIM_NAMESPACE = /^firebot-sim-[a-z0-9]+(?:-[a-z0-9]+)*$/
-const FUTURE_SKEW_S = 2
+// 放宽浏览器与云端 NTP 常见 2~10s 时钟偏差，避免「时间异常（超前）↔ 实时」每秒闪烁；
+// 超过 30s 的明显异常未来时间戳（如时钟错乱/重放）仍严格标记为时间异常。
+const FUTURE_SKEW_S = 30
 const vehicleSource = computed<'SIM' | 'REAL' | null>(() => {
   const r = robot.value
   if (!r) return null
@@ -65,8 +67,8 @@ const dataQuality = computed<'LIVE' | 'STALE' | 'OFFLINE' | 'UNKNOWN' | 'FUTURE'
   const age = ageSeconds.value
   if (age === null || Number.isNaN(age)) return 'UNKNOWN'
   if (age < -FUTURE_SKEW_S) return 'FUTURE'
-  const stale = robot.value?.integration?.stale_seconds ?? 3
-  const offline = robot.value?.integration?.offline_seconds ?? 10
+  const stale = Math.max(robot.value?.integration?.stale_seconds ?? 8, 8)
+  const offline = Math.max(robot.value?.integration?.offline_seconds ?? 20, 20)
   if (age >= offline) return 'OFFLINE'
   if (age >= stale) return 'STALE'
   return 'LIVE'

@@ -470,4 +470,17 @@ describe('VideoCard bounded auto-reconnect（R2-15）', () => {
     await flushPromises()
     expect(whepPosts()).toBe(1)
   })
+
+  it('手动点击「关闭视频」立即关闭 WebRTC 连接并 DELETE WHEP 会话', async () => {
+    const wrapper = await mountCard(makeStream())
+    await establishLive(wrapper)
+    const closeBtn = wrapper.find('[data-testid="video-disconnect-btn"]')
+    expect(closeBtn.exists()).toBe(true)
+    await closeBtn.trigger('click')
+    await flushPromises()
+    await nextTick()
+    expect(deleteCalls()).toBe(1)
+    expect(wrapper.text()).toContain('视频未连接')
+    expect(wrapper.find('[data-testid="video-disconnect-btn"]').exists()).toBe(false)
+  })
 })

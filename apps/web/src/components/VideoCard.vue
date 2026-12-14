@@ -428,15 +428,26 @@ onUnmounted(() => {
       <div v-if="state === 'LIVE' && stalled" class="video-stalled" data-video-stalled role="status">
         画面中断（{{ STALL_MS / 1000 }}s 无新帧），等待恢复…
       </div>
-      <button
-        v-if="state === 'LIVE'"
-        class="video-fullscreen"
-        type="button"
-        aria-label="全屏"
-        @click="enterFullscreen"
-      >
-        <FullscreenIcon />
-      </button>
+      <div v-if="state === 'LIVE'" class="video-live-actions">
+        <button
+          class="video-close-btn"
+          type="button"
+          aria-label="关闭视频"
+          title="手动关闭视频连接并释放带宽"
+          data-testid="video-disconnect-btn"
+          @click.stop="disconnect"
+        >
+          关闭视频
+        </button>
+        <button
+          class="video-fullscreen"
+          type="button"
+          aria-label="全屏"
+          @click="enterFullscreen"
+        >
+          <FullscreenIcon />
+        </button>
+      </div>
       <div
         v-if="state !== 'LIVE'"
         class="video-placeholder"
@@ -451,7 +462,50 @@ onUnmounted(() => {
         <t-button v-if="canPlay && state !== 'CONNECTING'" size="small" variant="outline" @click="connect"
           >连接视频</t-button
         >
+        <t-button
+          v-if="state === 'CONNECTING'"
+          size="small"
+          variant="outline"
+          data-testid="video-cancel-connect-btn"
+          @click="disconnect"
+          >取消连接</t-button
+        >
       </div>
     </div>
   </article>
 </template>
+
+<style scoped>
+.video-live-actions {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.video-live-actions .video-fullscreen {
+  position: static;
+}
+
+.video-close-btn {
+  border: 1px solid rgb(248 113 113 / 55%);
+  background: rgb(15 23 42 / 78%);
+  color: #fecaca;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+  line-height: 1.2;
+  backdrop-filter: blur(4px);
+}
+
+.video-close-btn:hover {
+  background: #dc2626;
+  border-color: #ef4444;
+  color: #ffffff;
+}
+</style>

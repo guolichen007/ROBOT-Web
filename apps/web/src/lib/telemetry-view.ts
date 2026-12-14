@@ -106,8 +106,8 @@ export interface TelemetryGroupSelection {
   smoke: TelemetrySensorSelection
 }
 
-/** 允许的时钟前倾（ms）：超过视为时钟异常而非未来新鲜 */
-const MAX_FUTURE_CLOCK_SKEW_MS = 5_000
+/** 允许的时钟前倾（ms）：放宽常见浏览器与云端 NTP 偏差，超过 30s 视为时钟异常而非未来新鲜 */
+const MAX_FUTURE_CLOCK_SKEW_MS = 30_000
 
 export function viewFreshness(
   view: TelemetryView | null | undefined,

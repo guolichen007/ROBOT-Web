@@ -467,7 +467,16 @@ function svgPoint(event: { clientX: number; clientY: number }): UV | null {
   const p = new DOMPoint(event.clientX, event.clientY).matrixTransform(ctm.inverse())
   return { u: p.x, v: p.y }
 }
+const panZoomUnlocked = ref(false)
+function togglePanZoomLock(): void {
+  panZoomUnlocked.value = !panZoomUnlocked.value
+}
+function formatSlotLabel(code: string): string {
+  return code.replace(/^[A-Za-z]+-/, '')
+}
+
 function zoom(factor: number, at?: UV): void {
+  if (!panZoomUnlocked.value) return
   const centre = at ?? { u: vb.value.x + vb.value.w / 2, v: vb.value.y + vb.value.h / 2 }
   cam.value = zoomAt(vb.value, factor, centre, {
     minW: 40,
@@ -494,12 +503,14 @@ function toggleFollow(): void {
   }
 }
 function onWheel(event: WheelEvent): void {
+  if (!panZoomUnlocked.value) return
   const at = svgPoint(event)
   if (!at) return
   event.preventDefault()
   zoom(event.deltaY < 0 ? 1.2 : 1 / 1.2, at)
 }
 function pointerDown(event: PointerEvent): void {
+  if (!panZoomUnlocked.value) return
   if (event.target instanceof Element && event.target.closest('button, [role="button"]')) return
   const at = svgPoint(event)
   if (!at) return
@@ -831,7 +842,7 @@ defineExpose({
   <div
     ref="frame"
     class="map-canvas operations-map scene-map"
-    :class="{ 'has-site-visual': siteVisualState === 'VISIBLE' }"
+    :class="{ 'has-site-visual': siteVisualState === 'VISIBLE', 'pan-zoom-locked': !panZoomUnlocked }"
     data-testid="scene-map"
     :data-scene-id="scene.scene_id"
     :data-layer="activeLayer?.kind || 'NONE'"
@@ -916,7 +927,7 @@ defineExpose({
             text-anchor="middle"
             class="slot-label"
           >
-            {{ item.slot.code }}
+            {{ formatSlotLabel(item.slot.code) }}
           </text>
         </g>
       </g>
@@ -1092,8 +1103,35 @@ defineExpose({
       >
         原始
       </button>
-      <button type="button" aria-label="放大" @click.stop="zoom(1.25)"><ZoomInIcon /></button>
-      <button type="button" aria-label="缩小" @click.stop="zoom(0.8)"><ZoomOutIcon /></button>
+      <button
+        type="button"
+        class="layer-btn"
+        :class="{ active: panZoomUnlocked }"
+        :aria-pressed="panZoomUnlocked"
+        data-testid="scene-move-toggle"
+        :title="panZoomUnlocked ? '点击固定视窗（禁止拖动与缩放）' : '当前视窗固定，点击后可拖动平移和缩放'"
+        @click.stop="togglePanZoomLock"
+      >
+        {{ panZoomUnlocked ? '移动中' : '移动' }}
+      </button>
+      <button
+        type="button"
+        aria-label="放大"
+        :disabled="!panZoomUnlocked"
+        :title="panZoomUnlocked ? '放大地图' : '请先点击「移动」解锁拖动与缩放'"
+        @click.stop="zoom(1.25)"
+      >
+        <ZoomInIcon />
+      </button>
+      <button
+        type="button"
+        aria-label="缩小"
+        :disabled="!panZoomUnlocked"
+        :title="panZoomUnlocked ? '缩小地图' : '请先点击「移动」解锁拖动与缩放'"
+        @click.stop="zoom(0.8)"
+      >
+        <ZoomOutIcon />
+      </button>
       <button type="button" class="layer-btn" aria-label="默认视窗" @click.stop="resetDefault">默认</button>
       <button type="button" aria-label="全图" @click.stop="full"><FullscreenIcon /></button>
       <button
@@ -1198,6 +1236,9 @@ defineExpose({
   background: #e9eef4;
   touch-action: none;
   cursor: grab;
+}
+.scene-map.pan-zoom-locked {
+  cursor: default;
 }
 .scene-map.has-site-visual {
   background: #f4f7fa;
