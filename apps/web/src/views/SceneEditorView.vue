@@ -94,12 +94,12 @@
         <button
           v-if="auth.can('map.publish')"
           type="button"
-          :disabled="!editor || !sceneId || busy || editor.scene.status !== 'DRAFT' || editor.dirty"
-          :title="editor?.dirty ? '请先保存草稿' : '原子发布：校验、计算摘要并冻结为不可变资产'"
+          :disabled="!editor || !sceneId || busy || saving || editor.scene.status !== 'DRAFT'"
+          title="自动补齐默认返航点（如缺失）、保存草稿、登记校验和、发布版本并绑定至首页"
           data-testid="se-publish"
-          @click="publish"
+          @click="publishToHome"
         >
-          发布
+          {{ busy || saving ? '发布中…' : '发布' }}
         </button>
         <button
           type="button"
@@ -202,7 +202,18 @@
           </small>
         </div>
         <button
-          v-if="editor.scene.status === 'DRAFT' && editor.dirty && sceneId"
+          v-if="editor.scene.status === 'DRAFT' && sceneId && auth.can('map.publish')"
+          type="button"
+          class="wf-action primary"
+          :disabled="busy || saving"
+          data-testid="se-wf-publish"
+          title="自动补齐默认返航点（如缺失）、保存草稿、登记底图校验和、发布版本并立即绑定到首页车辆"
+          @click="publishToHome"
+        >
+          {{ busy || saving ? '发布中…' : '一键发布到首页' }}
+        </button>
+        <button
+          v-else-if="editor.scene.status === 'DRAFT' && editor.dirty && sceneId"
           type="button"
           class="wf-action primary"
           :disabled="saving"
@@ -221,16 +232,6 @@
           @click="autoRegisterMapChecksum"
         >
           一键登记校验和
-        </button>
-        <button
-          v-else-if="editor.scene.status === 'DRAFT' && sceneId && auth.can('map.publish')"
-          type="button"
-          class="wf-action primary"
-          :disabled="busy"
-          data-testid="se-wf-publish"
-          @click="publish"
-        >
-          发布版本
         </button>
         <button
           v-else-if="sceneId"
@@ -837,7 +838,17 @@
         </div>
         <div class="se-group" data-testid="se-console">
           <div class="se-group-head"><span>首页显示（不是加载/授权）</span></div>
-          <input v-model="consoleVehicle" data-testid="se-console-vehicle" placeholder="vehicle_id" />
+          <input
+            v-model="consoleVehicle"
+            list="se-vehicle-options"
+            data-testid="se-console-vehicle"
+            placeholder="vehicle_id（如 firebot-vehicle-02）"
+          />
+          <datalist id="se-vehicle-options">
+            <option v-for="r in monitor.snapshot.robots" :key="r.vehicle_id" :value="r.vehicle_id">
+              {{ r.name || r.vehicle_id }}
+            </option>
+          </datalist>
           <button
             type="button"
             :disabled="!sceneId || busy || !consoleVehicle.trim()"
@@ -1101,6 +1112,15 @@
             @click="zoomBy(0.8)"
           >
             －
+          </button>
+          <button
+            type="button"
+            data-testid="se-zoom-fit"
+            aria-label="默认视窗"
+            title="适应当前车位与场地的默认合适尺寸"
+            @click="fitBusinessBounds"
+          >
+            默认视窗
           </button>
           <button type="button" data-testid="se-zoom-reset" aria-label="全图" @click="zoomReset">全图</button>
           <button
@@ -1990,7 +2010,7 @@ const monitor = useMonitorStore()
 const remoteTeachOpen = ref(false)
 const showSiteVisualOverlay = ref(false)
 const panZoomUnlocked = ref(false)
-const linkedVehicleId = ref('R002')
+const linkedVehicleId = ref('firebot-vehicle-02')
 const selectedPointIds = ref<string[]>([])
 
 function formatSlotLabel(code: string): string {
@@ -2224,7 +2244,7 @@ watch([sceneQ, sceneStatus, scenePage], () => {
 })
 const digest = ref<string | null>(null)
 const teachVehicle = ref('')
-const consoleVehicle = ref('R002')
+const consoleVehicle = ref('firebot-vehicle-02')
 const teachCheck = ref<TeachEligibility | null>(null)
 const folded = reactive<Record<string, boolean>>({})
 /** B1：点位编号搜索（对象列表查询） */
@@ -3018,6 +3038,58 @@ function zoomReset(): void {
   adapter.reset()
   triggerRef(editor)
 }
+let pendingFitBusiness = false
+function fitBusinessBounds(): void {
+  if (!editor.value || !grid.value) {
+    adapter.reset()
+    triggerRef(editor)
+    return
+  }
+  const pts: XY[] = []
+  for (const s of editor.value.scene.parking_slots) {
+    for (const v of s.polygon) {
+      if (Number.isFinite(v.x) && Number.isFinite(v.y)) pts.push(v)
+    }
+  }
+  for (const p of editor.value.scene.points) {
+    if (Number.isFinite(p.pose.x) && Number.isFinite(p.pose.y)) pts.push(p.pose)
+  }
+  if (!pts.length) {
+    adapter.reset()
+    triggerRef(editor)
+    return
+  }
+  adapter.reset()
+  let minX = Infinity
+  let maxX = -Infinity
+  let minY = Infinity
+  let maxY = -Infinity
+  for (const p of pts) {
+    if (p.x < minX) minX = p.x
+    if (p.x > maxX) maxX = p.x
+    if (p.y < minY) minY = p.y
+    if (p.y > maxY) maxY = p.y
+  }
+  const padM = 9
+  const corners = [
+    { x: minX - padM, y: minY - padM },
+    { x: maxX + padM, y: minY - padM },
+    { x: maxX + padM, y: maxY + padM },
+    { x: minX - padM, y: maxY + padM },
+  ].map((w) => adapter.worldToScreen(w))
+  const sMinX = Math.min(...corners.map((c) => c.x))
+  const sMaxX = Math.max(...corners.map((c) => c.x))
+  const sMinY = Math.min(...corners.map((c) => c.y))
+  const sMaxY = Math.max(...corners.map((c) => c.y))
+  const boxW = Math.max(1, sMaxX - sMinX)
+  const boxH = Math.max(1, sMaxY - sMinY)
+  const zoomCandidate = Math.min((vp.width * 0.94) / boxW, (vp.height * 0.92) / boxH)
+  if (Number.isFinite(zoomCandidate) && zoomCandidate > 0) {
+    adapter.setZoom(Math.min(6, Math.max(0.5, zoomCandidate)))
+  }
+  adapter.centerOn({ x: (minX + maxX) / 2, y: (minY + maxY) / 2 })
+  triggerRef(editor)
+}
 function onWheel(e: WheelEvent): void {
   if (!panZoomUnlocked.value) return
   zoomBy(e.deltaY < 0 ? 1.2 : 1 / 1.2, svgXY(e))
@@ -3588,6 +3660,8 @@ async function openServerScene(id: string, localImage?: File): Promise<void> {
   showSiteVisualOverlay.value = s.nav_map.width_px === 3228 && s.nav_map.height_px === 2912
   sceneId.value = s.scene_id
   selectedId.value = null
+  pendingFitBusiness = true
+  fitBusinessBounds()
   applyRouteQueryIntent()
   void refreshChecks()
   // 本地未保存备份：仅当备份基于当前服务器 revision 且地图身份一致时才提供恢复
@@ -3666,8 +3740,86 @@ async function guarded(label: string, fn: () => Promise<ServerScene>): Promise<v
     triggerRef(editor)
   }
 }
-function publish(): Promise<void> {
-  return guarded('发布', () => publishScene(sceneId.value!, serverRevision.value))
+async function publishToHome(): Promise<void> {
+  if (!editor.value || !sceneId.value) return
+  if (editor.value.scene.status !== 'DRAFT') {
+    await bindConsole()
+    return
+  }
+  let addedDefaultHome = false
+  const homeCount = editor.value.scene.points.filter((p) => p.kind === 'RETURN_HOME').length
+  if (homeCount === 0) {
+    const firstRegistered = R002_REGISTERED_52_SLOTS[0]
+    let homePose = firstRegistered
+      ? makePose(round(firstRegistered.front_x), round(firstRegistered.front_y), round(firstRegistered.front_yaw))
+      : makePose(0, 0, 0)
+    if (grid.value && !grid.value.contains({ x: homePose.x, y: homePose.y })) {
+      const center = grid.value.pixelToWorld(grid.value.widthPx / 2, grid.value.heightPx / 2)
+      homePose = makePose(round(center.x), round(center.y), 0)
+    }
+    const ok = act(() => {
+      editor.value!.addPoint({
+        kind: 'RETURN_HOME',
+        code: nextFreePointCode('RETURN_HOME'),
+        pose: homePose,
+        taught_from: 'MAP_CLICK',
+      })
+    })
+    if (!ok) return
+    addedDefaultHome = true
+  } else if (homeCount > 1) {
+    error.value = '发布被拒绝：当前存在多个返航点（RETURN_HOME），请仅保留 1 个返航点后再发布'
+    return
+  }
+  if (editor.value.dirty) {
+    await save()
+    if (editor.value.dirty) return
+  }
+  if (!editor.value.scene.nav_map.map_checksum) {
+    const digestHex = editor.value.scene.nav_map.image_sha256?.trim()
+    if (!digestHex) {
+      error.value = '发布被拒绝：当前底图缺少 SHA256 摘要，请先在左侧手工登记导航地图校验和'
+      return
+    }
+    checksumInput.value = digestHex
+    await saveChecksum()
+    if (!editor.value.scene.nav_map.map_checksum) return
+  }
+  busy.value = true
+  try {
+    const published = await publishScene(sceneId.value, serverRevision.value)
+    applyServer(published)
+    const targetVehicle =
+      consoleVehicle.value.trim() ||
+      monitor.robot?.vehicle_id ||
+      monitor.snapshot.robots.find((r) => r.vehicle_id === 'firebot-vehicle-02')?.vehicle_id ||
+      monitor.snapshot.robots[0]?.vehicle_id ||
+      'firebot-vehicle-02'
+    consoleVehicle.value = targetVehicle
+    let bindNote = ''
+    try {
+      const v = await bindConsoleScene(sceneId.value, targetVehicle)
+      const label: Record<string, string> = {
+        LOADED: '车端已加载确认',
+        BOUND_PUBLISHED: '已发布 · 已设为首页展示',
+        BOUND_DRAFT_PREVIEW: '草稿预览',
+        BOUND_ARCHIVED: '已归档',
+        NONE: '未绑定',
+      }
+      consoleState.value = `${v.vehicle_id} 首页：${label[v.mode] ?? v.mode} · 地图身份 ${v.map_identity.state}`
+      bindNote = `并已绑定至 ${v.vehicle_id} 首页展示`
+    } catch (bindErr) {
+      bindNote = `（版本已发布，自动绑定 ${targetVehicle} 失败：${apiErrorText(bindErr)}，可在左侧“首页显示”手动绑定）`
+    }
+    const homeNote = addedDefaultHome ? '（已自动补齐默认返航点 HOME-01）' : ''
+    error.value = `已发布版本${homeNote}${bindNote}，点击右上角「前往监控执行 →」即可查看首页效果`
+    trackUiClick('EDITOR_PUBLISH_TO_HOME', { target: targetVehicle })
+  } catch (err) {
+    error.value = `发布被拒绝：${apiErrorText(err)}`
+  } finally {
+    busy.value = false
+    triggerRef(editor)
+  }
 }
 function saveChecksum(): Promise<void> {
   return guarded('登记校验和', () =>
@@ -3797,6 +3949,7 @@ function importR002RegisteredSlots(): void {
       }
     })
   ) {
+    fitBusinessBounds()
     error.value = `已一键导入 ${toImport.length} 个 R002 已配准车位 (01~52)，单步可撤销`
     trackUiClick('EDITOR_IMPORT_R002_52_SLOTS', { target: String(toImport.length) })
   }
@@ -3890,6 +4043,24 @@ const liveRobotMarker = computed(() => {
   const rotDeg = (Math.atan2(ahead.y - p.y, ahead.x - p.x) * 180) / Math.PI + 90
   return { sx: p.x, sy: p.y, rotDeg, vehicleId: r.vehicle_id }
 })
+
+watch(
+  () => monitor.snapshot.robots,
+  (robots) => {
+    if (!robots.length) return
+    const preferred =
+      monitor.robot?.vehicle_id ??
+      robots.find((r) => r.vehicle_id === 'firebot-vehicle-02')?.vehicle_id ??
+      robots[0].vehicle_id
+    if (!robots.some((r) => r.vehicle_id === consoleVehicle.value)) {
+      consoleVehicle.value = preferred
+    }
+    if (!robots.some((r) => r.vehicle_id === linkedVehicleId.value)) {
+      linkedVehicleId.value = preferred
+    }
+  },
+  { immediate: true },
+)
 
 watch(linkedVehicleId, (next) => {
   const trimmed = next.trim()
@@ -4126,7 +4297,11 @@ onMounted(() => {
     if (pendingFocusSlotId && editor.value) {
       const target = editor.value.scene.parking_slots.find((s) => s.slot_id === pendingFocusSlotId)
       pendingFocusSlotId = null
+      pendingFitBusiness = false
       if (target) focusSlotInViewport(target)
+    } else if (pendingFitBusiness && editor.value) {
+      pendingFitBusiness = false
+      fitBusinessBounds()
     }
     triggerRef(editor)
   })

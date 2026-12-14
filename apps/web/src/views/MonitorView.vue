@@ -277,7 +277,7 @@ const layers = reactive({ route: true, coverage: true, semantic: false, points: 
 // W points, HOME, routes, slot labels, and SITE_VISUAL default OFF (toggleable in compact layer menu).
 const sceneLayers = reactive({
   slots: true,
-  slotLabels: false,
+  slotLabels: true,
   points: false,
   route: false,
   siteVisual: true,

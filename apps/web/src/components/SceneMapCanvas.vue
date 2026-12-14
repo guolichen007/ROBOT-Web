@@ -227,9 +227,9 @@ const defaultView = (): ViewBox => {
   const geom = collectSceneBusinessGeometry(scene.value)
   const effectiveGeom = geom.length ? geom : slots.value.flatMap((s) => s.polygon)
   if (!effectiveGeom.length) return grid.value.full()
-  const b = grid.value.boundsView(effectiveGeom)
-  // Head-room so top status chips never cover business geometry
-  return { x: b.x, y: b.y - b.h * 0.12, w: b.w, h: b.h * 1.24 }
+  const b = grid.value.boundsView(effectiveGeom, 7)
+  // Compact fit around the parking lot & site boundaries (like Fig. 2) with light top chip headroom
+  return { x: b.x, y: b.y - b.h * 0.06, w: b.w, h: b.h * 1.1 }
 }
 
 // ---------------------------------------------------------------- vehicle pose

@@ -741,9 +741,55 @@ do_rollback() {
   echo "ROLLBACK=PASS runtime=$kind sha=$prev"
 }
 
+do_prune_old() {
+  # 新版验证通过后自动清理旧版本 release 工作树、旧部署记录、旧 staging 与无用镜像/构建缓存，
+  # 仅保留当前生效的 current SHA，防止历史测试文件持续堆积占用磁盘与内存。
+  local current_sha_val releases_parent repo_dir staging_dir d base
+  current_sha_val="$(current_sha)"
+  if [ -z "$current_sha_val" ] || [ "$current_sha_val" = "UNKNOWN" ]; then
+    echo 'PRUNE_OLD=SKIP（未找到有效 current SHA）' >&2
+    return 1
+  fi
+  if [ -n "$RELEASE_ROOT" ]; then
+    releases_parent="$(dirname "$RELEASE_ROOT")"
+    repo_dir="$(dirname "$releases_parent")/repo"
+    staging_dir="$(dirname "$releases_parent")/staging"
+    if [ -d "$releases_parent" ]; then
+      for d in "$releases_parent"/*; do
+        [ -d "$d" ] || continue
+        base="$(basename "$d")"
+        [ "$base" = "$current_sha_val" ] && continue
+        echo "  清理旧 release 工作树：$base"
+        git -C "$repo_dir" worktree remove --force "$d" 2>/dev/null || rm -rf "$d"
+      done
+      [ -d "$repo_dir" ] && git -C "$repo_dir" worktree prune 2>/dev/null || true
+    fi
+    if [ -d "$staging_dir" ]; then
+      find "$staging_dir" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true
+    fi
+  fi
+  if [ -d "$DEPLOY_ROOT" ]; then
+    for d in "$DEPLOY_ROOT"/2026*; do
+      [ -d "$d" ] || continue
+      base="$(basename "$d")"
+      case "$base" in
+        *"$current_sha_val"*) ;;
+        *)
+          echo "  清理旧部署目录：$base"
+          rm -rf "$d"
+          ;;
+      esac
+    done
+  fi
+  "${DOCKER[@]}" image prune -a -f >/dev/null 2>&1 || true
+  "${DOCKER[@]}" builder prune -a -f >/dev/null 2>&1 || true
+  "${DOCKER[@]}" network prune -f >/dev/null 2>&1 || true
+  echo "PRUNE_OLD=PASS kept=$current_sha_val"
+}
+
 if [[ "${BASH_SOURCE[0]}" = "$0" ]]; then
 case "${1:-}" in
-  status|verify|rollback|refresh-ros-compat|bootstrap|backup-verify) ;; # Do not guess rollout from the DB for recovery/maintenance/fresh.
+  status|verify|rollback|refresh-ros-compat|bootstrap|backup-verify|prune-old) ;; # Do not guess rollout from the DB for recovery/maintenance/fresh.
   *) init_deploy_context ;;
 esac
 case "${1:-}" in
@@ -765,10 +811,11 @@ case "${1:-}" in
   control-plane) deploy_scope "control-plane" "${CONTROL_PLANE[@]}" ;;
   all-app) deploy_scope "all-app" "${APP_ALL[@]}" ;;
   verify) do_verify ;;
+  prune-old) do_prune_old ;;
   refresh-ros-compat) do_refresh_ros_compat ;;
   rollback) do_rollback ;;
   *)
-    echo "用法: TARGET_SHA=<40SHA> $0 status|preflight|bootstrap|migrate|backup|backup-verify|api|worker|web|web-release|control-plane|all-app|verify|rollback|refresh-ros-compat" >&2
+    echo "用法: TARGET_SHA=<40SHA> $0 status|preflight|bootstrap|migrate|backup|backup-verify|api|worker|web|web-release|control-plane|all-app|verify|prune-old|rollback|refresh-ros-compat" >&2
     exit 1
     ;;
 esac
