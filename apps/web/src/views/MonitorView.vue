@@ -44,6 +44,7 @@ import OperationsCommandDock from '@/components/monitor/OperationsCommandDock.vu
 import ConsoleStatusBar from '@/components/monitor/ConsoleStatusBar.vue'
 import OperatorWorkstation from '@/components/monitor/OperatorWorkstation.vue'
 import { useWorkspaceMode } from '@/composables/useWorkspaceMode'
+import { confirmDangerousAction } from '@/composables/useDangerousAction'
 import { useOperationReadiness } from '@/composables/useOperationReadiness'
 import { useAgentCommands } from '@/composables/useAgentCommands'
 import ManualControl from '@/components/ManualControl.vue'
@@ -1225,6 +1226,48 @@ watch(
     }
   },
 )
+const canManageCloudLink = computed(() => auth.can('settings.manage'))
+const cloudLinkEnabled = computed(() => monitor.cloudLink.enabled !== false)
+const onlineRobotCount = computed(
+  () => monitor.snapshot.robots.filter((r) => r.online_state === 'ONLINE').length,
+)
+
+async function onAdminToggleCloudLink(): Promise<void> {
+  if (!canManageCloudLink.value || monitor.cloudLinkBusy) return
+  const nextEnabled = !cloudLinkEnabled.value
+  const outcome = await confirmDangerousAction({
+    action: nextEnabled ? 'CLOUD_LINK_ENABLE' : 'CLOUD_LINK_DISABLE',
+    title: nextEnabled ? '确认开启云端全部连接并重新连接' : '高危确认：关闭云端全部接收与控制',
+    riskLevel: nextEnabled ? 'DANGEROUS' : 'CRITICAL',
+    label: nextEnabled ? '打开云端全部连接' : '关闭云端全部连接',
+    targetName: '全站云端链路 (MQTT / 下行控制 / 视频)',
+    robotId: robot.value?.vehicle_id,
+    category: 'SAFETY',
+    consequences: nextEnabled
+      ? [
+          '将立即恢复云端 MQTT 遥测/状态接收，并重新建立车辆在线同步与视频拉流。',
+          '车辆下行控制仍严格受各车安全门禁与能力声明保护。',
+        ]
+      : [
+          '将立即停止云端所有车辆的 MQTT 数据接收，并阻断全部下行控制指令。',
+          '将立即撤销所有活跃手动遥控租约并暂停视频流拉取，便于车端现场调试。',
+        ],
+    confirmText: nextEnabled ? '确认打开并重连' : '确认关闭云端全部连接',
+    requireSafetyCheck: !nextEnabled,
+    safetyCheckLabel: '我已确认需要全局关闭云端接收与控制以进行车端调整',
+  })
+  if (!outcome.confirmed) return
+  try {
+    await monitor.toggleCloudLink(
+      nextEnabled,
+      nextEnabled ? '管理员在控制台恢复云端连接' : '管理员在控制台一键关闭云端全部接收与控制',
+    )
+    toast(nextEnabled ? '云端接收与连接已开启，正在自动重连车辆与视频' : '已关闭云端全部接收与控制，车端可安全调整')
+  } catch (reason) {
+    toast(friendlyError(reason))
+  }
+}
+
 onUnmounted(() => {
   clearDevPcdSample()
   coverageStopped = true
@@ -1269,6 +1312,54 @@ onUnmounted(() => {
   />
   <main v-else class="yd-monitor-view console-v21" :class="{ 'is-alarm': Boolean(primaryAlarm) }">
     <header class="console-head">
+      <div class="admin-command-strip" data-testid="admin-control-bar">
+        <div class="admin-strip-left">
+          <span class="admin-strip-badge" :class="{ off: !cloudLinkEnabled }">
+            <i />
+            {{ cloudLinkEnabled ? '云端接收：运行中' : '云端接收：已全部关闭' }}
+          </span>
+          <span class="admin-strip-meta">
+            在线车辆 <b>{{ onlineRobotCount }}</b> / {{ monitor.snapshot.robots.length }} 台
+          </span>
+          <span class="admin-strip-meta">
+            下行门禁：<b :class="{ warn: opsReadiness?.control_frozen !== false }">{{
+              opsReadiness?.control_frozen === false ? '已放行' : '已冻结'
+            }}</b>
+          </span>
+        </div>
+        <div class="admin-strip-actions">
+          <RouterLink v-if="auth.can('map.edit')" to="/maps/editor" class="admin-quick-link">
+            场景编辑
+          </RouterLink>
+          <RouterLink v-if="auth.can('robot.read')" to="/robots" class="admin-quick-link">
+            车队设备
+          </RouterLink>
+          <RouterLink v-if="auth.can('user.manage')" to="/users" class="admin-quick-link">
+            人员权限
+          </RouterLink>
+          <RouterLink v-if="auth.can('audit.read')" to="/audit" class="admin-quick-link">
+            操作审计
+          </RouterLink>
+          <button
+            v-if="canManageCloudLink"
+            type="button"
+            class="admin-cloud-toggle-btn"
+            :class="{ 'is-off': !cloudLinkEnabled }"
+            :disabled="monitor.cloudLinkBusy"
+            data-testid="admin-cloud-link-toggle"
+            data-audit-ignore
+            @click="onAdminToggleCloudLink"
+          >
+            {{
+              monitor.cloudLinkBusy
+                ? '正在切换…'
+                : cloudLinkEnabled
+                  ? '关闭云端全部连接'
+                  : '打开云端并重新连接'
+            }}
+          </button>
+        </div>
+      </div>
       <ConsoleStatusBar
         :readiness="opsReadiness"
         :readiness-authority="opsAuthority"
@@ -1638,11 +1729,15 @@ onUnmounted(() => {
       <div class="console-side">
         <!-- WEB-R1C：右侧仅保留双视频（上 前方监控相机 / 下 红外热成像），纵向、原始比例；
              R1-VIDEO-01：浮窗打开时相同 stream 由浮窗独占，docked 不挂载第二播放器 -->
-        <VideoSurveillancePanel :streams="monitor.activeRobotStreams" :floating-types="floatingStreamTypes" />
+        <VideoSurveillancePanel
+          :streams="monitor.activeRobotStreams"
+          :floating-types="floatingStreamTypes"
+          :cloud-paused="!cloudLinkEnabled"
+        />
       </div>
     </section>
     <VideoFloatingPanel
-      v-if="videoFloatOpen && robot"
+      v-if="videoFloatOpen && robot && cloudLinkEnabled"
       :key="robot.vehicle_id"
       :streams="monitor.activeRobotStreams"
       :vehicle-id="robot.vehicle_id"
@@ -1949,5 +2044,113 @@ onUnmounted(() => {
   border-radius: 4px;
   padding: 2px 6px;
   font-size: 12px;
+}
+.admin-command-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 12px;
+  background: #ffffff;
+  border: 1px solid #dbe4f0;
+  border-radius: 8px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+.admin-strip-left,
+.admin-strip-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.admin-strip-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  color: #065f46;
+}
+.admin-strip-badge i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #10b981;
+  display: inline-block;
+}
+.admin-strip-badge.off {
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: #b91c1c;
+}
+.admin-strip-badge.off i {
+  background: #ef4444;
+}
+.admin-strip-meta {
+  font-size: 12px;
+  color: #475569;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+.admin-strip-meta b {
+  color: #0f172a;
+}
+.admin-strip-meta b.warn {
+  color: #b45309;
+}
+.admin-quick-link {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  transition: all 0.14s ease;
+}
+.admin-quick-link:hover {
+  border-color: #146cff;
+  background: #eff6ff;
+  color: #146cff;
+}
+.admin-cloud-toggle-btn {
+  height: 30px;
+  padding: 0 14px;
+  border-radius: 7px;
+  border: 1px solid #dc2626;
+  background: #fef2f2;
+  color: #b91c1c;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+.admin-cloud-toggle-btn:hover:not(:disabled) {
+  background: #dc2626;
+  color: #ffffff;
+}
+.admin-cloud-toggle-btn.is-off {
+  border-color: #059669;
+  background: linear-gradient(135deg, #10b981, #059669);
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(5, 150, 105, 0.25);
+}
+.admin-cloud-toggle-btn.is-off:hover:not(:disabled) {
+  background: linear-gradient(135deg, #059669, #047857);
+}
+.admin-cloud-toggle-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
 }
 </style>

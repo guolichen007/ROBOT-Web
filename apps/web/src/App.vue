@@ -19,6 +19,7 @@ import {
 } from 'tdesign-icons-vue-next'
 import AlarmCenter from '@/components/AlarmCenter.vue'
 import DangerousActionModal from '@/components/DangerousActionModal.vue'
+import { confirmDangerousAction } from '@/composables/useDangerousAction'
 import { useWorkspaceMode } from '@/composables/useWorkspaceMode'
 import { installGlobalButtonAudit } from '@/lib/ui-audit'
 import { useAuthStore } from '@/stores/auth'
@@ -369,6 +370,40 @@ async function logout(): Promise<void> {
   await router.push('/login')
 }
 
+const canManageCloudLink = computed(() => auth.can('settings.manage'))
+const cloudLinkEnabled = computed(() => monitor.cloudLink.enabled !== false)
+
+async function onToggleCloudLink(): Promise<void> {
+  if (!canManageCloudLink.value || monitor.cloudLinkBusy) return
+  const nextEnabled = !cloudLinkEnabled.value
+  const outcome = await confirmDangerousAction({
+    action: nextEnabled ? 'CLOUD_LINK_ENABLE' : 'CLOUD_LINK_DISABLE',
+    title: nextEnabled ? '确认开启云端全部连接并重新连接' : '高危确认：关闭云端全部接收与控制',
+    riskLevel: nextEnabled ? 'DANGEROUS' : 'CRITICAL',
+    label: nextEnabled ? '打开云端全部连接' : '关闭云端全部连接',
+    targetName: '全站云端链路 (MQTT / 下行控制 / 视频)',
+    robotId: monitor.robot?.vehicle_id,
+    category: 'SAFETY',
+    consequences: nextEnabled
+      ? [
+          '将立即恢复云端 MQTT 遥测/状态接收，并重新建立车辆在线同步与视频拉流。',
+          '车辆下行控制仍严格受各车安全门禁与能力声明保护。',
+        ]
+      : [
+          '将立即停止云端所有车辆的 MQTT 数据接收，并阻断全部下行控制指令。',
+          '将立即撤销所有活跃的手动遥控租约并暂停视频流拉取，便于车端进行离线/现场调试。',
+        ],
+    confirmText: nextEnabled ? '确认打开并重连' : '确认关闭云端全部连接',
+    requireSafetyCheck: !nextEnabled,
+    safetyCheckLabel: '我已确认需要全局关闭云端接收与控制以进行车端调整',
+  })
+  if (!outcome.confirmed) return
+  await monitor.toggleCloudLink(
+    nextEnabled,
+    nextEnabled ? '管理员从顶栏打开云端连接并重连' : '管理员从顶栏一键关闭云端全部接收与控制',
+  )
+}
+
 function onUserMenuClick(data: { value?: unknown }): void {
   if (data.value === 'logout') void logout()
 }
@@ -503,6 +538,26 @@ function onUserMenuClick(data: { value?: unknown }): void {
         </div>
         <div class="user-side">
           <button
+            v-if="canManageCloudLink"
+            type="button"
+            class="cloud-master-btn"
+            :class="{ 'is-off': !cloudLinkEnabled }"
+            :disabled="monitor.cloudLinkBusy"
+            :data-enabled="cloudLinkEnabled ? 'true' : 'false'"
+            data-testid="cloud-link-master-toggle"
+            data-audit-ignore
+            @click="onToggleCloudLink"
+          >
+            <i class="cloud-master-dot" />
+            <span>{{
+              monitor.cloudLinkBusy
+                ? '切换中…'
+                : cloudLinkEnabled
+                  ? '云端运行中 · 一键关闭'
+                  : '云端已全部关闭 · 点击重连'
+            }}</span>
+          </button>
+          <button
             v-if="isMonitor && !isSinglePageOperator && !isOperatorCockpitActive"
             type="button"
             class="view-mode-switch-btn"
@@ -543,6 +598,31 @@ function onUserMenuClick(data: { value?: unknown }): void {
           </t-dropdown>
         </div>
       </header>
+      <div
+        v-if="!cloudLinkEnabled"
+        class="cloud-paused-ribbon"
+        role="alert"
+        data-testid="cloud-link-paused-banner"
+      >
+        <div class="cloud-paused-copy">
+          <strong>云端全部接收与控制已关闭（车端调试/维护模式）</strong>
+          <span>
+            已停止所有车辆 MQTT 上行接收、冻结全部下行控制并暂停视频拉流
+            <template v-if="monitor.cloudLink.updated_by"> · 操作人：{{ monitor.cloudLink.updated_by }}</template>
+          </span>
+        </div>
+        <button
+          v-if="canManageCloudLink && !isMonitor"
+          type="button"
+          class="cloud-paused-reconnect-btn"
+          :disabled="monitor.cloudLinkBusy"
+          data-testid="cloud-link-banner-reconnect"
+          data-audit-ignore
+          @click="onToggleCloudLink"
+        >
+          {{ monitor.cloudLinkBusy ? '正在重连…' : '打开并重新连接' }}
+        </button>
+      </div>
       <section
         class="page"
         :class="{ 'page--monitor': isMonitor, 'page--operator': isOperatorCockpitActive }"
@@ -628,6 +708,89 @@ function onUserMenuClick(data: { value?: unknown }): void {
   border-color: #0f172a;
   background: #0f172a;
   color: #ffffff;
+}
+.cloud-master-btn {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid #10b981;
+  background: #ecfdf5;
+  color: #065f46;
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+.cloud-master-btn:hover:not(:disabled) {
+  background: #d1fae5;
+  border-color: #059669;
+}
+.cloud-master-btn.is-off {
+  border-color: #ef4444;
+  background: linear-gradient(135deg, #dc2626, #b91c1c);
+  color: #ffffff;
+  box-shadow: 0 1px 6px rgba(220, 38, 38, 0.28);
+}
+.cloud-master-btn.is-off:hover:not(:disabled) {
+  background: linear-gradient(135deg, #b91c1c, #991b1b);
+}
+.cloud-master-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+.cloud-master-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #10b981;
+  display: inline-block;
+}
+.cloud-master-btn.is-off .cloud-master-dot {
+  background: #fde047;
+}
+.cloud-paused-ribbon {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 16px;
+  background: linear-gradient(90deg, #fff7ed, #fef2f2);
+  border-bottom: 1px solid #fca5a5;
+  color: #991b1b;
+}
+.cloud-paused-copy {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12.5px;
+}
+.cloud-paused-copy span {
+  color: #7f1d1d;
+  font-size: 12px;
+}
+.cloud-paused-reconnect-btn {
+  height: 28px;
+  padding: 0 14px;
+  border-radius: 6px;
+  border: 1px solid #059669;
+  background: #059669;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.cloud-paused-reconnect-btn:hover:not(:disabled) {
+  background: #047857;
 }
 .user-role-tag {
   font-size: 11px;

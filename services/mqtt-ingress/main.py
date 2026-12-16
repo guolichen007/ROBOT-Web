@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import paho.mqtt.client as mqtt
+from app.core.cloud_link import is_cloud_link_enabled
 from app.core.config import get_settings
 from app.core.events import get_redis, queue_event, queue_redis_delete, queue_redis_set
 from app.core.logging import configure_logging
@@ -1443,6 +1444,9 @@ def retained_field_message_droppable(msg_type: str, retain: bool) -> bool:
 
 def process(topic: str, payload: bytes, *, retain: bool = False) -> None:
     received = datetime.now(UTC)
+    if not is_cloud_link_enabled(redis):
+        increment_mqtt_metric("paused:cloud_link_disabled")
+        return
     if len(payload) > settings.max_mqtt_payload_bytes:
         mqtt_payload_rejected_total.labels(reason="payload_too_large").inc()
         increment_mqtt_metric("invalid:payload_too_large")

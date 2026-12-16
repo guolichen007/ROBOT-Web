@@ -12,6 +12,8 @@ const props = defineProps<{
   floatingTypes?: string[]
   /** 紧凑模式（用于地图编辑侧边抽屉等嵌入式场景） */
   compact?: boolean
+  /** 云端全局总开关关闭时暂停拉流，避免后台反复重连 */
+  cloudPaused?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -63,8 +65,12 @@ function selectSecondary(mode: SecondaryCameraType): void {
         </div>
         <!-- R1-VIDEO-01：同一路 stream 同时最多一个播放器实例（浮窗打开时 docked 不挂载）；
              未登记流保持旧行为（VideoCard 自行显示未登记） -->
+        <div v-if="cloudPaused" class="video-paused-box" data-testid="video-cloud-paused">
+          <strong>云端接收已全局关闭</strong>
+          <span>视频拉流已暂停 · 打开总开关后自动重连</span>
+        </div>
         <VideoCard
-          v-if="!floating.has('roof_rgb') || !rgbStream"
+          v-else-if="!floating.has('roof_rgb') || !rgbStream"
           class="video-active-card"
           :stream="rgbStream"
           title="监控相机"
@@ -118,8 +124,12 @@ function selectSecondary(mode: SecondaryCameraType): void {
           </div>
         </div>
         <!-- :key 确保切换流类型时先彻底卸载旧 VideoCard（断开原 WHEP 会话）再挂载目标流 -->
+        <div v-if="cloudPaused" class="video-paused-box" data-testid="video-cloud-paused-secondary">
+          <strong>云端接收已全局关闭</strong>
+          <span>{{ secondaryLabel }}已暂停拉流</span>
+        </div>
         <VideoCard
-          v-if="!floating.has(activeSecondaryType) || !secondaryStream"
+          v-else-if="!floating.has(activeSecondaryType) || !secondaryStream"
           :key="activeSecondaryType"
           class="video-active-card"
           :stream="secondaryStream"
@@ -144,6 +154,31 @@ function selectSecondary(mode: SecondaryCameraType): void {
 .video-head-hint {
   font-size: 11px;
   font-weight: 500;
+  color: #64748b;
+}
+
+.video-paused-box {
+  flex: 1 1 auto;
+  min-height: 120px;
+  border-radius: 8px;
+  border: 1px dashed #cbd5e1;
+  background: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  text-align: center;
+  padding: 12px;
+}
+
+.video-paused-box strong {
+  font-size: 12.5px;
+  color: #b45309;
+}
+
+.video-paused-box span {
+  font-size: 11px;
   color: #64748b;
 }
 

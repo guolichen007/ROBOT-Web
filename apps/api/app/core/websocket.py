@@ -86,6 +86,8 @@ EVENT_REQUIRED_PERMISSION: dict[str, str] = {
     "scene.published": "map.read",
     "scene.loaded": "map.read",
     "mapping_session.updated": "map.read",
+    # System-wide runtime switches
+    "system.cloud_link": "robot.read",
 }
 
 HISTORICAL_SCOPED_EVENTS = frozenset(

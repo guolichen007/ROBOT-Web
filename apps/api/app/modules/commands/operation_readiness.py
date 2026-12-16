@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any
 
+from app.core.cloud_link import is_cloud_link_enabled
 from app.core.config import is_synthetic_namespace
 
 CONTRACT_VERSION = "2.1.0-draft.3"
@@ -70,6 +71,8 @@ def _legacy(readiness: dict[str, Any], key: tuple[str, str | None]) -> bool:
 def freeze_state(robot, settings) -> tuple[bool, list[str], str | None]:
     """(frozen, reasons, scope) — same decisions as services/dispatch_gate.py."""
     reasons: list[str] = []
+    if not is_cloud_link_enabled():
+        reasons.append("CLOUD_LINK_DISABLED")
     synthetic = is_synthetic_namespace(robot.vehicle_id)
     env = settings.firebot_deployment_env
     if robot.agent_protocol == "VEHICLE_AGENT_V1":

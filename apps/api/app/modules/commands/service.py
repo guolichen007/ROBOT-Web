@@ -8,6 +8,7 @@ from uuid import uuid4
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.cloud_link import is_cloud_link_enabled
 from app.core.errors import PlatformError
 from app.core.events import get_redis
 from app.db.models import (
@@ -46,6 +47,12 @@ def _profile_governed_non_real(robot: Robot, action: str) -> bool:
 def assert_robot_can_execute(
     db: Session, robot: Robot, action: str, ignore_task_id: str | None = None
 ) -> None:
+    if not is_cloud_link_enabled():
+        raise PlatformError(
+            "CLOUD_LINK_DISABLED",
+            "云端全局接收与控制总开关已关闭，请先开启并重新连接",
+            details={"action": action},
+        )
     if robot.agent_protocol == "VEHICLE_AGENT_V1" and _profile_governed_non_real(robot, action):
         # G2：逐车执行档内的诊断/软件测试命令——完整判定在 vehicle_agent_gate
         from app.modules.commands.vehicle_agent_gate import gate_reason

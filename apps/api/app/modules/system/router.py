@@ -6,14 +6,17 @@ import threading
 import time
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+from pydantic import BaseModel, Field
 from sqlalchemy import case, func, select, text
 from starlette.responses import JSONResponse, Response
 
+from app.core.audit import write_audit
+from app.core.cloud_link import get_cloud_link_state, set_cloud_link_state
 from app.core.config import get_settings
-from app.core.dependencies import AuthContext, CurrentAuth, DbSession, require_permission
-from app.core.events import current_watermark, get_redis
+from app.core.dependencies import AuthContext, CurrentAuth, DbSession, request_meta, require_permission
+from app.core.events import append_event, current_watermark, get_redis
 from app.core.metrics import (
     mqtt_duplicate_total,
     mqtt_ingress_rate,
@@ -40,6 +43,7 @@ from app.db.models import (
     ParkingSlot,
     Robot,
     RobotCapability,
+    RobotConnectionLog,
     RobotDataChannel,
     RobotIntegrationProfile,
     RobotSensorProfile,
@@ -248,9 +252,103 @@ def system_status(db: DbSession, auth: CurrentAuth) -> dict:
         media = {"ok": False, "error": type(exc).__name__}
     status["checks"]["mediamtx"] = media
     status["checks"]["operating_site"] = operating_site_status(db)
+    status["cloud_link"] = _cloud_link_payload(db)
     status["server_deployed"] = False
     status["server_deployment_ready"] = True
     return status
+
+
+class CloudLinkToggleRequest(BaseModel):
+    enabled: bool
+    reason: str = Field(default="", max_length=200)
+
+
+def _cloud_link_payload(db: DbSession) -> dict:
+    settings = get_settings()
+    state = get_cloud_link_state(use_cache=False)
+    online_count = (
+        db.scalar(select(func.count()).select_from(Robot).where(Robot.online_state == "ONLINE")) or 0
+    )
+    total_count = db.scalar(select(func.count()).select_from(Robot)) or 0
+    return {
+        "enabled": bool(state["enabled"]),
+        "updated_at": state.get("updated_at"),
+        "updated_by": state.get("updated_by"),
+        "reason": state.get("reason") or "",
+        "downlink_frozen_env": bool(settings.downlink_frozen),
+        "mqtt_ingress_paused": not bool(state["enabled"]),
+        "online_robots": int(online_count),
+        "total_robots": int(total_count),
+    }
+
+
+@router.get("/api/v1/system/cloud-link")
+def get_cloud_link(db: DbSession, auth: CurrentAuth) -> dict:
+    """查询云端全局接收与控制总开关状态（所有登录用户可读）。"""
+    return _cloud_link_payload(db)
+
+
+@router.post("/api/v1/system/cloud-link")
+def toggle_cloud_link(
+    payload: CloudLinkToggleRequest,
+    request: Request,
+    db: DbSession,
+    auth: AuthContext = Depends(require_permission("settings.manage")),
+) -> dict:
+    """管理员一键关闭/重新连接云端全部车辆接收与控制。"""
+    actor = auth.user.username or auth.user.id
+    before = get_cloud_link_state(use_cache=False)
+    after = set_cloud_link_state(
+        payload.enabled,
+        actor=actor,
+        reason=payload.reason or ("管理员手动恢复云端连接" if payload.enabled else "管理员手动关闭云端全部接收与控制"),
+    )
+    affected_vehicles: list[str] = []
+    if not payload.enabled:
+        now_dt = datetime.now(UTC)
+        active_robots = db.scalars(
+            select(Robot).where(Robot.online_state.in_(("ONLINE", "STALE")))
+        ).all()
+        for robot in active_robots:
+            robot.online_state = "OFFLINE"
+            affected_vehicles.append(robot.vehicle_id)
+            db.add(
+                RobotConnectionLog(
+                    robot_id=robot.id,
+                    state="OFFLINE",
+                    boot_id=robot.boot_id,
+                    reason="CLOUD_LINK_MASTER_OFF",
+                )
+            )
+            try:
+                raw = get_redis().get(f"robot:{robot.vehicle_id}:latest")
+                if raw:
+                    latest = json.loads(raw)
+                    if isinstance(latest, dict):
+                        latest["online_state"] = "OFFLINE"
+                        latest["cloud_link_paused"] = True
+                        get_redis().set(
+                            f"robot:{robot.vehicle_id}:latest",
+                            json.dumps(latest, ensure_ascii=False),
+                        )
+            except Exception:
+                pass
+    write_audit(
+        db,
+        action="CLOUD_LINK_ENABLED" if payload.enabled else "CLOUD_LINK_DISABLED",
+        resource_type="SYSTEM",
+        user_id=auth.user.id,
+        resource_id="cloud-link-master",
+        before=before,
+        after={**after, "affected_vehicles": affected_vehicles},
+        **request_meta(request),
+    )
+    db.commit()
+    result = _cloud_link_payload(db)
+    append_event("system.cloud_link", result)
+    for vid in affected_vehicles:
+        append_event("vehicle.offline", {"vehicle_id": vid, "state": "OFFLINE", "reason": "CLOUD_LINK_MASTER_OFF"})
+    return result
 
 
 def build_operation_context(db, robot: Robot) -> dict:
@@ -631,4 +729,5 @@ def monitor_snapshot(
             robot.vehicle_id: build_operation_context(db, robot) for robot in robots
         },
         "streams": filtered_streams,
+        "cloud_link": _cloud_link_payload(db),
     }

@@ -287,6 +287,17 @@ export interface OperationContext {
   can_return: boolean
 }
 
+export interface CloudLinkState {
+  enabled: boolean
+  updated_at?: string | null
+  updated_by?: string | null
+  reason?: string
+  downlink_frozen_env?: boolean
+  mqtt_ingress_paused?: boolean
+  online_robots?: number
+  total_robots?: number
+}
+
 export interface MonitorSnapshot {
   commands?: AgentCommand[]
   snapshot_watermark: string
@@ -304,6 +315,7 @@ export interface MonitorSnapshot {
   navigation_presets?: NavigationPreset[]
   operation_context?: OperationContext | null
   operation_contexts?: Record<string, OperationContext>
+  cloud_link?: CloudLinkState
 }
 
 export interface AgentState {

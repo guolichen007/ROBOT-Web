@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { api } from '@/lib/api'
-import type { AgentCommand, Alarm, MonitorSnapshot, RealtimeEvent, RobotState, Task } from '@/types'
+import type { AgentCommand, Alarm, CloudLinkState, MonitorSnapshot, RealtimeEvent, RobotState, Task } from '@/types'
 
 const ACTIVE_VEHICLE_KEY = 'firebot.activeVehicleId'
 const ACTIVE_TASK_STATUSES = ['CREATED', 'QUEUED', 'ACCEPTED', 'EXECUTING', 'NEEDS_REVIEW']
@@ -49,6 +49,15 @@ export const useMonitorStore = defineStore('monitor', () => {
   const poseEventTick = ref<{ vehicle_id: string; at: number } | null>(null)
   // WEB-R1-MIN：服务端撤销会话（账号停用 / 权限变更 / 密码重置）后置 true，停止重连。
   const sessionRevoked = ref(false)
+  const cloudLink = ref<CloudLinkState>({
+    enabled: true,
+    updated_at: null,
+    updated_by: null,
+    reason: '',
+    downlink_frozen_env: false,
+    mqtt_ingress_paused: false,
+  })
+  const cloudLinkBusy = ref(false)
   let socket: WebSocket | null = null
   let reconnectTimer = 0
   let reconnectAttempt = 0
@@ -220,6 +229,11 @@ export const useMonitorStore = defineStore('monitor', () => {
       replaceById(snapshot.value.alarms, event.data as Alarm)
     } else if (event.event_type.startsWith('task.')) {
       replaceById(snapshot.value.tasks, event.data as Task)
+    } else if (event.event_type === 'system.cloud_link') {
+      cloudLink.value = {
+        ...cloudLink.value,
+        ...(event.data as unknown as Partial<CloudLinkState>),
+      }
     } else if (event.event_type === 'command.updated') {
       snapshot.value.commands ??= []
       const incoming = event.data as AgentCommand
@@ -236,6 +250,9 @@ export const useMonitorStore = defineStore('monitor', () => {
     resyncing.value = true
     try {
       snapshot.value = (await api.get('/monitor/snapshot')).data
+      if (snapshot.value.cloud_link) {
+        cloudLink.value = { ...cloudLink.value, ...snapshot.value.cloud_link }
+      }
       // Restore priority: stored vehicle_id -> in-memory id -> first enabled
       // （只读监测设备 enabled=false+V1 同样可恢复选中）。
       const enabled = enabledRobots.value
@@ -363,6 +380,27 @@ export const useMonitorStore = defineStore('monitor', () => {
     await starting
   }
 
+  async function loadCloudLink(): Promise<CloudLinkState> {
+    const { data } = await api.get<CloudLinkState>('/system/cloud-link')
+    cloudLink.value = { ...cloudLink.value, ...data }
+    return cloudLink.value
+  }
+
+  async function toggleCloudLink(enabled: boolean, reason = ''): Promise<CloudLinkState> {
+    cloudLinkBusy.value = true
+    try {
+      const { data } = await api.post<CloudLinkState>('/system/cloud-link', { enabled, reason })
+      cloudLink.value = { ...cloudLink.value, ...data }
+      await loadSnapshot()
+      if (enabled && !connected.value) {
+        await connect()
+      }
+      return cloudLink.value
+    } finally {
+      cloudLinkBusy.value = false
+    }
+  }
+
   return {
     snapshot,
     activeRobotId,
@@ -381,6 +419,10 @@ export const useMonitorStore = defineStore('monitor', () => {
     resyncing,
     lastStreamId,
     sessionRevoked,
+    cloudLink,
+    cloudLinkBusy,
+    loadCloudLink,
+    toggleCloudLink,
     start,
     disconnect,
     loadSnapshot,

@@ -366,18 +366,18 @@
 }
 .console-head {
   display: grid;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
 }
 .console-v21 .hmi-kpis {
   gap: 8px;
 }
 .console-v21 .hmi-kpi {
-  padding: 8px 14px;
+  padding: 6px 12px;
   gap: 2px;
   grid-template-columns: auto 1fr;
   align-items: baseline;
-  column-gap: 12px;
+  column-gap: 10px;
 }
 .console-v21 .hmi-kpi strong {
   font-size: 18px;
@@ -390,14 +390,17 @@
 }
 .console-v21 .yd-monitor-core,
 .console-v21 .yd-monitor-core:has(.console-side) {
-  /* video column sized so each pane is ~16:9 at the available height; map takes the rest */
-  grid-template-columns: minmax(0, 1fr) clamp(260px, 25vw, 520px);
+  /* 优化管理员页面比例：左侧运营地图宽敞主导，右侧双视频列匹配 16:9 观感 */
+  grid-template-columns: minmax(0, 1.65fr) clamp(340px, 30vw, 540px);
   grid-template-rows: minmax(0, 1fr);
-  gap: 8px;
+  gap: 10px;
 }
 .console-v21 .yd-monitor-core > .operations-map-panel {
   grid-row: auto;
   min-height: 360px;
+  border-radius: 10px;
+  border: 1px solid #dbe4f0;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
 }
 .console-telemetry-strip {
   display: flex;
@@ -429,7 +432,10 @@
 /* two panes stacked: front monitoring camera on top, thermal below; video keeps its own
  * aspect ratio (object-fit: contain in .video-stage video — never stretched or cropped) */
 .console-v21 .video-surveillance {
-  grid-template-rows: 36px minmax(0, 1fr);
+  grid-template-rows: 38px minmax(0, 1fr);
+  border-radius: 10px;
+  border: 1px solid #dbe4f0;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
 }
 .console-v21 .video-grid {
   grid-template-columns: minmax(0, 1fr);
@@ -591,14 +597,14 @@
   min-width: 0;
 }
 .protective-stop {
-  min-height: 36px;
+  min-height: 28px;
   border: 2px solid var(--yd-danger);
   border-radius: var(--yd-radius-sm);
   background: var(--yd-danger-soft);
   color: var(--yd-danger);
   font: inherit;
   font-weight: 700;
-  font-size: 15px;
+  font-size: 13px;
 }
 .protective-stop:disabled {
   border-color: var(--yd-border-strong);
@@ -803,30 +809,32 @@ body.has-alarm-popup .scene-editor .se-tree {
  * 控制台上侧栏加宽并压缩导航密度；其他页面侧栏、导航完全不变（插槽隐藏且为空）。
  * ==========================================================================*/
 .app-shell:has(.sidebar--console) {
-  --yd-sidebar-width: 248px;
+  --yd-sidebar-width: 264px;
 }
 .sidebar--console .brand {
-  height: 60px;
-  padding: 8px 20px 6px;
+  height: 56px;
+  padding: 8px 18px 6px;
 }
 .sidebar--console .brand-logo {
-  width: 132px;
+  width: 128px;
 }
 .sidebar--console nav {
   /* W1/W4: 导航不可被面板内容压缩——面板内容变高时溢出进入 .console-panel-scroll 内部滚动，
      绝不把导航挤窄或与插槽重叠（Q02 布局门禁：控制面板必须整体位于导航之下） */
   flex: 0 0 auto;
-  padding: 6px 10px;
+  padding: 6px 10px 8px;
   gap: 2px;
 }
 .sidebar--console .nav-item {
-  min-height: 34px;
+  min-height: 32px;
   font-size: 13px;
   gap: 10px;
   padding: 0 12px;
+  border-radius: 7px;
 }
 .sidebar--console .nav-sub-item {
-  min-height: 30px;
+  min-height: 28px;
+  border-radius: 6px;
 }
 .sidebar--console .sidebar-wave,
 .sidebar--console .sidebar-foot {
@@ -834,10 +842,15 @@ body.has-alarm-popup .scene-editor .se-tree {
 }
 .sidebar-console-slot {
   flex: 1 1 auto;
-  min-height: 240px;
+  min-height: 250px;
   display: flex;
   flex-direction: column;
-  border-top: 1px solid var(--yd-border);
+  margin: 4px 8px 8px;
+  border: 1px solid #dbe4f0;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
 }
 .console-control-panel {
   flex: 1 1 auto;

@@ -21,6 +21,7 @@ import logging
 from datetime import datetime, timedelta
 from typing import Any
 
+from app.core.cloud_link import is_cloud_link_enabled
 from app.core.config import is_synthetic_namespace
 from app.db.models import Command, Robot
 
@@ -103,6 +104,8 @@ def final_publish_gate(
     # Global freeze is ON by default. Only an isolated SIM deployment can opt out, independently.
     if settings.downlink_frozen and not (env == "SIM" and settings.sim_downlink_enabled):
         raise _deny(redis, path, "FG_DOWNLINK_FROZEN", env, payload)
+    if not is_cloud_link_enabled(redis):
+        raise _deny(redis, path, "FG_CLOUD_LINK_DISABLED", "cloud link master switch is off", payload)
 
     if vehicle_id not in settings.canonical_downlink_allowlist_set:
         raise _deny(redis, path, "FG_NOT_ALLOWLISTED", vehicle_id, payload)
