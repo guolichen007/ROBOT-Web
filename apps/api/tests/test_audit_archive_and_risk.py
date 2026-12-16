@@ -133,3 +133,24 @@ def test_compress_preview_policy_and_expiry(tmp_path: Path) -> None:
     purge_done = purge_expired_archives(override_dir=tmp_path)
     assert purge_done["removed_count"] == 1
     assert purge_done["remaining_count"] == 0
+
+
+def test_password_policy_allows_8_chars_and_rejects_7_chars() -> None:
+    import pytest
+    from pydantic import ValidationError
+    from app.modules.admin.router import PasswordResetInput, UserInput, _validate_password
+    from app.modules.auth.router import ChangePasswordRequest
+
+    assert _validate_password("Abc12345") == "Abc12345"
+    assert UserInput(username="op_test8", display_name="测试员", password="Abc12345").password == "Abc12345"
+    assert PasswordResetInput(new_password="Abc12345").new_password == "Abc12345"
+    assert (
+        ChangePasswordRequest(current_password="OldPass1!", new_password="Abc12345").new_password
+        == "Abc12345"
+    )
+
+    with pytest.raises(ValidationError):
+        UserInput(username="op_test7", display_name="测试员", password="Abc1234")
+    with pytest.raises(ValidationError):
+        UserInput(username="op_weak8", display_name="弱密码", password="alllower")
+

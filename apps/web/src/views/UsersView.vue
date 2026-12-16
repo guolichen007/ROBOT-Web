@@ -555,11 +555,11 @@ onMounted(async () => {
             v-model="form.password"
             name="password"
             type="password"
-            minlength="12"
+            minlength="8"
             required
             autocomplete="new-password"
           /><span class="form-hint"
-            >至少 12 位，含大写、小写、数字、符号中的三类；首次登录强制修改</span
+            >至少 8 位，含大写、小写、数字、符号中的三类；首次登录强制修改</span
           ></label
         >
       </template>
@@ -576,7 +576,7 @@ onMounted(async () => {
             v-model="form.password"
             name="password"
             type="password"
-            minlength="12"
+            minlength="8"
             required
             autocomplete="new-password"
         /></label>

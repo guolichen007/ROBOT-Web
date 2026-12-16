@@ -102,8 +102,8 @@ async function submit(): Promise<void> {
               v-model="newPassword"
               type="password"
               autocomplete="new-password"
-              placeholder="至少 12 位"
-              minlength="12"
+              placeholder="至少 8 位"
+              minlength="8"
               required
             />
           </div>
@@ -121,7 +121,7 @@ async function submit(): Promise<void> {
               type="password"
               autocomplete="new-password"
               placeholder="再次输入新密码"
-              minlength="12"
+              minlength="8"
               required
             />
           </div>
@@ -135,7 +135,7 @@ async function submit(): Promise<void> {
         <img :src="shieldLock" alt="" />
         <div>
           <strong>安全策略</strong>
-          <span>新密码至少 12 位；修改完成后需重新登录并进入审计</span>
+          <span>新密码至少 8 位（含大小写/数字/符号三类）；修改完成后需重新登录并进入审计</span>
         </div>
       </div>
     </section>

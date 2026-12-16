@@ -60,8 +60,8 @@ USER_STATUSES = {"ACTIVE", "DISABLED"}
 
 
 def _validate_password(value: str) -> str:
-    if len(value) < 12:
-        raise ValueError("密码至少 12 位")
+    if len(value) < 8:
+        raise ValueError("密码至少 8 位")
     classes = sum(
         [
             any(c.islower() for c in value),
@@ -78,7 +78,7 @@ def _validate_password(value: str) -> str:
 class UserInput(BaseModel):
     username: str = Field(pattern=USERNAME_PATTERN)
     display_name: str = Field(min_length=1, max_length=128)
-    password: str = Field(min_length=12, max_length=256)
+    password: str = Field(min_length=8, max_length=256)
     role_codes: list[str] = Field(default_factory=lambda: ["viewer"], min_length=1, max_length=6)
 
     @field_validator("password")
@@ -123,7 +123,7 @@ class UserStatusInput(BaseModel):
 
 
 class PasswordResetInput(BaseModel):
-    new_password: str = Field(min_length=12, max_length=256)
+    new_password: str = Field(min_length=8, max_length=256)
 
     @field_validator("new_password")
     @classmethod
