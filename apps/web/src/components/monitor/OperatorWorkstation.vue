@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import ManualControl from '@/components/ManualControl.vue'
 import SceneMapCanvas from '@/components/SceneMapCanvas.vue'
 import StateChip from '@/components/StateChip.vue'
@@ -28,6 +28,7 @@ interface SpeechRecognitionResultListLike {
 }
 
 interface SpeechRecognitionEventLike {
+  resultIndex?: number
   results: SpeechRecognitionResultListLike
 }
 
@@ -62,7 +63,7 @@ interface R002MechanismSpec {
   modbusRange: string
   note: string
   limits: Array<{ key: string; label: string; bitIndex: number }>
-  actions: Array<{ key: string; label: string; reg: string }>
+  actions: Array<{ key: string; label: string; reg: string; regs: Array<[number, number]> }>
 }
 
 const props = withDefaults(
@@ -103,6 +104,7 @@ const emit = defineEmits<{
   voiceSpeak: [payload: { text: string; loop: boolean }]
   voiceStop: []
   chassisModeChange: [mode: ChassisMode]
+  mechanismRegs: [payload: { label: string; regs: Array<[number, number]> }]
   toast: [message: string]
 }>()
 
@@ -363,9 +365,9 @@ const R002_MECHANISMS: R002MechanismSpec[] = [
       { key: 'in1', label: '下限 In1', bitIndex: 1 },
     ],
     actions: [
-      { key: 'lift_up', label: '上升', reg: '0x019B' },
-      { key: 'lift_stop', label: '停止', reg: '0x019B=0' },
-      { key: 'lift_down', label: '下降', reg: '0x019C' },
+      { key: 'lift_up', label: '上升', reg: '0x019B', regs: [[0x019c, 2], [0x019b, 1]] },
+      { key: 'lift_stop', label: '停止', reg: '0x019B=0', regs: [[0x019b, 2], [0x019c, 2]] },
+      { key: 'lift_down', label: '下降', reg: '0x019C', regs: [[0x019b, 2], [0x019c, 1]] },
     ],
   },
   {
@@ -378,9 +380,9 @@ const R002_MECHANISMS: R002MechanismSpec[] = [
       { key: 'in7', label: '收绳 In7', bitIndex: 7 },
     ],
     actions: [
-      { key: 'winch_release', label: '放绳', reg: '0x0198' },
-      { key: 'winch_stop', label: '停止', reg: '0x0198=0' },
-      { key: 'winch_pull', label: '收绳', reg: '0x0199' },
+      { key: 'winch_release', label: '放绳', reg: '0x0198', regs: [[0x0199, 2], [0x0198, 1]] },
+      { key: 'winch_stop', label: '停止', reg: '0x0198=0', regs: [[0x0198, 2], [0x0199, 2]] },
+      { key: 'winch_pull', label: '收绳', reg: '0x0199', regs: [[0x0198, 2], [0x0199, 1]] },
     ],
   },
   {
@@ -393,8 +395,8 @@ const R002_MECHANISMS: R002MechanismSpec[] = [
       { key: 'in6', label: '关门 In6', bitIndex: 6 },
     ],
     actions: [
-      { key: 'doors_open', label: '开门 (6s)', reg: '0x019D' },
-      { key: 'doors_close', label: '关门 (6s)', reg: '0x019E' },
+      { key: 'doors_open', label: '开门 (6s)', reg: '0x019D', regs: [[0x019e, 2], [0x019d, 1]] },
+      { key: 'doors_close', label: '关门 (6s)', reg: '0x019E', regs: [[0x019d, 2], [0x019e, 1]] },
     ],
   },
   {
@@ -407,9 +409,9 @@ const R002_MECHANISMS: R002MechanismSpec[] = [
       { key: 'in15', label: '收回 In15', bitIndex: 15 },
     ],
     actions: [
-      { key: 'frame_extend', label: '伸出', reg: '0x0196' },
-      { key: 'frame_stop', label: '停止', reg: '0x0196=0' },
-      { key: 'frame_retract', label: '收回', reg: '0x0197' },
+      { key: 'frame_extend', label: '伸出', reg: '0x0196', regs: [[0x0197, 2], [0x0196, 1]] },
+      { key: 'frame_stop', label: '停止', reg: '0x0196=0', regs: [[0x0196, 2], [0x0197, 2]] },
+      { key: 'frame_retract', label: '收回', reg: '0x0197', regs: [[0x0196, 2], [0x0197, 1]] },
     ],
   },
   {
@@ -419,8 +421,8 @@ const R002_MECHANISMS: R002MechanismSpec[] = [
     note: '展开第 4 步开启喷淋（1=开 / 2=关）',
     limits: [],
     actions: [
-      { key: 'valve_open', label: '打开水阀', reg: '0x019A=1' },
-      { key: 'valve_close', label: '关闭水阀', reg: '0x019A=2' },
+      { key: 'valve_open', label: '打开水阀', reg: '0x019A=1', regs: [[0x019a, 1]] },
+      { key: 'valve_close', label: '关闭水阀', reg: '0x019A=2', regs: [[0x019a, 2]] },
     ],
   },
 ]
@@ -435,7 +437,10 @@ const shieldActions = computed(() =>
 
 const mechanismControlsAllowed = computed(() => !props.motionFrozen && shieldActions.value[0]?.state.allowed)
 
-async function onMechanismAction(mech: R002MechanismSpec, action: { key: string; label: string; reg: string }): Promise<void> {
+async function onMechanismAction(
+  mech: R002MechanismSpec,
+  action: { key: string; label: string; reg: string; regs: Array<[number, number]> },
+): Promise<void> {
   const outcome = await confirmDangerousAction({
     action: `MECH_${action.key.toUpperCase()}`,
     title: `机构动作确认：${mech.label} · ${action.label}`,
@@ -451,7 +456,7 @@ async function onMechanismAction(mech: R002MechanismSpec, action: { key: string;
     confirmText: `确认${action.label}`,
   })
   if (!outcome.confirmed) return
-  emit('toast', `已记录机构动作「${mech.label} · ${action.label}」（${action.reg}）`)
+  emit('mechanismRegs', { label: `${mech.label} · ${action.label}`, regs: action.regs })
 }
 
 // ==================== 左侧美化地图（紧贴比例适配，无多余两侧留白） ====================
@@ -573,15 +578,25 @@ function onPreviewSlotClick(code: string): void {
   })
 }
 
-// ==================== 方案 A：语音转文字 (SpeechRecognition) + 文本直输 + 车端 /voice/speak 播报 ====================
+// ==================== 方案 A：真实麦克风拉取音频 (getUserMedia+实时音量条) + 语音转文字 + 车端 /voice/speak ====================
 const voiceText = ref('')
 const voiceLoop = ref(false)
 const voicePlaying = ref(false)
 const pttActive = ref(false)
 const pttSeconds = ref(0)
 const sttStatusText = ref('')
+const micLevel = ref(0)
+const micDevices = ref<Array<{ deviceId: string; label: string }>>([])
+const selectedMicId = ref('')
 let pttTimer = 0
 let recognition: SpeechRecognitionLike | null = null
+let micStream: MediaStream | null = null
+let micAudioCtx: AudioContext | null = null
+let micRafId = 0
+let sttFinalText = ''
+let sttInterimText = ''
+let sttHadError = ''
+let sttFinishTimer = 0
 
 const QUICK_BROADCASTS = [
   { code: 'obstacle', label: '前方有障碍物', text: '前方检测到障碍物，请注意避让' },
@@ -598,10 +613,107 @@ function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
   return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null
 }
 
+async function refreshMicDevices(): Promise<void> {
+  if (!navigator.mediaDevices?.enumerateDevices) return
+  try {
+    const all = await navigator.mediaDevices.enumerateDevices()
+    const inputs = all
+      .filter((d) => d.kind === 'audioinput')
+      .map((d, idx) => ({
+        deviceId: d.deviceId,
+        label: d.label || `麦克风 ${idx + 1}`,
+      }))
+    micDevices.value = inputs
+    if (!selectedMicId.value && inputs.length > 0) {
+      const usb = inputs.find((d) => /usb/i.test(d.label))
+      selectedMicId.value = usb ? usb.deviceId : inputs[0].deviceId
+    }
+  } catch {
+    /* ignore until permission granted */
+  }
+}
+
+function stopMicVolumeCapture(): void {
+  if (micRafId) {
+    window.cancelAnimationFrame(micRafId)
+    micRafId = 0
+  }
+  if (micStream) {
+    for (const track of micStream.getTracks()) {
+      track.stop()
+    }
+    micStream = null
+  }
+  if (micAudioCtx) {
+    try {
+      void micAudioCtx.close()
+    } catch {
+      /* ignore */
+    }
+    micAudioCtx = null
+  }
+  micLevel.value = 0
+}
+
+async function startMicVolumeCapture(): Promise<{ ok: boolean; error?: string }> {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    const secureHint =
+      typeof window !== 'undefined' && window.isSecureContext === false
+        ? '当前为非 HTTPS 页面，浏览器禁止访问麦克风（请通过 HTTPS 或 localhost 访问）'
+        : '当前浏览器不支持麦克风音频采集'
+    return { ok: false, error: secureHint }
+  }
+  try {
+    const constraints = {
+      audio: selectedMicId.value
+        ? { deviceId: { ideal: selectedMicId.value }, echoCancellation: true, noiseSuppression: true }
+        : { echoCancellation: true, noiseSuppression: true },
+    }
+    const stream = await navigator.mediaDevices.getUserMedia(constraints)
+    if (!pttActive.value) {
+      for (const track of stream.getTracks()) track.stop()
+      return { ok: false }
+    }
+    micStream = stream
+    void refreshMicDevices()
+    const AudioCtx =
+      window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+    if (AudioCtx) {
+      const ctx = new AudioCtx()
+      micAudioCtx = ctx
+      const analyser = ctx.createAnalyser()
+      analyser.fftSize = 256
+      const src = ctx.createMediaStreamSource(stream)
+      src.connect(analyser)
+      const buf = new Uint8Array(analyser.frequencyBinCount)
+      const tick = () => {
+        if (!pttActive.value || !micAudioCtx) return
+        analyser.getByteFrequencyData(buf)
+        let sum = 0
+        for (let i = 0; i < buf.length; i += 1) sum += buf[i]
+        const avg = sum / (buf.length || 1)
+        micLevel.value = Math.min(100, Math.round(avg * 2.4))
+        micRafId = window.requestAnimationFrame(tick)
+      }
+      tick()
+    }
+    return { ok: true }
+  } catch (err) {
+    const name = err instanceof Error ? err.name : ''
+    if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+      return { ok: false, error: '浏览器拒绝了麦克风权限，请在地址栏左侧开启麦克风后重试' }
+    }
+    if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+      return { ok: false, error: '未检测到可用麦克风设备，请插入麦克风或直接输入文字播报' }
+    }
+    return { ok: false, error: '麦克风初始化失败，请检查系统录音权限或直接输入文字' }
+  }
+}
+
 function sendVoiceSpeak(text: string, loop = voiceLoop.value, source = 'manual_text'): void {
   const cleaned = text.trim()
   if (!cleaned) {
-    emit('toast', '请先按住说话识别文字，或输入要播报的语音内容')
+    emit('toast', '请先点击说话识别文字，或输入要播报的语音内容')
     return
   }
   voiceText.value = cleaned
@@ -632,38 +744,75 @@ function stopVoiceSpeak(): void {
   emit('toast', '已发送停止语音播报指令 (/voice/stop)')
 }
 
-function startPttStt(): void {
+async function startPttStt(): Promise<void> {
   if (pttActive.value) return
+  window.clearTimeout(sttFinishTimer)
   pttActive.value = true
   pttSeconds.value = 0
-  sttStatusText.value = '正在听写…'
+  sttFinalText = ''
+  sttInterimText = ''
+  sttHadError = ''
+  sttStatusText.value = '正在打开麦克风…'
+
   const startedAt = Date.now()
   window.clearInterval(pttTimer)
   pttTimer = window.setInterval(() => {
     pttSeconds.value = (Date.now() - startedAt) / 1000
   }, 100)
 
-  const Ctor = getSpeechRecognitionCtor()
-  if (!Ctor) {
-    sttStatusText.value = '当前浏览器不支持离线转写，可直接在右侧输入文字播报'
+  // 1) 真实调用 getUserMedia 拉取麦克风音频 + 启动实时音量指示条
+  const micResult = await startMicVolumeCapture()
+  if (!pttActive.value) return
+  if (!micResult.ok && micResult.error) {
+    pttActive.value = false
+    window.clearInterval(pttTimer)
+    pttSeconds.value = 0
+    sttStatusText.value = micResult.error
+    emit('toast', micResult.error)
     return
   }
+
+  // 2) 同时启动浏览器语音识别（SpeechRecognition）将采集声音实时转为文字
+  const Ctor = getSpeechRecognitionCtor()
+  if (!Ctor) {
+    sttStatusText.value = '麦克风已采集声音（当前浏览器无内置转写引擎，可直接输入文字播报）'
+    return
+  }
+  sttStatusText.value = '正在收音并转文字…（再次点击结束）'
   try {
     const rec = new Ctor()
     rec.lang = 'zh-CN'
     rec.continuous = true
     rec.interimResults = true
     rec.onresult = (event) => {
-      let transcript = ''
-      for (let i = 0; i < event.results.length; i += 1) {
-        transcript += event.results[i]?.[0]?.transcript ?? ''
+      let finalPart = ''
+      let interimPart = ''
+      const startIdx = typeof event.resultIndex === 'number' ? event.resultIndex : 0
+      for (let i = startIdx; i < event.results.length; i += 1) {
+        const res = event.results[i]
+        const text = res?.[0]?.transcript ?? ''
+        if (res?.isFinal) finalPart += text
+        else interimPart += text
       }
-      if (transcript.trim()) {
-        voiceText.value = transcript.trim()
+      if (finalPart) sttFinalText += finalPart
+      sttInterimText = interimPart
+      const merged = (sttFinalText + sttInterimText).trim()
+      if (merged) {
+        voiceText.value = merged
       }
     }
     rec.onerror = (err) => {
-      sttStatusText.value = err?.error ? `语音转写提示：${err.error}` : '语音转写未就绪，可直接输入文字'
+      const code = err?.error || ''
+      sttHadError = code
+      if (code === 'not-allowed' || code === 'service-not-allowed') {
+        sttStatusText.value = '语音识别权限被拒绝，请在浏览器地址栏允许麦克风'
+      } else if (code === 'network') {
+        sttStatusText.value = '麦克风已收音，但在线语音转写网络受限（建议改用 Edge 浏览器或直接输入文字）'
+      } else if (code === 'no-speech') {
+        sttStatusText.value = '麦克风收音中，未检测到清晰人声，请靠近麦克风说话'
+      } else if (code && code !== 'aborted') {
+        sttStatusText.value = `语音转写提示：${code}`
+      }
     }
     rec.onend = () => {
       recognition = null
@@ -671,7 +820,29 @@ function startPttStt(): void {
     recognition = rec
     rec.start()
   } catch {
-    sttStatusText.value = '麦克风初始化失败，可直接输入文字播报'
+    sttStatusText.value = '麦克风已拉取音频，语音转写初始化失败，可直接输入文字播报'
+  }
+}
+
+function finalizePttResult(duration: number): void {
+  const recognized = (sttFinalText + sttInterimText).trim() || voiceText.value.trim()
+  trackUiClick('VOICE_PTT', {
+    target: 'voice-stt',
+    label: `语音收音转文字（${duration}s）`,
+    category: 'VOICE',
+    riskLevel: 'INFO',
+    robotId: props.robot?.vehicle_id,
+    detail: { duration_s: duration, recognized: Boolean(recognized), stt_error: sttHadError || null },
+  })
+  if (recognized) {
+    voiceText.value = recognized
+    sttStatusText.value = '已识别完成，已填入播报框并下发'
+    sendVoiceSpeak(recognized, voiceLoop.value, 'ptt_stt')
+  } else if (sttHadError === 'network') {
+    emit('toast', '麦克风已收音，但 Chrome 在线转写服务不可达；建议使用 Edge 浏览器或直接输入文字点击「播报」')
+  } else {
+    sttStatusText.value = '收音已结束，未识别到文字（可直接输入后点击播报）'
+    emit('toast', '未识别到文字，请靠近麦克风重试或直接输入文字播报')
   }
 }
 
@@ -681,29 +852,40 @@ function stopPttStt(): void {
   window.clearInterval(pttTimer)
   const duration = Number(pttSeconds.value.toFixed(1))
   pttSeconds.value = 0
+  stopMicVolumeCapture()
+
   if (recognition) {
-    try {
-      recognition.stop()
-    } catch {
-      /* ignore */
+    const activeRec = recognition
+    sttStatusText.value = '正在完成文字转写…'
+    let settled = false
+    const finishOnce = () => {
+      if (settled) return
+      settled = true
+      window.clearTimeout(sttFinishTimer)
+      finalizePttResult(duration)
     }
-    recognition = null
-  }
-  const recognized = voiceText.value.trim()
-  if (recognized && duration >= 0.3) {
-    sttStatusText.value = '已转文字并发送'
-    sendVoiceSpeak(recognized, voiceLoop.value, 'ptt_stt')
+    activeRec.onend = () => {
+      recognition = null
+      finishOnce()
+    }
+    try {
+      activeRec.stop()
+    } catch {
+      recognition = null
+      finishOnce()
+      return
+    }
+    sttFinishTimer = window.setTimeout(finishOnce, 550)
   } else {
-    sttStatusText.value = ''
-    trackUiClick('VOICE_PTT', {
-      target: 'voice-stt',
-      label: `语音转文字按键（${duration}s）`,
-      category: 'VOICE',
-      riskLevel: 'INFO',
-      robotId: props.robot?.vehicle_id,
-      detail: { duration_s: duration, recognized: Boolean(recognized) },
-    })
-    emit('toast', duration < 0.3 ? '按住时间过短，请长按说话或直接输入文字播报' : '未识别到文字，可直接编辑文本框点击播报')
+    finalizePttResult(duration)
+  }
+}
+
+function togglePttStt(): void {
+  if (pttActive.value) {
+    stopPttStt()
+  } else {
+    void startPttStt()
   }
 }
 
@@ -984,8 +1166,14 @@ watch(
   { immediate: true },
 )
 
+onMounted(() => {
+  void refreshMicDevices()
+})
+
 onUnmounted(() => {
   window.clearInterval(pttTimer)
+  window.clearTimeout(sttFinishTimer)
+  stopMicVolumeCapture()
   if (recognition) {
     try {
       recognition.stop()
@@ -1695,13 +1883,36 @@ const combinedTaskRows = computed(() => {
             <div class="op-quick-row">
               <div class="op-subpanel op-voice-subpanel" data-testid="operator-voice-card">
                 <div class="op-subpanel-head">
-                  <h3>语音转文字播报 (TTS)</h3>
-                  <span class="op-mini-tag">
-                    {{ pttActive ? `正在听写 ${pttSeconds.toFixed(1)}s` : sttStatusText || '车载串口喇叭 /voice/speak' }}
-                  </span>
+                  <div class="op-voice-head-left">
+                    <h3>语音转文字播报 (TTS)</h3>
+                    <div
+                      class="op-mic-meter"
+                      :class="{ active: pttActive }"
+                      title="实时麦克风收音电平"
+                      data-testid="op-mic-meter"
+                    >
+                      <span class="op-mic-meter-fill" :style="{ width: `${micLevel}%` }" />
+                    </div>
+                  </div>
+                  <div class="op-voice-head-right">
+                    <select
+                      v-if="micDevices.length > 1"
+                      v-model="selectedMicId"
+                      class="op-mic-select"
+                      aria-label="选择麦克风"
+                      data-testid="op-mic-select"
+                    >
+                      <option v-for="m in micDevices" :key="m.deviceId" :value="m.deviceId">
+                        {{ m.label }}
+                      </option>
+                    </select>
+                    <span class="op-mini-tag">
+                      {{ pttActive ? `收音中 ${pttSeconds.toFixed(1)}s` : sttStatusText || '车载喇叭 /voice/speak' }}
+                    </span>
+                  </div>
                 </div>
 
-                <!-- 第一行：按住说话转文字 + 可编辑播报输入框 + 单次/循环/停止 -->
+                <!-- 第一行：点击开始/停止麦克风收音转文字 + 可编辑播报输入框 + 单次/循环/停止 -->
                 <div class="op-voice-compose-row">
                   <button
                     type="button"
@@ -1709,21 +1920,17 @@ const combinedTaskRows = computed(() => {
                     :class="{ recording: pttActive }"
                     data-testid="op-ptt-btn"
                     data-audit-ignore
-                    @mousedown="startPttStt"
-                    @mouseup="stopPttStt"
-                    @mouseleave="stopPttStt"
-                    @touchstart.prevent="startPttStt"
-                    @touchend.prevent="stopPttStt"
+                    @click="togglePttStt"
                   >
                     <span class="op-ptt-dot" />
-                    <strong>{{ pttActive ? `松开播报 ${pttSeconds.toFixed(1)}s` : '按住说话·转文字' }}</strong>
+                    <strong>{{ pttActive ? `停止收音 ${pttSeconds.toFixed(1)}s` : '点击说话·收音' }}</strong>
                   </button>
                   <input
                     v-model="voiceText"
                     type="text"
                     class="op-voice-input"
                     maxlength="120"
-                    placeholder="按住说话识别文字，或直接输入播报内容…"
+                    placeholder="点击左侧开始麦克风收音转文字，或直接输入播报内容…"
                     data-testid="op-voice-input"
                     @keyup.enter="sendVoiceSpeak(voiceText, voiceLoop, 'enter_key')"
                   />
@@ -2961,7 +3168,48 @@ const combinedTaskRows = computed(() => {
   padding: 0;
 }
 
-/* 方案 A：语音转文字紧凑工具行 */
+/* 方案 A：语音转文字紧凑工具行 + 实时麦克风音量条 */
+.op-voice-head-left,
+.op-voice-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.op-mic-meter {
+  width: 68px;
+  height: 7px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+  border: 1px solid #cbd5e1;
+}
+
+.op-mic-meter.active {
+  border-color: #3b82f6;
+  background: #dbeafe;
+}
+
+.op-mic-meter-fill {
+  display: block;
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #22c55e, #16a34a, #f59e0b);
+  transition: width 60ms linear;
+}
+
+.op-mic-select {
+  max-width: 130px;
+  height: 22px;
+  border: 1px solid #cbd5e1;
+  border-radius: 5px;
+  background: #ffffff;
+  color: #334155;
+  font-size: 11px;
+  padding: 0 4px;
+}
+
 .op-voice-compose-row {
   display: flex;
   align-items: center;

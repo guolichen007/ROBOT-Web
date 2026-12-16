@@ -226,4 +226,108 @@ describe('DangerousActionModal & OperatorWorkstation', () => {
     expect(wrapper.find('[data-testid="op-mech-frame"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="op-mech-water_valve"]').exists()).toBe(true)
   })
+
+  it('captures microphone audio via getUserMedia on click-to-toggle and sends recognized voice text', async () => {
+    const stopTrack = vi.fn()
+    const getUserMediaMock = vi.fn().mockResolvedValue({
+      getTracks: () => [{ stop: stopTrack }],
+    })
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: {
+        getUserMedia: getUserMediaMock,
+        enumerateDevices: vi.fn().mockResolvedValue([
+          { kind: 'audioinput', deviceId: 'usb-mic', label: 'USB PnP Audio' },
+        ]),
+      },
+    })
+
+    let activeRec: {
+      onresult: ((e: unknown) => void) | null
+      onend: (() => void) | null
+      start: () => void
+      stop: () => void
+    } | null = null
+    class FakeSpeechRecognition {
+      lang = ''
+      continuous = false
+      interimResults = false
+      onresult: ((e: unknown) => void) | null = null
+      onerror: ((e: unknown) => void) | null = null
+      onend: (() => void) | null = null
+      start = vi.fn(() => {
+        // eslint-disable-next-line @typescript-eslint/no-this-alias
+        activeRec = this
+      })
+      stop = vi.fn(() => {
+        this.onend?.()
+      })
+    }
+    ;(window as unknown as { SpeechRecognition?: unknown }).SpeechRecognition = FakeSpeechRecognition
+
+    const spoken: Array<{ text: string; loop: boolean }> = []
+    const Host = defineComponent({
+      components: { OperatorWorkstation },
+      data() {
+        return { slotCode: '01' }
+      },
+      methods: {
+        actionState() {
+          return { allowed: true, reasons: [], labels: [] }
+        },
+        onSpeak(p: { text: string; loop: boolean }) {
+          spoken.push(p)
+        },
+      },
+      template: `
+        <OperatorWorkstation
+          v-model:selected-slot-code="slotCode"
+          :robot="null"
+          site-name="园区停车场"
+          :scene-view="null"
+          pose-state="UNKNOWN"
+          :streams="[]"
+          :alarms="[]"
+          :tasks="[]"
+          :active-task="null"
+          :action-state="actionState"
+          :motion-frozen="false"
+          notice=""
+          @voice-speak="onSpeak"
+        />
+      `,
+    })
+
+    const wrapper = mount(Host, {
+      attachTo: document.body,
+      global: { stubs: { 't-button': true } },
+    })
+    mountedWrappers.push(wrapper)
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="op-mic-meter"]').exists()).toBe(true)
+    await wrapper.find('[data-testid="op-ptt-btn"]').trigger('click')
+    await flushPromises()
+
+    expect(getUserMediaMock).toHaveBeenCalledTimes(1)
+    expect(activeRec).toBeTruthy()
+    activeRec!.onresult?.({
+      resultIndex: 0,
+      results: {
+        length: 1,
+        0: { isFinal: true, 0: { transcript: '测试车载喇叭播报' } },
+      },
+    })
+    await nextTick()
+    expect((wrapper.find('[data-testid="op-voice-input"]').element as HTMLInputElement).value).toBe(
+      '测试车载喇叭播报',
+    )
+
+    // Click again to stop recording -> stops audio track & emits voiceSpeak
+    await wrapper.find('[data-testid="op-ptt-btn"]').trigger('click')
+    await flushPromises()
+    expect(stopTrack).toHaveBeenCalled()
+    expect(spoken).toEqual([{ text: '测试车载喇叭播报', loop: false }])
+    delete (window as unknown as { SpeechRecognition?: unknown }).SpeechRecognition
+  })
 })

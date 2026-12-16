@@ -1124,12 +1124,70 @@ async function resetEstop() {
   }
 }
 
+async function dispatchOperatorAction(
+  actionKey: string,
+  label: string,
+  params: Record<string, unknown> = {},
+): Promise<boolean> {
+  if (!robot.value) {
+    toast(`当前无在线车辆，无法执行${label}`)
+    return false
+  }
+  const supported = robot.value.supported_commands ?? []
+  const frozen = opsReadiness.value?.control_frozen !== false
+  if (frozen) {
+    toast(`${label}当前未放行：云端实车下行门禁处于冻结状态`)
+    return false
+  }
+  if (!supported.includes(actionKey)) {
+    const state = ops.state(actionKey)
+    toast(`${label}当前未放行：${state.labels.join('、') || `车辆能力未声明 ${actionKey}`}`)
+    return false
+  }
+  busyCommand.value = actionKey
+  try {
+    const { data } = await api.post(
+      `/robots/${robot.value.vehicle_id}/commands/action`,
+      { action: actionKey, params },
+      { headers: { 'Idempotency-Key': newUuid() } },
+    )
+    await monitor.loadSnapshot()
+    toast(`${label}指令已下发车端（${data.command_code || data.command_id || '已入队'}），等待回执`)
+    return true
+  } catch (reason) {
+    toast(friendlyError(reason))
+    return false
+  } finally {
+    busyCommand.value = ''
+  }
+}
+
+async function operatorPatrolAction(actionKey: 'patrol_start' | 'patrol_resume', label: string): Promise<void> {
+  if (robot.value?.supported_commands?.includes(actionKey)) {
+    await dispatchOperatorAction(actionKey, label)
+    return
+  }
+  await patrol()
+}
+
+async function operatorReturnHome(): Promise<void> {
+  if (robot.value?.supported_commands?.includes('return_home')) {
+    await dispatchOperatorAction('return_home', '一键返航')
+    return
+  }
+  await home()
+}
+
 async function operatorNavigateToSlot(slotCode: string): Promise<void> {
   if (!robot.value) {
     toast('当前无在线车辆，无法前往车位')
     return
   }
   const cleanCode = slotCode.replace(/^A-/i, '')
+  if (robot.value.supported_commands?.includes('navigate_slot')) {
+    await dispatchOperatorAction('navigate_slot', `前往 ${cleanCode} 号车位`, { slot_code: cleanCode })
+    return
+  }
   const scene = sceneView.value?.scene
   const matchedSceneSlot = (scene?.parking_slots ?? []).find(
     (s) => s.code.replace(/^A-/i, '') === cleanCode,
@@ -1152,12 +1210,7 @@ async function operatorNavigateToSlot(slotCode: string): Promise<void> {
 }
 
 function operatorDeviceAction(actionKey: string, label: string): void {
-  const state = ops.state(actionKey)
-  if (!state.allowed) {
-    toast(`${label}当前未放行：${state.labels.join('、') || '实车控制门禁已冻结或未接入设备反馈'}（已记录高危审计）`)
-    return
-  }
-  toast(`${label}指令已校验通过并提交队列`)
+  void dispatchOperatorAction(actionKey, label)
 }
 
 onMounted(() => {
@@ -1196,10 +1249,10 @@ onUnmounted(() => {
     :manual-allowed="ops.allowed('manual_control')"
     :motion-frozen="opsReadiness?.control_frozen !== false"
     :notice="notice"
-    @patrol-start="patrol"
+    @patrol-start="operatorPatrolAction('patrol_start', '开始巡逻')"
     @patrol-stop="stop"
-    @patrol-resume="patrol"
-    @return-home="home"
+    @patrol-resume="operatorPatrolAction('patrol_resume', '恢复巡逻')"
+    @return-home="operatorReturnHome"
     @navigate-slot="operatorNavigateToSlot"
     @stop-target="stop"
     @estop="estop"
@@ -1208,6 +1261,10 @@ onUnmounted(() => {
     @shutdown-vehicle="operatorDeviceAction('shutdown_vehicle', '关闭车辆')"
     @fire-blanket-deploy="operatorDeviceAction('fire_shield_open', '展开防火布')"
     @fire-blanket-retract="operatorDeviceAction('fire_shield_close', '收起防火布')"
+    @voice-speak="(p) => dispatchOperatorAction('voice_speak', '语音播报', p)"
+    @voice-stop="dispatchOperatorAction('voice_stop', '停止语音播报')"
+    @chassis-mode-change="(mode) => dispatchOperatorAction('chassis_mode', '底盘模式切换', { mode: mode === 'ROS_AUTO' ? 3 : 0 })"
+    @mechanism-regs="(p) => dispatchOperatorAction('mechanism_regs', p.label, { regs: p.regs })"
     @toast="toast"
   />
   <main v-else class="yd-monitor-view console-v21" :class="{ 'is-alarm': Boolean(primaryAlarm) }">

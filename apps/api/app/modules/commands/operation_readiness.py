@@ -111,9 +111,11 @@ def operation_readiness(
             permission = V1_ACTIONS[name][1]
         else:
             key, permission = ACTIONS[name]
+            vehicle_ready_map = readiness.get("vehicle_actions_ready") or {}
             if name in NOT_IMPLEMENTED:
-                reasons.append(NOT_IMPLEMENTED[name])
-            elif not _legacy(readiness, key):
+                if vehicle_ready_map.get(name) is not True:
+                    reasons.append(NOT_IMPLEMENTED[name])
+            elif not _legacy(readiness, key) and vehicle_ready_map.get(name) is not True:
                 reasons.extend(readiness.get("readiness_reasons") or ["NOT_READY"])
         if not online:
             reasons.append(f"ROBOT_{robot.online_state or 'UNKNOWN'}")

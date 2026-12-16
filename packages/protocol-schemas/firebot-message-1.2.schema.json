@@ -188,7 +188,31 @@
         "priority": { "type": "integer", "minimum": 0, "maximum": 100 },
         "source": { "const": "WEB" },
         "operator_id": { "type": "string", "minLength": 1 },
-        "cmd": { "enum": ["manual_control", "stop_motion", "emergency_stop", "reset_estop", "return_dock", "patrol", "extinguish", "cancel_task"] },
+        "cmd": {
+          "enum": [
+            "manual_control",
+            "stop_motion",
+            "emergency_stop",
+            "reset_estop",
+            "return_dock",
+            "patrol",
+            "extinguish",
+            "cancel_task",
+            "start_vehicle",
+            "shutdown_vehicle",
+            "patrol_start",
+            "patrol_resume",
+            "navigate_slot",
+            "return_home",
+            "fire_shield_open",
+            "fire_shield_close",
+            "fire_shield_stop",
+            "voice_speak",
+            "voice_stop",
+            "chassis_mode",
+            "mechanism_regs"
+          ]
+        },
         "params": { "type": "object" }
       },
       "allOf": [

@@ -103,6 +103,28 @@ class CommandRequest(BaseModel):
     params: dict = Field(default_factory=dict)
 
 
+CANONICAL_ACTION_PERMS: dict[str, str] = {
+    "start_vehicle": "robot.control.task",
+    "shutdown_vehicle": "robot.control.stop",
+    "patrol_start": "patrol.create",
+    "patrol_resume": "patrol.create",
+    "navigate_slot": "robot.control.task",
+    "return_home": "patrol.create",
+    "fire_shield_open": "robot.control.device",
+    "fire_shield_close": "robot.control.device",
+    "fire_shield_stop": "robot.control.device",
+    "voice_speak": "robot.control.task",
+    "voice_stop": "robot.control.task",
+    "chassis_mode": "robot.control.manual",
+    "mechanism_regs": "robot.control.device",
+}
+
+
+class VehicleActionRequest(BaseModel):
+    action: str = Field(min_length=2, max_length=64)
+    params: dict = Field(default_factory=dict)
+
+
 @router.post("/robots/{robot_id}/commands/manual")
 def manual(
     robot_id: str,
@@ -371,6 +393,69 @@ def return_dock(
         **request_meta(request),
     )
     db.commit()
+    return response
+
+
+@router.post("/robots/{robot_id}/commands/action", status_code=202)
+def vehicle_action_command(
+    robot_id: str,
+    payload: VehicleActionRequest,
+    request: Request,
+    db: DbSession,
+    auth: CurrentAuth,
+    idempotency_key: str = Header(alias="Idempotency-Key"),
+) -> dict:
+    """Canonical MQTT 下行控制命令统一入口（经 RBAC、能力声明、Idempotency、Outbox 与 final_publish_gate）。"""
+    required_perm = CANONICAL_ACTION_PERMS.get(payload.action)
+    if not required_perm:
+        raise PlatformError("ACTION_NOT_SUPPORTED", f"不支持的控制动作: {payload.action}")
+    if required_perm not in auth.permissions:
+        raise PlatformError("PERMISSION_DENIED", f"缺少控制权限: {required_perm}", status_code=403)
+    robot = find_robot(db, robot_id, auth)
+    assert_robot_can_execute(db, robot, payload.action)
+    endpoint = f"/robots/{robot.id}/commands/action/{payload.action}"
+    body = payload.model_dump()
+    cached = lookup(
+        db,
+        actor_id=auth.user.id,
+        endpoint=endpoint,
+        key=idempotency_key,
+        payload=body,
+    )
+    if cached:
+        return cached.response_json
+    command = create_durable_command(
+        db,
+        robot=robot,
+        operator_id=auth.user.id,
+        cmd=payload.action,
+        params=payload.params,
+        ttl_ms=30_000,
+        priority=75 if payload.action in {"shutdown_vehicle", "fire_shield_stop"} else 60,
+    )
+    db.flush()
+    response = serialize_model(command)
+    store(
+        db,
+        actor_id=auth.user.id,
+        endpoint=endpoint,
+        key=idempotency_key,
+        payload=body,
+        response=response,
+        status_code=202,
+    )
+    write_audit(
+        db,
+        action=f"CMD_{payload.action.upper()}",
+        resource_type="COMMAND",
+        user_id=auth.user.id,
+        robot_id=robot.id,
+        resource_id=command.command_id,
+        after={"action": payload.action, "params": payload.params},
+        **request_meta(request),
+    )
+    db.commit()
+    append_event("command.updated", response)
     return response
 
 

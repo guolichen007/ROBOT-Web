@@ -13,6 +13,21 @@ from app.db.models import (
 
 SAFETY_COMMANDS = ("stop_motion", "emergency_stop", "reset_estop")
 AUTONOMOUS_COMMANDS = ("patrol", "extinguish", "return_dock", "cancel_task")
+VEHICLE_CONTROL_ACTIONS = (
+    "start_vehicle",
+    "shutdown_vehicle",
+    "patrol_start",
+    "patrol_resume",
+    "navigate_slot",
+    "return_home",
+    "fire_shield_open",
+    "fire_shield_close",
+    "fire_shield_stop",
+    "voice_speak",
+    "voice_stop",
+    "chassis_mode",
+    "mechanism_regs",
+)
 # This repository contains only ROS-native uplink normalization. There is no
 # ROS1 command publisher/ACK translator in this release, so database flags can
 # describe planned verification but can never enable a path that code does not implement.
@@ -105,6 +120,20 @@ def robot_readiness(db: Session, robot: Robot) -> dict[str, Any]:
             and robot.estop_active is False
         )
         for command in AUTONOMOUS_COMMANDS
+    }
+    vehicle_actions_ready = {
+        command: bool(
+            online
+            and control_contract_ready
+            and ack_contract_ready
+            and ros_command_path_ready
+            and _supports(capability, command)
+            and (
+                robot.estop_active is False
+                or command in {"shutdown_vehicle", "voice_speak", "voice_stop"}
+            )
+        )
+        for command in VEHICLE_CONTROL_ACTIONS
     }
     reasons: list[str] = []
     if not robot.enabled:
@@ -200,6 +229,7 @@ def robot_readiness(db: Session, robot: Robot) -> dict[str, Any]:
         "safety_command_ready": safety,
         "manual_control_ready": manual_ready,
         "autonomous_task_ready": autonomous,
+        "vehicle_actions_ready": vehicle_actions_ready,
         # Deprecated compatibility alias: autonomous patrol readiness only.
         "control_enabled": autonomous["patrol"],
         "readiness_reasons": reasons,
