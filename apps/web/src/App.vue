@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { formatSmoke, smokeLabel } from '@/lib/measurements'
-import { computed, onUnmounted, ref, watch, type Component } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch, type Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Dropdown as TDropdown } from 'tdesign-vue-next'
 import {
@@ -18,6 +18,9 @@ import {
   VehicleIcon,
 } from 'tdesign-icons-vue-next'
 import AlarmCenter from '@/components/AlarmCenter.vue'
+import DangerousActionModal from '@/components/DangerousActionModal.vue'
+import { useWorkspaceMode } from '@/composables/useWorkspaceMode'
+import { installGlobalButtonAudit } from '@/lib/ui-audit'
 import { useAuthStore } from '@/stores/auth'
 import { useMonitorStore } from '@/stores/monitor'
 import { useSystemClock } from '@/composables/useSystemClock'
@@ -127,16 +130,22 @@ const visibleNav = computed<NavItem[]>(() => {
   return result
 })
 
-/** 客户场地操作员单页一站式模式：当账号仅被授予综合监控工作台时，隐藏后台多页菜单，释放全部空间给操作与监控 */
+/** 客户场地操作员单页一站式模式：当账号仅被授予综合监控工作台时，隐藏管理员侧边栏，进入单屏工业操作台 */
 const isSinglePageOperator = computed(
   () =>
+    Boolean(auth.user) &&
     visibleNav.value.length === 1 &&
     visibleNav.value[0]?.path === '/monitor' &&
     !visibleNav.value[0]?.children,
 )
 
+const { preferredAdminViewMode, setAdminViewMode } = useWorkspaceMode()
 const isLogin = computed(() => ['/login', '/change-password'].includes(route.path))
 const isMonitor = computed(() => route.path === '/monitor')
+/** 无侧边栏的单屏操作员工业工作台是否激活（操作员强制激活，管理员可一键切换预览/使用） */
+const isOperatorCockpitActive = computed(
+  () => isMonitor.value && (isSinglePageOperator.value || preferredAdminViewMode.value === 'operator'),
+)
 const robot = computed(() => monitor.robot)
 const activeTask = computed(() => monitor.activeTask)
 const openGroup = ref<string>('')
@@ -248,6 +257,63 @@ const shellSmokeText = computed(() => {
   return telemetryValueLabel(sel.rawValue, effectiveChannelState('smoke'), (v) => formatSmoke(v, robot.value))
 })
 
+const operatorBatteryMeta = computed(() => {
+  const status = robot.value?.robot_status as Record<string, unknown> | null | undefined
+  const voltage = status?.battery_voltage ?? status?.voltage
+  const charge = status?.charge_state
+  const parts = [batteryText()]
+  if (typeof voltage === 'number' && Number.isFinite(voltage)) {
+    parts.push(`${voltage.toFixed(1)}V`)
+  }
+  if (typeof charge === 'string' && charge && charge !== 'IDLE') {
+    parts.push(charge === 'CHARGING' ? '充电中' : charge)
+  }
+  return parts.join(' · ')
+})
+
+const operatorTempText = computed(() => {
+  const status = robot.value?.robot_status as Record<string, unknown> | null | undefined
+  const val = robot.value?.thermal?.value ?? status?.thermal_max_temp
+  if (typeof val === 'number' && Number.isFinite(val)) return `${val.toFixed(1)} °C`
+  const fallback = robot.value?.top_ir ?? robot.value?.bottom_ir
+  if (typeof fallback === 'number' && Number.isFinite(fallback)) return `${fallback.toFixed(1)} °C`
+  return '--'
+})
+
+const operatorTempSev = computed(() => {
+  const status = robot.value?.robot_status as Record<string, unknown> | null | undefined
+  const val =
+    robot.value?.thermal?.value ??
+    (typeof status?.thermal_max_temp === 'number' ? status.thermal_max_temp : undefined) ??
+    robot.value?.top_ir ??
+    robot.value?.bottom_ir
+  if (typeof val !== 'number' || !Number.isFinite(val)) return 'muted'
+  if (val >= 65) return 'danger'
+  if (val >= 45) return 'warn'
+  return 'ok'
+})
+
+const operatorSignalInfo = computed(() => {
+  const status = robot.value?.robot_status as Record<string, unknown> | null | undefined
+  const pct = status?.signal_percent ?? status?.cellular_signal_percent
+  const rat = typeof status?.cellular_rat === 'string' ? status.cellular_rat.toUpperCase() : '5G'
+  if (typeof pct === 'number' && Number.isFinite(pct)) {
+    const sev = pct >= 45 ? 'ok' : pct >= 20 ? 'warn' : 'danger'
+    return { text: `${rat} ${pct.toFixed(0)}%`, sev }
+  }
+  const rssi = status?.signal_dbm ?? status?.signal_rssi ?? status?.rssi
+  if (typeof rssi === 'number' && Number.isFinite(rssi)) {
+    const sev = rssi >= -75 ? 'ok' : rssi >= -90 ? 'warn' : 'danger'
+    return { text: `${rat} ${rssi} dBm`, sev }
+  }
+  const age = freshnessAge.value
+  const stale = robot.value?.integration?.stale_seconds ?? 8
+  const offline = robot.value?.integration?.offline_seconds ?? 20
+  if (age == null || age >= offline) return { text: '断开', sev: 'danger' }
+  if (age >= stale) return { text: `较弱 (${age.toFixed(0)}s)`, sev: 'warn' }
+  return { text: monitor.connected ? '良好' : '重连中', sev: monitor.connected ? 'ok' : 'warn' }
+})
+
 const userInitial = computed(() => (auth.user?.display_name || auth.user?.username || '?').slice(0, 1))
 
 watch(
@@ -285,7 +351,17 @@ watch(
   },
   { immediate: true, flush: 'post' },
 )
-onUnmounted(() => monitor.disconnect())
+let stopGlobalAudit: (() => void) | null = null
+onMounted(() => {
+  stopGlobalAudit = installGlobalButtonAudit(() => ({
+    authenticated: auth.authenticated,
+    robotId: monitor.robot?.vehicle_id ?? null,
+  }))
+})
+onUnmounted(() => {
+  stopGlobalAudit?.()
+  monitor.disconnect()
+})
 
 async function logout(): Promise<void> {
   monitor.disconnect()
@@ -304,8 +380,9 @@ function onUserMenuClick(data: { value?: unknown }): void {
        :value 输入（坐标/容差等）会被模型值覆盖——用户输入在提交前被抹掉。无插槽 RouterView
        不随 App 重渲染（props 不变即跳过），页面只随自身依赖更新。key 语义不变（按 path 重建）。 -->
   <RouterView v-if="isLogin" :key="route.path" />
-  <div v-else class="app-shell">
+  <div v-else class="app-shell" :class="{ 'app-shell--operator': isOperatorCockpitActive }">
     <aside
+      v-if="!isOperatorCockpitActive"
       class="sidebar"
       :class="{ 'sidebar--console': isMonitor, 'sidebar--operator-single': isSinglePageOperator }"
       :data-operator-mode="isSinglePageOperator ? 'single-page' : 'multi-page'"
@@ -358,12 +435,28 @@ function onUserMenuClick(data: { value?: unknown }): void {
     </aside>
     <main class="workspace">
       <div id="workspace-alert" class="workspace-alert"></div>
-      <header class="topbar">
+      <header class="topbar" :class="{ 'topbar--operator': isOperatorCockpitActive }">
         <div v-if="isMonitor" class="hmi-title">
+          <img v-if="isOperatorCockpitActive" class="operator-brand-mini" :src="brandLogo" alt="友道智造" />
           <h1>智能灭火机器人监控系统</h1>
-          <span v-if="isSinglePageOperator" class="operator-mode-badge" data-testid="operator-workstation-badge"
-            >客户现场操作工作台</span
-          >
+          <div v-if="isOperatorCockpitActive" class="operator-top-pills" data-testid="operator-telemetry-pills">
+            <span class="op-top-pill" :class="sevLabel(sevClass.robot)">
+              车辆：<b>{{ robot?.vehicle_id || '待连' }}</b>
+              ({{ robot?.online_state === 'ONLINE' ? '在线' : robot?.online_state === 'STALE' ? '陈旧' : '离线' }})
+            </span>
+            <span class="op-top-pill" :class="sevLabel(sevClass.battery)" data-testid="op-pill-battery">
+              电量：<b>{{ operatorBatteryMeta }}</b>
+            </span>
+            <span class="op-top-pill" :class="sevLabel(sevClass.smoke)" data-testid="op-pill-smoke">
+              烟雾：<b>{{ shellSmokeText }}</b>
+            </span>
+            <span class="op-top-pill" :class="operatorTempSev" data-testid="op-pill-temp">
+              热成像：<b>{{ operatorTempText }}</b>
+            </span>
+            <span class="op-top-pill" :class="operatorSignalInfo.sev" data-testid="op-pill-signal">
+              信号：<b>{{ operatorSignalInfo.text }}</b>
+            </span>
+          </div>
         </div>
         <div v-else class="status-area">
           <div class="status-primary">
@@ -409,6 +502,26 @@ function onUserMenuClick(data: { value?: unknown }): void {
           </div>
         </div>
         <div class="user-side">
+          <button
+            v-if="isMonitor && !isSinglePageOperator && !isOperatorCockpitActive"
+            type="button"
+            class="view-mode-switch-btn"
+            data-testid="switch-to-operator-view"
+            data-audit-ignore
+            @click="setAdminViewMode('operator')"
+          >
+            切换操作员单屏界面
+          </button>
+          <button
+            v-else-if="isMonitor && !isSinglePageOperator && isOperatorCockpitActive"
+            type="button"
+            class="view-mode-switch-btn is-back"
+            data-testid="switch-to-admin-view"
+            data-audit-ignore
+            @click="setAdminViewMode('admin')"
+          >
+            返回管理员后台
+          </button>
           <span v-if="isMonitor" class="hmi-link-state" :data-connected="monitor.connected"
             >● {{ monitor.connected ? '已连接' : '未连接' }}</span
           >
@@ -422,16 +535,23 @@ function onUserMenuClick(data: { value?: unknown }): void {
             <button class="user-trigger" type="button">
               <span class="avatar">{{ userInitial }}</span>
               <b>{{ auth.user?.display_name || auth.user?.username }}</b>
+              <span v-if="isOperatorCockpitActive" class="user-role-tag">{{
+                isSinglePageOperator ? '操作员' : '管理员预览'
+              }}</span>
               <ChevronDownIcon class="user-chevron" />
             </button>
           </t-dropdown>
         </div>
       </header>
-      <section class="page" :class="{ 'page--monitor': isMonitor }">
+      <section
+        class="page"
+        :class="{ 'page--monitor': isMonitor, 'page--operator': isOperatorCockpitActive }"
+      >
         <RouterView :key="route.path" />
       </section>
     </main>
   </div>
+  <DangerousActionModal />
 </template>
 
 <style scoped>
@@ -450,5 +570,72 @@ function onUserMenuClick(data: { value?: unknown }): void {
 .hmi-title {
   display: flex;
   align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.operator-brand-mini {
+  height: 28px;
+  width: auto;
+  object-fit: contain;
+}
+.operator-top-pills {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: 8px;
+}
+.op-top-pill {
+  font-size: 12px;
+  color: #334155;
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  padding: 2px 10px;
+  white-space: nowrap;
+}
+.op-top-pill.ok {
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+  color: #065f46;
+}
+.op-top-pill.warn {
+  background: #fffbeb;
+  border-color: #fde68a;
+  color: #92400e;
+}
+.op-top-pill.danger {
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: #991b1b;
+}
+.view-mode-switch-btn {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid #146cff;
+  background: #edf4ff;
+  color: #146cff;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.view-mode-switch-btn:hover {
+  background: #146cff;
+  color: #ffffff;
+}
+.view-mode-switch-btn.is-back {
+  border-color: #0f172a;
+  background: #0f172a;
+  color: #ffffff;
+}
+.user-role-tag {
+  font-size: 11px;
+  font-weight: 700;
+  color: #146cff;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 4px;
+  padding: 0 5px;
 }
 </style>

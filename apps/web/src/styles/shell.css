@@ -9,6 +9,25 @@
   background: var(--yd-bg);
 }
 
+.app-shell--operator {
+  grid-template-columns: 1fr;
+}
+
+.app-shell--operator .workspace {
+  grid-column: 1;
+}
+
+.topbar.topbar--operator {
+  height: 58px;
+  padding: 0 18px;
+  justify-content: space-between;
+}
+
+.page--operator {
+  padding: 0 !important;
+  overflow: hidden;
+}
+
 /* ---------------- Sidebar ---------------- */
 .sidebar {
   position: fixed;

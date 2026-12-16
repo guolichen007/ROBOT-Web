@@ -95,6 +95,7 @@ class ManualCommand(BaseModel):
     control_session_id: str
     seq: int = Field(ge=0)
     linear: float = Field(ge=-0.4, le=0.4)
+    lateral: float = Field(default=0.0, ge=-0.4, le=0.4)
     angular: float = Field(ge=-1.0, le=1.0)
 
 
@@ -123,10 +124,12 @@ def manual(
             "真实运动参数与 500ms watchdog 尚未验证",
         )
     max_reverse = profile.max_manual_reverse_mps if profile.reverse_allowed else 0.0
+    max_lateral = min(0.4, float(profile.max_manual_forward_mps))
     clamped_linear = min(
         profile.max_manual_forward_mps,
         max(-float(max_reverse or 0.0), payload.linear),
     )
+    clamped_lateral = max(-max_lateral, min(max_lateral, payload.lateral))
     clamped_angular = max(
         -profile.max_manual_angular_radps,
         min(profile.max_manual_angular_radps, payload.angular),
@@ -141,7 +144,7 @@ def manual(
         robot=robot,
         operator_id=auth.user.id,
         cmd="manual_control",
-        params={"linear_x": clamped_linear, "angular_z": clamped_angular},
+        params={"linear_x": clamped_linear, "linear_y": clamped_lateral, "angular_z": clamped_angular},
         ttl_ms=500,
         priority=80,
         lease_id=payload.lease_id,
@@ -167,8 +170,12 @@ def manual(
         "accepted": True,
         "expires_at": command["expires_at"],
         "seq": payload.seq,
-        "applied": {"linear": clamped_linear, "angular": clamped_angular},
-        "clamped": clamped_linear != payload.linear or clamped_angular != payload.angular,
+        "applied": {"linear": clamped_linear, "lateral": clamped_lateral, "angular": clamped_angular},
+        "clamped": (
+            clamped_linear != payload.linear
+            or clamped_lateral != payload.lateral
+            or clamped_angular != payload.angular
+        ),
     }
 
 

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import DataTable from '@/components/DataTable.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StateChip from '@/components/StateChip.vue'
@@ -70,6 +71,7 @@ interface UserRow {
 }
 
 const auth = useAuthStore()
+const router = useRouter()
 const filters = reactive({ q: '', status: '', role: '' })
 const { rows, loading, error, load } = useAsyncList<UserRow>(
   async () => (await api.get('/admin/users', { params: cleanParams(filters) })).data,
@@ -377,6 +379,14 @@ onMounted(async () => {
             @click="open('authz', row as UserRow)"
           >
             配置权限与范围
+          </button>
+          <button
+            v-if="auth.can('audit.read')"
+            type="button"
+            :data-testid="`user-audit-${row.username}`"
+            @click="router.push({ path: '/audit', query: { user_id: String(row.id) } })"
+          >
+            操作日志
           </button>
           <button type="button" @click="open('edit', row as UserRow)">编辑</button>
           <button

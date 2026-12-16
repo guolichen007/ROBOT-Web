@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { FullscreenIcon, VideoCameraIcon } from 'tdesign-icons-vue-next'
 import { api, errorMessage } from '@/lib/api'
 import { useSystemClock } from '@/composables/useSystemClock'
@@ -14,8 +14,9 @@ const props = withDefaults(
     title: string
     prominent?: boolean
     active?: boolean
+    autoConnect?: boolean
   }>(),
-  { prominent: false, active: true },
+  { prominent: false, active: true, autoConnect: false },
 )
 const video = ref<HTMLVideoElement>()
 const stage = ref<HTMLDivElement>()
@@ -387,6 +388,12 @@ watch(
     if (next === 'DISABLED') void disconnect()
   },
 )
+
+onMounted(() => {
+  if (props.autoConnect && props.active && canPlay.value) {
+    void connect()
+  }
+})
 
 onUnmounted(() => {
   disposed = true

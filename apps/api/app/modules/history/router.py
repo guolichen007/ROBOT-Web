@@ -10,6 +10,16 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 
 from app.core.audit import write_audit
+from app.core.audit_archive import (
+    classify_audit_risk,
+    compress_audit_logs,
+    enrich_audit_row,
+    get_archive_entry_and_path,
+    list_archives,
+    preview_archive_records,
+    purge_expired_archives,
+    save_retention_policy,
+)
 from app.core.dependencies import AuthContext, CurrentAuth, DbSession, request_meta
 from app.core.scope import alarm_scope_clause, scoped_robot_ids, task_scope_clause
 from app.core.serialization import serialize_model
@@ -233,6 +243,8 @@ def audit_rows(
     robot_id: str | None,
     action: str | None,
     result: str | None,
+    risk_level: str | None = None,
+    dangerous_only: bool = False,
     start: datetime | None,
     end: datetime | None,
     limit: int,
@@ -250,14 +262,20 @@ def audit_rows(
     if result:
         query = query.where(AuditLog.result == result)
     query = query.where(*audit_scope_filters(db, auth))
-    query = range_filter(query, AuditLog.created_at, start, end).limit(min(limit, EXPORT_MAX_ROWS))
+    fetch_limit = min(max(limit * 3 if (risk_level or dangerous_only) else limit, limit), EXPORT_MAX_ROWS)
+    query = range_filter(query, AuditLog.created_at, start, end).limit(fetch_limit)
     robots, users = _names(db)
+    want_risk = (risk_level or "").upper()
     rows = []
     for log in db.scalars(query).all():
-        item = serialize_model(log)
-        item["user_name"] = users.get(log.user_id or "")
-        item["robot_vehicle_id"] = robots.get(log.robot_id or "")
+        item = enrich_audit_row(log, users=users, robots=robots)
+        if dangerous_only and not item["is_dangerous"]:
+            continue
+        if want_risk and item["risk_level"] != want_risk:
+            continue
         rows.append(item)
+        if len(rows) >= min(limit, EXPORT_MAX_ROWS):
+            break
     return rows
 
 
@@ -320,6 +338,8 @@ def operations(
     robot_id: str | None = None,
     action: str | None = None,
     result: str | None = None,
+    risk_level: str | None = None,
+    dangerous_only: bool = False,
     start: datetime | None = None,
     end: datetime | None = None,
     limit: int = 1000,
@@ -332,6 +352,8 @@ def operations(
         robot_id=robot_id,
         action=action,
         result=result,
+        risk_level=risk_level,
+        dangerous_only=dangerous_only,
         start=start,
         end=end,
         limit=limit,
@@ -347,6 +369,12 @@ class UiClickEventInput(BaseModel):
     action: str = Field(min_length=2, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
     page: str = Field(default="/monitor", max_length=128)
     target: str = Field(default="", max_length=128)
+    label: str = Field(default="", max_length=128)
+    category: str = Field(default="", max_length=32)
+    risk_level: str = Field(default="INFO", max_length=16)
+    confirmation_state: str = Field(default="NONE", max_length=16)
+    reason: str = Field(default="", max_length=300)
+    result: str = Field(default="SUCCESS", pattern=r"^(SUCCESS|CANCELLED|BLOCKED|DENIED|FAILED)$")
     robot_id: str | None = Field(default=None, max_length=64)
     detail: dict[str, Any] = Field(default_factory=dict)
 
@@ -358,14 +386,14 @@ def record_ui_click_event(
     db: DbSession,
     auth: CurrentAuth,
 ) -> dict:
-    """记录操作员/管理员在 Web 端的关键点击与交互行为，供管理员日志监控追溯。"""
+    """记录操作员/管理员在 Web 端的关键点击、高危二次确认及拦截取消行为，供故障排查追溯。"""
     try:
         r = get_redis()
         rate_key = f"ui-audit-rate:{auth.user.id}"
         count = int(r.incr(rate_key))
         if count == 1:
             r.expire(rate_key, 10)
-        if count > 80:
+        if count > 120:
             raise HTTPException(429, "操作日志上报频率过高")
     except HTTPException:
         raise
@@ -392,28 +420,48 @@ def record_ui_click_event(
         if isinstance(v, (str, int, float, bool)) or v is None:
             safe_detail[str(k)[:48]] = v if not isinstance(v, str) else v[:200]
 
+    after_payload: dict[str, Any] = {
+        "page": payload.page,
+        "target": payload.target,
+        "label": payload.label[:128] if payload.label else payload.target[:128],
+        "category": payload.category.upper()[:32] if payload.category else "",
+        "risk_level": payload.risk_level.upper()[:16],
+        "confirmation_state": payload.confirmation_state.upper()[:16],
+        "reason": payload.reason[:300] if payload.reason else "",
+        "vehicle_id": vehicle_id_label or payload.robot_id,
+        "detail": safe_detail,
+    }
+    classified = classify_audit_risk(action_code[:64], after_payload, payload.result)
+    after_payload["risk_level"] = classified["risk_level"]
+    after_payload["is_dangerous"] = classified["is_dangerous"]
+    after_payload["confirmation_state"] = classified["confirmation_state"]
+    after_payload["category"] = classified["category"]
+
     row = write_audit(
         db,
         action=action_code[:64],
-        resource_type="UI_ACTION",
+        resource_type="UI_DANGEROUS_ACTION" if classified["is_dangerous"] else "UI_ACTION",
         user_id=auth.user.id,
         robot_id=resolved_robot_id,
         resource_id=payload.target[:64] if payload.target else None,
-        after={
-            "page": payload.page,
-            "target": payload.target,
-            "vehicle_id": vehicle_id_label or payload.robot_id,
-            "detail": safe_detail,
-        },
+        after=after_payload,
+        result=payload.result,
         **request_meta(request),
     )
     db.commit()
-    return {"id": row.id, "action": row.action, "created_at": row.created_at.isoformat()}
+    return {
+        "id": row.id,
+        "action": row.action,
+        "risk_level": classified["risk_level"],
+        "is_dangerous": classified["is_dangerous"],
+        "confirmation_state": classified["confirmation_state"],
+        "created_at": row.created_at.isoformat(),
+    }
 
 
 @router.get("/operations/summary")
 def operations_summary(db: DbSession, auth: CurrentAuth) -> dict:
-    """管理员操作日志监控 24 小时统计汇总。"""
+    """管理员操作日志监控 24 小时统计汇总（含危险操作与二次确认拦截统计）。"""
     _require(auth, "audit.read")
     since = datetime.now(UTC) - timedelta(hours=24)
     rows = db.scalars(
@@ -426,6 +474,9 @@ def operations_summary(db: DbSession, auth: CurrentAuth) -> dict:
     control_actions = 0
     auth_events = 0
     denied = 0
+    dangerous_24h = 0
+    critical_24h = 0
+    cancelled_dangerous_24h = 0
     active_users: set[str] = set()
     action_counts: dict[str, int] = {}
     for row in rows:
@@ -433,9 +484,16 @@ def operations_summary(db: DbSession, auth: CurrentAuth) -> dict:
             active_users.add(row.user_id)
         act = str(row.action or "")
         action_counts[act] = action_counts.get(act, 0) + 1
+        meta = classify_audit_risk(act, row.after_json, row.result)
+        if meta["is_dangerous"]:
+            dangerous_24h += 1
+            if meta["risk_level"] == "CRITICAL":
+                critical_24h += 1
+            if meta["confirmation_state"] == "CANCELLED":
+                cancelled_dangerous_24h += 1
         if act.startswith("UI_CLICK_"):
             ui_clicks += 1
-        if any(k in act for k in ("COMMAND", "TASK", "MANUAL", "ESTOP", "STOP", "HOME", "PATROL", "SLOT", "DEVICE", "VOICE")):
+        if any(k in act for k in ("COMMAND", "TASK", "MANUAL", "ESTOP", "STOP", "HOME", "PATROL", "SLOT", "DEVICE", "VOICE", "SHIELD", "BLANKET")):
             control_actions += 1
         if act.startswith("AUTH_") or act.startswith("USER_"):
             auth_events += 1
@@ -449,6 +507,9 @@ def operations_summary(db: DbSession, auth: CurrentAuth) -> dict:
         "control_actions_24h": control_actions,
         "auth_events_24h": auth_events,
         "denied_24h": denied,
+        "dangerous_24h": dangerous_24h,
+        "critical_24h": critical_24h,
+        "cancelled_dangerous_24h": cancelled_dangerous_24h,
         "active_users_24h": len(active_users),
         "top_actions": [{"action": k, "count": v} for k, v in top_actions],
     }
@@ -462,6 +523,8 @@ def audit(
     robot_id: str | None = None,
     action: str | None = None,
     result: str | None = None,
+    risk_level: str | None = None,
+    dangerous_only: bool = False,
     start: datetime | None = None,
     end: datetime | None = None,
     limit: int = 1000,
@@ -474,10 +537,191 @@ def audit(
         robot_id=robot_id,
         action=action,
         result=result,
+        risk_level=risk_level,
+        dangerous_only=dangerous_only,
         start=start,
         end=end,
         limit=limit,
     )
+
+
+class CompressArchiveInput(BaseModel):
+    start: datetime | None = None
+    end: datetime | None = None
+    older_than_days: int | None = Field(default=None, ge=0, le=3650)
+    note: str = Field(default="", max_length=200)
+    purge_hot: bool = False
+
+
+class RetentionPolicyInput(BaseModel):
+    hot_days: int = Field(ge=1, le=365)
+    archive_retention_days: int = Field(ge=7, le=3650)
+    auto_compress_enabled: bool = True
+    compress_level: int = Field(default=6, ge=1, le=9)
+
+
+@router.get("/audit-archives")
+def get_audit_archives(db: DbSession, auth: CurrentAuth) -> dict:
+    """查看操作日志压缩归档列表与留存策略。"""
+    _require(auth, "audit.read")
+    return list_archives(db)
+
+
+@router.post("/audit-archives/compress", status_code=201)
+def create_audit_archive(
+    payload: CompressArchiveInput,
+    request: Request,
+    db: DbSession,
+    auth: CurrentAuth,
+) -> dict:
+    """将操作审计记录压缩打包为 .jsonl.gz 归档文件（SHA256 校验留存），供故障追溯。"""
+    _require(auth, "audit.read")
+    if not ({"settings.manage", "user.manage"} & auth.permissions):
+        raise HTTPException(403, "仅管理员可触发审计日志压缩归档")
+    result = compress_audit_logs(
+        db,
+        start=payload.start,
+        end=payload.end,
+        older_than_days=payload.older_than_days if payload.older_than_days else None,
+        created_by_name=auth.user.display_name or auth.user.username,
+        note=payload.note,
+        purge_hot=payload.purge_hot,
+    )
+    if result.get("created"):
+        archive = result["archive"]
+        write_audit(
+            db,
+            action="AUDIT_ARCHIVE_COMPRESS",
+            resource_type="AUDIT_ARCHIVE",
+            user_id=auth.user.id,
+            resource_id=archive["archive_id"],
+            after={
+                "risk_level": "DANGEROUS" if payload.purge_hot else "INFO",
+                "record_count": archive["record_count"],
+                "dangerous_count": archive["dangerous_count"],
+                "compressed_bytes": archive["compressed_bytes"],
+                "saved_percent": archive["saved_percent"],
+                "purged_hot_count": archive["purged_hot_count"],
+                "sha256": archive["sha256"],
+            },
+            **request_meta(request),
+        )
+        db.commit()
+    return result
+
+
+@router.put("/audit-archives/policy")
+def update_audit_archive_policy(
+    payload: RetentionPolicyInput,
+    request: Request,
+    db: DbSession,
+    auth: CurrentAuth,
+) -> dict:
+    """更新热库留存天数与压缩归档保留周期。"""
+    _require(auth, "settings.manage")
+    policy = save_retention_policy(
+        db,
+        hot_days=payload.hot_days,
+        archive_retention_days=payload.archive_retention_days,
+        auto_compress_enabled=payload.auto_compress_enabled,
+        compress_level=payload.compress_level,
+        updated_by=auth.user.id,
+    )
+    write_audit(
+        db,
+        action="AUDIT_RETENTION_POLICY_UPDATE",
+        resource_type="AUDIT_ARCHIVE",
+        user_id=auth.user.id,
+        resource_id="audit_retention_policy",
+        after={"risk_level": "WARNING", "policy": policy},
+        **request_meta(request),
+    )
+    db.commit()
+    return {"policy": policy}
+
+
+@router.get("/audit-archives/{archive_id}/preview")
+def preview_audit_archive(
+    archive_id: str,
+    auth: CurrentAuth,
+    risk_level: str | None = None,
+    dangerous_only: bool = False,
+    q: str | None = None,
+    limit: int = 200,
+) -> dict:
+    """在线流式解压检索压缩归档日志，并实时校验 SHA256 完整性。"""
+    _require(auth, "audit.read")
+    res = preview_archive_records(
+        archive_id,
+        risk_level=risk_level,
+        dangerous_only=dangerous_only,
+        q=q,
+        limit=limit,
+    )
+    if res is None:
+        raise HTTPException(404, "归档包不存在")
+    return res
+
+
+@router.get("/audit-archives/{archive_id}/download")
+def download_audit_archive(
+    archive_id: str,
+    request: Request,
+    db: DbSession,
+    auth: CurrentAuth,
+) -> StreamingResponse:
+    """下载 .jsonl.gz 审计压缩归档包用于离线故障取证。"""
+    _require(auth, "audit.read")
+    found = get_archive_entry_and_path(archive_id)
+    if not found:
+        raise HTTPException(404, "归档包不存在")
+    entry, fpath = found
+    write_audit(
+        db,
+        action="AUDIT_ARCHIVE_DOWNLOAD",
+        resource_type="AUDIT_ARCHIVE",
+        user_id=auth.user.id,
+        resource_id=archive_id,
+        after={"filename": entry["filename"], "sha256": entry["sha256"]},
+        **request_meta(request),
+    )
+    db.commit()
+
+    def _iter_file():
+        with fpath.open("rb") as f:
+            while chunk := f.read(65536):
+                yield chunk
+
+    return StreamingResponse(
+        _iter_file(),
+        media_type="application/gzip",
+        headers={
+            "Content-Disposition": f'attachment; filename="{entry["filename"]}"',
+            "X-Archive-SHA256": str(entry.get("sha256") or ""),
+        },
+    )
+
+
+@router.post("/audit-archives/purge-expired")
+def purge_expired_audit_archives(
+    request: Request,
+    db: DbSession,
+    auth: CurrentAuth,
+) -> dict:
+    """清理已超过留存期的过期压缩归档包（未过期取证归档绝不删除）。"""
+    _require(auth, "settings.manage")
+    res = purge_expired_archives()
+    write_audit(
+        db,
+        action="AUDIT_ARCHIVE_PURGE_EXPIRED",
+        resource_type="AUDIT_ARCHIVE",
+        user_id=auth.user.id,
+        resource_id="expired",
+        after={"risk_level": "DANGEROUS", **res},
+        **request_meta(request),
+    )
+    db.commit()
+    return res
 
 
 EXPORT_COLUMNS: dict[str, list[str]] = {
@@ -522,7 +766,10 @@ EXPORT_COLUMNS: dict[str, list[str]] = {
     "operations": [
         "created_at",
         "user_name",
+        "risk_level",
+        "confirmation_state",
         "action",
+        "button_label",
         "resource_type",
         "resource_id",
         "robot_vehicle_id",
@@ -534,7 +781,10 @@ EXPORT_COLUMNS: dict[str, list[str]] = {
         "created_at",
         "actor_type",
         "user_name",
+        "risk_level",
+        "confirmation_state",
         "action",
+        "button_label",
         "resource_type",
         "resource_id",
         "robot_vehicle_id",
@@ -566,6 +816,8 @@ def export(
     type: str | None = None,
     action: str | None = None,
     result: str | None = None,
+    risk_level: str | None = None,
+    dangerous_only: bool = False,
     start: datetime | None = None,
     end: datetime | None = None,
 ) -> StreamingResponse:
@@ -612,6 +864,8 @@ def export(
             robot_id=robot_id,
             action=action,
             result=result,
+            risk_level=risk_level,
+            dangerous_only=dangerous_only,
             start=start,
             end=end,
             limit=limit,

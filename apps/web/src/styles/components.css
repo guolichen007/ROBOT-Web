@@ -624,12 +624,57 @@ tbody tr:hover {
   background: var(--yd-success-soft);
 }
 .control-grid {
-  margin: 14px auto 8px;
-  width: 208px;
+  margin: 12px auto 8px;
+  width: 244px;
   display: grid;
-  grid-template: repeat(3, 58px) / repeat(3, 64px);
+  grid-template-rows: repeat(3, 56px);
+  grid-template-columns: repeat(3, 76px);
+  gap: 8px;
+  grid-template-areas: 'rotL forward rotR' 'left stop right' '. backward .';
+}
+.control-panel--compact {
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
   gap: 6px;
-  grid-template-areas: '. forward .' 'left stop right' '. backward .';
+}
+.compact-manual-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  color: #0f172a;
+}
+.control-panel--compact .control-grid {
+  margin: 0;
+  width: 100%;
+  flex: 1 1 auto;
+  grid-template-rows: repeat(3, minmax(46px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-areas: 'rotL forward rotR' 'left stop right' '. backward .';
+  gap: 6px;
+}
+.control-panel--compact .direction {
+  font-size: 19px;
+  font-weight: 700;
+  gap: 1px;
+  padding: 4px 0;
+}
+.control-panel--compact .direction small {
+  font-size: 12px;
+  font-weight: 600;
+}
+.control-panel--compact .safety-note {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.35;
 }
 .control-grid.disabled {
   filter: saturate(0.3);
@@ -644,6 +689,7 @@ tbody tr:hover {
   font-size: 20px;
   user-select: none;
   touch-action: none;
+  cursor: pointer;
 }
 .direction small {
   font-size: 11px;
@@ -654,6 +700,12 @@ tbody tr:hover {
   border-color: var(--yd-primary);
   background: var(--yd-primary-soft);
   color: var(--yd-primary);
+}
+.direction.rotate-left {
+  grid-area: rotL;
+}
+.direction.rotate-right {
+  grid-area: rotR;
 }
 .direction.forward {
   grid-area: forward;

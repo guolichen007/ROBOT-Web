@@ -1,0 +1,3284 @@
+<script setup lang="ts">
+import { computed, onUnmounted, reactive, ref, watch } from 'vue'
+import ManualControl from '@/components/ManualControl.vue'
+import SceneMapCanvas from '@/components/SceneMapCanvas.vue'
+import StateChip from '@/components/StateChip.vue'
+import VideoCard from '@/components/VideoCard.vue'
+import { confirmDangerousAction } from '@/composables/useDangerousAction'
+import { R002_REGISTERED_52_SLOTS } from '@/lib/site-visual-slots'
+import { trackUiClick } from '@/lib/ui-audit'
+import { localizationLabel, taskTypeLabel } from '@/lib/ui-labels'
+import siteVisualOverlayUrl from '@/assets/site_visual/r002-2d-v2/site_visual_2d.webp?url'
+import type { ConsoleView, PoseState, ServerSlot } from '@/lib/scene-api'
+import type { ActionState } from '@/composables/useOperationReadiness'
+import type { Alarm, RobotState, StreamInfo, Task } from '@/types'
+
+type VideoSourceType = 'roof_rgb' | 'depth_lidar' | 'roof_thermal'
+type VideoSlotKey = 'primary' | 'topRight' | 'bottomRight'
+type LeftPanelTab = 'logs' | 'schedules' | 'alarms' | 'manual' | 'mechanisms'
+type ChassisMode = 'ROS_AUTO' | 'MANUAL'
+
+interface SpeechRecognitionResultItem {
+  transcript: string
+}
+
+interface SpeechRecognitionResultListLike {
+  length: number
+  [index: number]: { isFinal: boolean; [index: number]: SpeechRecognitionResultItem }
+}
+
+interface SpeechRecognitionEventLike {
+  results: SpeechRecognitionResultListLike
+}
+
+interface SpeechRecognitionLike {
+  lang: string
+  continuous: boolean
+  interimResults: boolean
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null
+  onerror: ((event: { error?: string }) => void) | null
+  onend: (() => void) | null
+  start: () => void
+  stop: () => void
+}
+
+type SpeechRecognitionCtor = new () => SpeechRecognitionLike
+
+interface LocalScheduleItem {
+  id: string
+  name: string
+  routeName: string
+  startTime: string
+  endTime: string
+  dailyCount: number
+  lastRunAt: string
+  statusText: string
+  doneCount: number
+}
+
+interface R002MechanismSpec {
+  id: 'lift' | 'winch' | 'doors' | 'frame' | 'water_valve'
+  label: string
+  modbusRange: string
+  note: string
+  limits: Array<{ key: string; label: string; bitIndex: number }>
+  actions: Array<{ key: string; label: string; reg: string }>
+}
+
+const props = withDefaults(
+  defineProps<{
+    robot: RobotState | null
+    siteName: string
+    sceneView: ConsoleView | null
+    poseState: PoseState
+    streams: StreamInfo[]
+    alarms: Alarm[]
+    tasks: Task[]
+    activeTask: Task | null
+    selectedSlotCode: string
+    actionState: (action: string) => ActionState
+    manualAllowed?: boolean
+    motionFrozen: boolean
+    notice: string
+  }>(),
+  {
+    manualAllowed: false,
+  },
+)
+
+const emit = defineEmits<{
+  'update:selectedSlotCode': [code: string]
+  patrolStart: []
+  patrolStop: []
+  patrolResume: []
+  returnHome: []
+  navigateSlot: [slotCode: string]
+  stopTarget: []
+  estop: []
+  resetEstop: []
+  startVehicle: []
+  shutdownVehicle: []
+  fireBlanketDeploy: []
+  fireBlanketRetract: []
+  voiceSpeak: [payload: { text: string; loop: boolean }]
+  voiceStop: []
+  chassisModeChange: [mode: ChassisMode]
+  toast: [message: string]
+}>()
+
+// ==================== 1+2 三传感器视频墙（默认仅开启 RGB，深度图与红外按需开启省 5G 流量） ====================
+const VIDEO_SENSOR_OPTIONS: Array<{
+  id: VideoSourceType
+  label: string
+  shortLabel: string
+  bandwidthHint: string
+}> = [
+  { id: 'roof_rgb', label: '监控相机 (RGB)', shortLabel: 'RGB', bandwidthHint: '~0.8 Mbps' },
+  { id: 'depth_lidar', label: '雷达深度图', shortLabel: '深度', bandwidthHint: '~0.6 Mbps' },
+  { id: 'roof_thermal', label: '红外热成像', shortLabel: '红外', bandwidthHint: '~0.5 Mbps' },
+]
+
+const videoSlots = reactive<Record<VideoSlotKey, VideoSourceType>>({
+  primary: 'roof_rgb',
+  topRight: 'depth_lidar',
+  bottomRight: 'roof_thermal',
+})
+
+// 按需开启状态：默认仅 RGB 开启，雷达深度图与红外热成像处于待机（5G 省流），用户点击一键拉起或随时关闭
+const sensorEnabled = reactive<Record<VideoSourceType, boolean>>({
+  roof_rgb: true,
+  depth_lidar: false,
+  roof_thermal: false,
+})
+
+const streamsByType = computed(() =>
+  Object.fromEntries(props.streams.map((item) => [item.camera_type, item])),
+)
+
+const activeVideoCount = computed(
+  () => Object.values(sensorEnabled).filter(Boolean).length,
+)
+
+function sensorOption(id: VideoSourceType) {
+  return VIDEO_SENSOR_OPTIONS.find((s) => s.id === id) ?? VIDEO_SENSOR_OPTIONS[0]
+}
+
+function sensorLabel(id: VideoSourceType): string {
+  return sensorOption(id).label
+}
+
+function toggleSensorStream(source: VideoSourceType, enabled: boolean, slot: VideoSlotKey): void {
+  sensorEnabled[source] = enabled
+  trackUiClick(enabled ? 'ENABLE_VIDEO_STREAM' : 'DISABLE_VIDEO_STREAM', {
+    target: `${slot}:${source}`,
+    label: `${enabled ? '按需开启' : '手动关闭'} ${sensorLabel(source)}`,
+    category: 'VIDEO',
+    robotId: props.robot?.vehicle_id,
+    detail: { slot, source, enabled },
+  })
+  emit('toast', enabled ? `已开启 ${sensorLabel(source)} 实时画面` : `已关闭 ${sensorLabel(source)}（已释放 5G 带宽）`)
+}
+
+function assignVideoSlot(slot: VideoSlotKey, targetSource: VideoSourceType): void {
+  const prev = videoSlots[slot]
+  if (prev === targetSource) return
+  const otherKeys: VideoSlotKey[] = ['primary', 'topRight', 'bottomRight'].filter(
+    (k): k is VideoSlotKey => k !== slot,
+  )
+  const holder = otherKeys.find((k) => videoSlots[k] === targetSource)
+  videoSlots[slot] = targetSource
+  if (holder) {
+    videoSlots[holder] = prev
+  }
+  trackUiClick('SWITCH_VIDEO_SLOT', {
+    target: `${slot}:${targetSource}`,
+    label: `切换视频画面（${slot} → ${sensorLabel(targetSource)}）`,
+    category: 'VIDEO',
+    robotId: props.robot?.vehicle_id,
+    detail: { slot, source: targetSource, swapped_with: holder || null },
+  })
+}
+
+function resetDefaultVideoLayout(): void {
+  videoSlots.primary = 'roof_rgb'
+  videoSlots.topRight = 'depth_lidar'
+  videoSlots.bottomRight = 'roof_thermal'
+  sensorEnabled.roof_rgb = true
+  sensorEnabled.depth_lidar = false
+  sensorEnabled.roof_thermal = false
+  emit('toast', '已恢复默认视频布局（仅开启 RGB，深度/红外按需开启）')
+}
+
+// ==================== 车端实时状态派生（底盘模式 / 障碍距离 / 8路舵轮故障 / 8路限位） ====================
+const robotStatusRaw = computed(
+  () => (props.robot?.robot_status as Record<string, unknown> | null | undefined) ?? {},
+)
+
+const chassisMode = ref<ChassisMode>('ROS_AUTO')
+watch(
+  () => robotStatusRaw.value.chassis_mode,
+  (val) => {
+    if (val === 0 || val === 'MANUAL') chassisMode.value = 'MANUAL'
+    else if (val === 3 || val === 'ROS_AUTO') chassisMode.value = 'ROS_AUTO'
+  },
+  { immediate: true },
+)
+
+function setChassisMode(mode: ChassisMode): void {
+  chassisMode.value = mode
+  trackUiClick('SWITCH_CHASSIS_MODE', {
+    target: mode,
+    label: mode === 'ROS_AUTO' ? '底盘切为 ROS 自动模式 (0x0190=3)' : '底盘切为手动模式 (0x0190=0)',
+    category: 'SAFETY',
+    riskLevel: 'WARNING',
+    robotId: props.robot?.vehicle_id,
+    detail: { modbus_reg: '0x0190', value: mode === 'ROS_AUTO' ? 3 : 0 },
+  })
+  emit('chassisModeChange', mode)
+  emit(
+    'toast',
+    mode === 'ROS_AUTO'
+      ? '底盘模式已请求切换为：ROS 自动模式 (0x0190=3)'
+      : '底盘模式已请求切换为：手动模式 (0x0190=0)',
+  )
+}
+
+const obstacleDistanceM = computed<number | null>(() => {
+  const val = robotStatusRaw.value.path_obstacle_distance ?? robotStatusRaw.value.obstacle_distance_m
+  return typeof val === 'number' && Number.isFinite(val) ? val : null
+})
+
+const obstacleTakeover = computed<boolean>(() => robotStatusRaw.value.obstacle_takeover === true)
+
+const WHEEL_NAMES = ['左前行走', '左前转向', '右前行走', '右前转向', '左后行走', '左后转向', '右后行走', '右后转向']
+
+const activeWheelFaults = computed<Array<{ channel: string; code: number }>>(() => {
+  const raw = robotStatusRaw.value.wheel_faults
+  if (!Array.isArray(raw)) return []
+  return raw
+    .map((code, idx) => ({
+      channel: WHEEL_NAMES[idx] ?? `舵轮#${idx + 1}`,
+      code: Number(code) || 0,
+    }))
+    .filter((item) => item.code !== 0)
+})
+
+const ioInputBits = computed<number>(() => {
+  const raw = robotStatusRaw.value.io_inputs_4x404 ?? robotStatusRaw.value.limit_bits
+  return typeof raw === 'number' && Number.isFinite(raw) ? raw : 0
+})
+
+function isLimitTriggered(bitIndex: number): boolean {
+  return Boolean(ioInputBits.value & (1 << (bitIndex - 1)))
+}
+
+// ==================== 顶部预留告警横幅（支持火情告警 + 障碍接管 + 8路舵轮故障，永不遮挡画面或按钮） ====================
+const dismissedBannerKeys = ref<Set<string>>(new Set())
+
+const activeAlertAlarm = computed(
+  () =>
+    props.alarms.find(
+      (a) =>
+        !['RESOLVED', 'CLOSED', 'DISMISSED'].includes(String(a.state || '').toUpperCase()) &&
+        !dismissedBannerKeys.value.has(`alarm:${a.id}`),
+    ) ?? null,
+)
+
+const activeWarningBanner = computed(() => {
+  if (activeAlertAlarm.value) {
+    const a = activeAlertAlarm.value
+    const slotText = a.reported_slot_code
+      ? `${a.reported_slot_code.replace(/^A-/i, '')} 号车位`
+      : a.location_state || '待核实'
+    return {
+      key: `alarm:${a.id}`,
+      badge: '⚠ 现场火警',
+      title: a.fire_type || '消防预警',
+      meta: `编号 ${a.event_code} · 位置：${slotText} · ${(a.last_seen_at || '').slice(11, 19)}`,
+      actionLabel: '定位与查看',
+      kind: 'alarm' as const,
+      alarm: a,
+    }
+  }
+  if (obstacleTakeover.value && !dismissedBannerKeys.value.has('obstacle:takeover')) {
+    const dist = obstacleDistanceM.value != null ? `${obstacleDistanceM.value.toFixed(2)} m` : '近距'
+    return {
+      key: 'obstacle:takeover',
+      badge: '⚠ 遇障接管',
+      title: '障碍物超时未消散，请人工接管',
+      meta: `最近障碍距离 ${dist} · 当前策略：遇障停车`,
+      actionLabel: '打开手动遥控',
+      kind: 'obstacle' as const,
+      alarm: null,
+    }
+  }
+  if (activeWheelFaults.value.length > 0 && !dismissedBannerKeys.value.has('wheel:fault')) {
+    const summary = activeWheelFaults.value
+      .slice(0, 3)
+      .map((f) => `${f.channel}(0x${f.code.toString(16).toUpperCase()})`)
+      .join('、')
+    return {
+      key: 'wheel:fault',
+      badge: '⚠ 舵轮故障',
+      title: `检测到 ${activeWheelFaults.value.length} 路舵轮故障码`,
+      meta: `${summary} · 寄存器 4x324~4x331`,
+      actionLabel: '查看机构状态',
+      kind: 'wheel' as const,
+      alarm: null,
+    }
+  }
+  return null
+})
+
+function handleBannerPrimaryAction(): void {
+  const b = activeWarningBanner.value
+  if (!b) return
+  if (b.kind === 'alarm' && b.alarm) {
+    const clean = String(b.alarm.reported_slot_code || '').replace(/^A-/i, '')
+    if (clean && slotOptions.value.some((s) => s.code === clean)) {
+      emit('update:selectedSlotCode', clean)
+      emit('toast', `已定位告警车位 ${clean} 号`)
+    }
+    switchLeftTab('alarms')
+  } else if (b.kind === 'obstacle') {
+    switchLeftTab('manual')
+  } else {
+    switchLeftTab('mechanisms')
+  }
+}
+
+function dismissWarningBanner(key: string): void {
+  const next = new Set(dismissedBannerKeys.value)
+  next.add(key)
+  dismissedBannerKeys.value = next
+}
+
+// ==================== 左下任务与拓展控制区（手动遥控 / R002 实车 5 组执行器 + 8 路限位） ====================
+const leftPanelTab = ref<LeftPanelTab>('logs')
+
+function switchLeftTab(next: LeftPanelTab): void {
+  leftPanelTab.value = next
+  trackUiClick(next === 'manual' ? 'OPEN_MANUAL_CONTROL' : 'SWITCH_LEFT_PANEL_TAB', {
+    target: next,
+    label:
+      next === 'manual'
+        ? '打开左侧全向手动遥控器'
+        : next === 'mechanisms'
+          ? '打开车端执行机构与限位详情'
+          : `切换任务区：${next}`,
+    category: next === 'manual' ? 'SAFETY' : 'SYSTEM',
+    riskLevel: next === 'manual' ? 'WARNING' : 'INFO',
+    robotId: props.robot?.vehicle_id,
+  })
+}
+
+const R002_MECHANISMS: R002MechanismSpec[] = [
+  {
+    id: 'lift',
+    label: '前后升降',
+    modbusRange: '0x019B / 0x019C',
+    note: '展开第 1 步下降到位后触发后续机构',
+    limits: [
+      { key: 'in2', label: '上限 In2', bitIndex: 2 },
+      { key: 'in1', label: '下限 In1', bitIndex: 1 },
+    ],
+    actions: [
+      { key: 'lift_up', label: '上升', reg: '0x019B' },
+      { key: 'lift_stop', label: '停止', reg: '0x019B=0' },
+      { key: 'lift_down', label: '下降', reg: '0x019C' },
+    ],
+  },
+  {
+    id: 'winch',
+    label: '钢丝绳',
+    modbusRange: '0x0198 / 0x0199',
+    note: '展开第 2 步与左右门联动放绳',
+    limits: [
+      { key: 'in8', label: '放绳 In8', bitIndex: 8 },
+      { key: 'in7', label: '收绳 In7', bitIndex: 7 },
+    ],
+    actions: [
+      { key: 'winch_release', label: '放绳', reg: '0x0198' },
+      { key: 'winch_stop', label: '停止', reg: '0x0198=0' },
+      { key: 'winch_pull', label: '收绳', reg: '0x0199' },
+    ],
+  },
+  {
+    id: 'doors',
+    label: '左右门',
+    modbusRange: '0x019D / 0x019E',
+    note: '6s 定时开关门动作，带到位检测',
+    limits: [
+      { key: 'in5', label: '开门 In5', bitIndex: 5 },
+      { key: 'in6', label: '关门 In6', bitIndex: 6 },
+    ],
+    actions: [
+      { key: 'doors_open', label: '开门 (6s)', reg: '0x019D' },
+      { key: 'doors_close', label: '关门 (6s)', reg: '0x019E' },
+    ],
+  },
+  {
+    id: 'frame',
+    label: '伸缩架',
+    modbusRange: '0x0196 / 0x0197',
+    note: '展开第 3 步前伸至火源车位上方',
+    limits: [
+      { key: 'in16', label: '伸出 In16', bitIndex: 16 },
+      { key: 'in15', label: '收回 In15', bitIndex: 15 },
+    ],
+    actions: [
+      { key: 'frame_extend', label: '伸出', reg: '0x0196' },
+      { key: 'frame_stop', label: '停止', reg: '0x0196=0' },
+      { key: 'frame_retract', label: '收回', reg: '0x0197' },
+    ],
+  },
+  {
+    id: 'water_valve',
+    label: '水阀',
+    modbusRange: '0x019A',
+    note: '展开第 4 步开启喷淋（1=开 / 2=关）',
+    limits: [],
+    actions: [
+      { key: 'valve_open', label: '打开水阀', reg: '0x019A=1' },
+      { key: 'valve_close', label: '关闭水阀', reg: '0x019A=2' },
+    ],
+  },
+]
+
+const shieldActions = computed(() =>
+  [
+    { action: 'fire_shield_open', label: '一键展开' },
+    { action: 'fire_shield_stop', label: '停止' },
+    { action: 'fire_shield_close', label: '一键回收' },
+  ].map((item) => ({ ...item, state: props.actionState(item.action) })),
+)
+
+const mechanismControlsAllowed = computed(() => !props.motionFrozen && shieldActions.value[0]?.state.allowed)
+
+async function onMechanismAction(mech: R002MechanismSpec, action: { key: string; label: string; reg: string }): Promise<void> {
+  const outcome = await confirmDangerousAction({
+    action: `MECH_${action.key.toUpperCase()}`,
+    title: `机构动作确认：${mech.label} · ${action.label}`,
+    riskLevel: 'DANGEROUS',
+    label: `${mech.label}-${action.label}`,
+    targetName: `${props.robot?.vehicle_id || 'R002'} (${action.reg})`,
+    robotId: props.robot?.vehicle_id,
+    category: 'DEVICE',
+    consequences: [
+      `即将对车端寄存器 ${action.reg} 下发「${mech.label} - ${action.label}」动作。`,
+      '请先通过右侧视频确认车周无人员与障碍物干涉。',
+    ],
+    confirmText: `确认${action.label}`,
+  })
+  if (!outcome.confirmed) return
+  emit('toast', `已记录机构动作「${mech.label} · ${action.label}」（${action.reg}）`)
+}
+
+// ==================== 左侧美化地图（紧贴比例适配，无多余两侧留白） ====================
+const showFixedRoute = ref(false)
+const showSlotLabels = ref(true)
+
+const slotOptions = computed<Array<{ id: string; code: string; polygon: Array<{ x: number; y: number }> }>>(() => {
+  const sceneSlots = props.sceneView?.scene?.parking_slots
+  if (sceneSlots && sceneSlots.length > 0) {
+    return sceneSlots.map((s) => ({
+      id: s.slot_id,
+      code: s.code.replace(/^A-/i, ''),
+      polygon: s.polygon,
+    }))
+  }
+  return R002_REGISTERED_52_SLOTS.map((s) => ({
+    id: `fallback-${s.code}`,
+    code: s.code.replace(/^A-/i, ''),
+    polygon: s.polygon,
+  }))
+})
+
+const selectedSlotId = computed(() => {
+  const match = slotOptions.value.find((s) => s.code === props.selectedSlotCode)
+  return match?.id ?? null
+})
+
+const PREVIEW_W = 3228
+const PREVIEW_H = 2912
+const PREVIEW_RES = 0.05
+const PREVIEW_ORIGIN_X = -46.440819
+const PREVIEW_ORIGIN_Y = -43.806923
+const PREVIEW_VIEWBOX = '665 445 2306 1975'
+
+function worldToPreviewUv(pt: { x: number; y: number }): { u: number; v: number } {
+  const u = (pt.x - PREVIEW_ORIGIN_X) / PREVIEW_RES
+  const v = PREVIEW_H - (pt.y - PREVIEW_ORIGIN_Y) / PREVIEW_RES
+  return { u, v }
+}
+
+const previewSlotPolygons = computed(() =>
+  slotOptions.value.map((s) => {
+    const uvs = s.polygon.map(worldToPreviewUv)
+    const cx = uvs.reduce((acc, p) => acc + p.u, 0) / (uvs.length || 1)
+    const cy = uvs.reduce((acc, p) => acc + p.v, 0) / (uvs.length || 1)
+    return {
+      id: s.id,
+      code: s.code,
+      points: uvs.map((p) => `${p.u.toFixed(1)},${p.v.toFixed(1)}`).join(' '),
+      cx,
+      cy,
+    }
+  }),
+)
+
+const fixedRoutePreviewPoints = computed(() => {
+  const scene = props.sceneView?.scene
+  const firstRoute = scene?.routes?.[0]
+  if (scene && firstRoute && firstRoute.points.length >= 2) {
+    const pointById = new Map(scene.points.map((pt) => [pt.point_id, pt]))
+    const coords = firstRoute.points
+      .map((rp) => pointById.get(rp.point_id))
+      .filter((pt): pt is NonNullable<typeof pt> => Boolean(pt))
+    if (coords.length >= 2) {
+      return coords
+        .map((p) => {
+          const uv = worldToPreviewUv(p)
+          return `${uv.u.toFixed(1)},${uv.v.toFixed(1)}`
+        })
+        .join(' ')
+    }
+  }
+  const fallbackWorld = [
+    { x: -13.0, y: -15.5 },
+    { x: 46.0, y: -18.0 },
+    { x: 47.0, y: 12.0 },
+    { x: 64.0, y: 12.0 },
+    { x: 64.0, y: 31.0 },
+    { x: 46.0, y: 31.0 },
+    { x: 46.0, y: 50.0 },
+    { x: 22.0, y: 50.0 },
+  ]
+  return fallbackWorld
+    .map((p) => {
+      const uv = worldToPreviewUv(p)
+      return `${uv.u.toFixed(1)},${uv.v.toFixed(1)}`
+    })
+    .join(' ')
+})
+
+const fixedRouteName = computed(() => {
+  const firstRoute = props.sceneView?.scene?.routes?.[0]
+  if (firstRoute && firstRoute.points.length > 0) {
+    return `${firstRoute.code}（${firstRoute.points.length} 节点）`
+  }
+  return '园区全车位固定巡检主线（01~52）'
+})
+
+function onSceneSlotClick(slot: ServerSlot): void {
+  const cleanCode = slot.code.replace(/^A-/i, '')
+  emit('update:selectedSlotCode', cleanCode)
+  trackUiClick('SELECT_PARKING_SLOT', {
+    target: cleanCode,
+    label: `选中 ${cleanCode} 号车位`,
+    category: 'NAVIGATION',
+    robotId: props.robot?.vehicle_id,
+    detail: { slot_id: slot.slot_id, code: cleanCode },
+  })
+}
+
+function onPreviewSlotClick(code: string): void {
+  emit('update:selectedSlotCode', code)
+  trackUiClick('SELECT_PARKING_SLOT', {
+    target: code,
+    label: `选中 ${code} 号车位`,
+    category: 'NAVIGATION',
+    robotId: props.robot?.vehicle_id,
+    detail: { code, source: 'site_beautified' },
+  })
+}
+
+// ==================== 方案 A：语音转文字 (SpeechRecognition) + 文本直输 + 车端 /voice/speak 播报 ====================
+const voiceText = ref('')
+const voiceLoop = ref(false)
+const voicePlaying = ref(false)
+const pttActive = ref(false)
+const pttSeconds = ref(0)
+const sttStatusText = ref('')
+let pttTimer = 0
+let recognition: SpeechRecognitionLike | null = null
+
+const QUICK_BROADCASTS = [
+  { code: 'obstacle', label: '前方有障碍物', text: '前方检测到障碍物，请注意避让' },
+  { code: 'patrol', label: '巡检请避让', text: '智能灭火车巡检中，请注意避让' },
+  { code: 'firefighting', label: '正在灭火作业', text: '正在执行灭火任务，请周边人员迅速撤离' },
+  { code: 'homing', label: '正在返航', text: '智能灭火车正在返航，请注意通道安全' },
+] as const
+
+function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
+  const win = window as unknown as {
+    SpeechRecognition?: SpeechRecognitionCtor
+    webkitSpeechRecognition?: SpeechRecognitionCtor
+  }
+  return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null
+}
+
+function sendVoiceSpeak(text: string, loop = voiceLoop.value, source = 'manual_text'): void {
+  const cleaned = text.trim()
+  if (!cleaned) {
+    emit('toast', '请先按住说话识别文字，或输入要播报的语音内容')
+    return
+  }
+  voiceText.value = cleaned
+  voicePlaying.value = true
+  trackUiClick('VOICE_SPEAK', {
+    target: 'voice-tts',
+    label: `TTS 语音播报（${loop ? '循环' : '单次'}）：${cleaned.slice(0, 24)}`,
+    category: 'VOICE',
+    riskLevel: 'WARNING',
+    robotId: props.robot?.vehicle_id,
+    detail: { text: cleaned, loop, source, service: '/voice/speak' },
+  })
+  emit('voiceSpeak', { text: cleaned, loop })
+  emit('toast', `已下发${loop ? '循环' : '单次'}语音播报：「${cleaned}」`)
+}
+
+function stopVoiceSpeak(): void {
+  voicePlaying.value = false
+  voiceLoop.value = false
+  trackUiClick('VOICE_STOP', {
+    target: 'voice-tts',
+    label: '停止车载语音播报',
+    category: 'VOICE',
+    robotId: props.robot?.vehicle_id,
+    detail: { service: '/voice/stop' },
+  })
+  emit('voiceStop')
+  emit('toast', '已发送停止语音播报指令 (/voice/stop)')
+}
+
+function startPttStt(): void {
+  if (pttActive.value) return
+  pttActive.value = true
+  pttSeconds.value = 0
+  sttStatusText.value = '正在听写…'
+  const startedAt = Date.now()
+  window.clearInterval(pttTimer)
+  pttTimer = window.setInterval(() => {
+    pttSeconds.value = (Date.now() - startedAt) / 1000
+  }, 100)
+
+  const Ctor = getSpeechRecognitionCtor()
+  if (!Ctor) {
+    sttStatusText.value = '当前浏览器不支持离线转写，可直接在右侧输入文字播报'
+    return
+  }
+  try {
+    const rec = new Ctor()
+    rec.lang = 'zh-CN'
+    rec.continuous = true
+    rec.interimResults = true
+    rec.onresult = (event) => {
+      let transcript = ''
+      for (let i = 0; i < event.results.length; i += 1) {
+        transcript += event.results[i]?.[0]?.transcript ?? ''
+      }
+      if (transcript.trim()) {
+        voiceText.value = transcript.trim()
+      }
+    }
+    rec.onerror = (err) => {
+      sttStatusText.value = err?.error ? `语音转写提示：${err.error}` : '语音转写未就绪，可直接输入文字'
+    }
+    rec.onend = () => {
+      recognition = null
+    }
+    recognition = rec
+    rec.start()
+  } catch {
+    sttStatusText.value = '麦克风初始化失败，可直接输入文字播报'
+  }
+}
+
+function stopPttStt(): void {
+  if (!pttActive.value) return
+  pttActive.value = false
+  window.clearInterval(pttTimer)
+  const duration = Number(pttSeconds.value.toFixed(1))
+  pttSeconds.value = 0
+  if (recognition) {
+    try {
+      recognition.stop()
+    } catch {
+      /* ignore */
+    }
+    recognition = null
+  }
+  const recognized = voiceText.value.trim()
+  if (recognized && duration >= 0.3) {
+    sttStatusText.value = '已转文字并发送'
+    sendVoiceSpeak(recognized, voiceLoop.value, 'ptt_stt')
+  } else {
+    sttStatusText.value = ''
+    trackUiClick('VOICE_PTT', {
+      target: 'voice-stt',
+      label: `语音转文字按键（${duration}s）`,
+      category: 'VOICE',
+      riskLevel: 'INFO',
+      robotId: props.robot?.vehicle_id,
+      detail: { duration_s: duration, recognized: Boolean(recognized) },
+    })
+    emit('toast', duration < 0.3 ? '按住时间过短，请长按说话或直接输入文字播报' : '未识别到文字，可直接编辑文本框点击播报')
+  }
+}
+
+function triggerQuickBroadcast(item: (typeof QUICK_BROADCASTS)[number]): void {
+  sendVoiceSpeak(item.text, voiceLoop.value, `preset:${item.code}`)
+}
+
+// ==================== 固定路线定时任务表单与执行日志 ====================
+const scheduleForm = reactive({
+  name: '夜间固定巡检',
+  startTime: '22:00',
+  endTime: '23:00',
+  dailyCount: 1,
+})
+
+const localSchedules = ref<LocalScheduleItem[]>([
+  {
+    id: 'sched-night',
+    name: '夜间固定巡检',
+    routeName: '园区全车位固定巡检主线',
+    startTime: '22:00',
+    endTime: '23:00',
+    dailyCount: 1,
+    lastRunAt: '2026-12-14 22:00:03',
+    statusText: '完成 1/1 次',
+    doneCount: 1,
+  },
+  {
+    id: 'sched-noon',
+    name: '午间高温巡查',
+    routeName: '园区全车位固定巡检主线',
+    startTime: '12:30',
+    endTime: '13:15',
+    dailyCount: 1,
+    lastRunAt: '2026-12-15 12:30:02',
+    statusText: '完成 1/1 次',
+    doneCount: 1,
+  },
+])
+
+function resetScheduleForm(): void {
+  scheduleForm.name = '夜间固定巡检'
+  scheduleForm.startTime = '22:00'
+  scheduleForm.endTime = '23:00'
+  scheduleForm.dailyCount = 1
+}
+
+function saveSchedule(): void {
+  const name = scheduleForm.name.trim() || '固定巡检任务'
+  const item: LocalScheduleItem = {
+    id: `sched-${Date.now()}`,
+    name,
+    routeName: fixedRouteName.value,
+    startTime: scheduleForm.startTime,
+    endTime: scheduleForm.endTime,
+    dailyCount: Math.max(1, Math.min(24, Number(scheduleForm.dailyCount) || 1)),
+    lastRunAt: '待下次触发',
+    statusText: `计划 0/${Math.max(1, Number(scheduleForm.dailyCount) || 1)} 次`,
+    doneCount: 0,
+  }
+  localSchedules.value = [item, ...localSchedules.value.slice(0, 11)]
+  trackUiClick('SAVE_PATROL_SCHEDULE', {
+    target: name,
+    label: `保存定时巡检：${name}`,
+    category: 'NAVIGATION',
+    robotId: props.robot?.vehicle_id,
+    detail: {
+      start_time: item.startTime,
+      end_time: item.endTime,
+      daily_count: item.dailyCount,
+      route: item.routeName,
+    },
+  })
+  emit('toast', `固定路线定时任务「${name}」（${item.startTime}~${item.endTime}）已保存`)
+}
+
+// ==================== 危险操作二次确认（静默记入审计库） ====================
+async function onFireBlanketDeploy(): Promise<void> {
+  const outcome = await confirmDangerousAction({
+    action: 'FIRE_BLANKET_DEPLOY',
+    title: '高危确认：展开防火布（4步联动）',
+    riskLevel: 'CRITICAL',
+    label: '展开防火布',
+    targetName: props.robot?.vehicle_id || '当前消防车',
+    robotId: props.robot?.vehicle_id,
+    category: 'DEVICE',
+    consequences: [
+      '将按实车 4 步联动时序执行：前后升降下降 → 放绳+左右门开(6s) → 伸缩架伸出 → 水阀开启。',
+      '请先通过右侧视频确认车周 2 米内无人员站立。',
+      '若当前控制门禁处于冻结或未接入限位反馈状态，系统将安全拦截不下发实体动作。',
+    ],
+    confirmText: '确认展开防火布',
+    requireSafetyCheck: true,
+    safetyCheckLabel: '我已通过视频监控确认车辆周边安全，确认展开防火布',
+  })
+  if (!outcome.confirmed) return
+  emit('fireBlanketDeploy')
+}
+
+async function onFireBlanketRetract(): Promise<void> {
+  const outcome = await confirmDangerousAction({
+    action: 'FIRE_BLANKET_RETRACT',
+    title: '高危确认：收起防火布（4步逆向收回）',
+    riskLevel: 'CRITICAL',
+    label: '收起防火布',
+    targetName: props.robot?.vehicle_id || '当前消防车',
+    robotId: props.robot?.vehicle_id,
+    category: 'DEVICE',
+    consequences: [
+      '收起机构前请确认火情已有效受控，避免提前撤除覆盖导致复燃风险。',
+      '确认防火布折叠路径内无缠绕异物或人员接触。',
+    ],
+    confirmText: '确认收起防火布',
+    requireSafetyCheck: true,
+    safetyCheckLabel: '我已确认现场安全且无人员接触机构，确认收起防火布',
+  })
+  if (!outcome.confirmed) return
+  emit('fireBlanketRetract')
+}
+
+async function onShutdownVehicle(): Promise<void> {
+  const outcome = await confirmDangerousAction({
+    action: 'SHUTDOWN_VEHICLE',
+    title: '高危确认：关闭智能灭火机器人',
+    riskLevel: 'CRITICAL',
+    label: '关闭智能车',
+    targetName: props.robot?.vehicle_id || '当前消防车',
+    robotId: props.robot?.vehicle_id,
+    category: 'DEVICE',
+    consequences: [
+      '关闭车辆将立即中断当前巡检与定位服务，车辆进入离线待机状态。',
+      '请确认车辆已停稳在安全待命区或指定车位内，未阻塞消防通道。',
+    ],
+    confirmText: '确认关闭车辆',
+    requireSafetyCheck: true,
+    safetyCheckLabel: '我已确认车辆已停稳于安全位置，确认关闭',
+  })
+  if (!outcome.confirmed) return
+  emit('shutdownVehicle')
+}
+
+async function onStopPatrol(): Promise<void> {
+  const outcome = await confirmDangerousAction({
+    action: 'STOP_PATROL',
+    title: '危险操作确认：停止当前巡逻并制动',
+    riskLevel: 'DANGEROUS',
+    label: '停止巡逻',
+    targetName: props.robot?.vehicle_id || '当前消防车',
+    robotId: props.robot?.vehicle_id,
+    category: 'SAFETY',
+    consequences: [
+      '将立即下发停止任务指令并要求车辆在当前通道制动停稳。',
+      '任务中断记录将留存以便事后核查。',
+    ],
+    confirmText: '确认停止巡逻',
+  })
+  if (!outcome.confirmed) return
+  emit('patrolStop')
+}
+
+async function onEmergencyStop(): Promise<void> {
+  const outcome = await confirmDangerousAction({
+    action: 'EMERGENCY_STOP',
+    title: '紧急停止 (E-STOP) 立即触发确认',
+    riskLevel: 'CRITICAL',
+    label: '紧急停止 (E-STOP)',
+    targetName: props.robot?.vehicle_id || '当前消防车',
+    robotId: props.robot?.vehicle_id,
+    category: 'SAFETY',
+    consequences: [
+      '立即触发软件急停并锁止车辆运动，所有进行中的导航、巡检与手动遥控将被强制终止。',
+      '急停后必须由授权人员排查现场并执行「解除急停」方可恢复运行。',
+    ],
+    confirmText: '立即执行紧急停止',
+    requireSafetyCheck: false,
+  })
+  if (!outcome.confirmed) return
+  emit('estop')
+}
+
+async function onResetEstop(): Promise<void> {
+  const outcome = await confirmDangerousAction({
+    action: 'RESET_ESTOP',
+    title: '高危确认：解除车辆软件急停状态',
+    riskLevel: 'CRITICAL',
+    label: '解除急停',
+    targetName: props.robot?.vehicle_id || '当前消防车',
+    robotId: props.robot?.vehicle_id,
+    category: 'SAFETY',
+    consequences: [
+      '解除急停后车辆将恢复待命与受控运行资格。',
+      '操作前请务必确认触发急停的现场隐患已彻底排除。',
+    ],
+    confirmText: '确认解除急停',
+    requireSafetyCheck: true,
+    safetyCheckLabel: '我已确认现场急停原因已排查消除，确认解除急停',
+  })
+  if (!outcome.confirmed) return
+  emit('resetEstop')
+}
+
+function onStartVehicle(): void {
+  trackUiClick('START_VEHICLE', {
+    target: props.robot?.vehicle_id || 'vehicle',
+    label: '启动智能车',
+    category: 'DEVICE',
+    riskLevel: 'WARNING',
+    robotId: props.robot?.vehicle_id,
+  })
+  emit('startVehicle')
+}
+
+function onStartPatrol(): void {
+  trackUiClick('START_PATROL', {
+    target: fixedRouteName.value,
+    label: '开始固定路线巡逻',
+    category: 'NAVIGATION',
+    riskLevel: 'WARNING',
+    robotId: props.robot?.vehicle_id,
+    detail: { route: fixedRouteName.value },
+  })
+  emit('patrolStart')
+}
+
+function onResumePatrol(): void {
+  trackUiClick('RESUME_PATROL', {
+    target: fixedRouteName.value,
+    label: '恢复巡逻',
+    category: 'NAVIGATION',
+    riskLevel: 'WARNING',
+    robotId: props.robot?.vehicle_id,
+  })
+  emit('patrolResume')
+}
+
+function onReturnHome(): void {
+  trackUiClick('RETURN_HOME', {
+    target: 'HOME',
+    label: '一键返航',
+    category: 'NAVIGATION',
+    riskLevel: 'WARNING',
+    robotId: props.robot?.vehicle_id,
+  })
+  emit('returnHome')
+}
+
+function onNavigateToSlot(): void {
+  const code = props.selectedSlotCode || slotOptions.value[0]?.code || '01'
+  trackUiClick('NAVIGATE_SLOT', {
+    target: code,
+    label: `前往 ${code} 号车位`,
+    category: 'NAVIGATION',
+    riskLevel: 'WARNING',
+    robotId: props.robot?.vehicle_id,
+    detail: { slot_code: code },
+  })
+  emit('navigateSlot', code)
+}
+
+function onStopTarget(): void {
+  trackUiClick('STOP_TARGET', {
+    target: props.selectedSlotCode || 'target',
+    label: '停止前往目标',
+    category: 'SAFETY',
+    riskLevel: 'DANGEROUS',
+    robotId: props.robot?.vehicle_id,
+  })
+  emit('stopTarget')
+}
+
+watch(
+  slotOptions,
+  (list) => {
+    if (list.length > 0 && !list.some((s) => s.code === props.selectedSlotCode)) {
+      emit('update:selectedSlotCode', list[0].code)
+    }
+  },
+  { immediate: true },
+)
+
+onUnmounted(() => {
+  window.clearInterval(pttTimer)
+  if (recognition) {
+    try {
+      recognition.stop()
+    } catch {
+      /* ignore */
+    }
+    recognition = null
+  }
+})
+
+const combinedTaskRows = computed(() => {
+  if (props.tasks.length > 0) {
+    return props.tasks.slice(0, 8).map((t) => ({
+      id: t.id,
+      name: taskTypeLabel(t.type),
+      route: fixedRouteName.value,
+      timeWindow: t.started_at ? t.started_at.slice(11, 16) : '即时触发',
+      createdAt: (t.created_at || '').slice(0, 19).replace('T', ' '),
+      status: t.status,
+    }))
+  }
+  return localSchedules.value.map((s) => ({
+    id: s.id,
+    name: s.name,
+    route: s.routeName,
+    timeWindow: `${s.startTime} ~ ${s.endTime}`,
+    createdAt: s.lastRunAt,
+    status: s.doneCount > 0 ? 'SUCCEEDED' : 'QUEUED',
+  }))
+})
+</script>
+
+<template>
+  <div class="op-cockpit" data-testid="operator-cockpit">
+    <div v-if="notice" class="op-toast" role="status">{{ notice }}</div>
+
+    <!-- 顶部预留警告横幅位（支持火警 / 遇障接管 / 8路舵轮故障，仅在活动告警时平滑展开，绝不遮挡画面或按钮） -->
+    <div
+      v-if="activeWarningBanner"
+      class="op-alarm-ribbon"
+      role="alert"
+      data-testid="op-reserved-alarm-banner"
+    >
+      <div class="op-alarm-ribbon-left">
+        <span class="op-alarm-badge">{{ activeWarningBanner.badge }}</span>
+        <strong>{{ activeWarningBanner.title }}</strong>
+        <span class="op-alarm-meta">{{ activeWarningBanner.meta }}</span>
+      </div>
+      <div class="op-alarm-ribbon-actions">
+        <button
+          type="button"
+          class="op-alarm-act primary"
+          data-testid="op-alarm-locate-btn"
+          @click="handleBannerPrimaryAction"
+        >
+          {{ activeWarningBanner.actionLabel }}
+        </button>
+        <button
+          type="button"
+          class="op-alarm-act ghost"
+          aria-label="暂时收起警告横幅"
+          @click="dismissWarningBanner(activeWarningBanner.key)"
+        >
+          收起
+        </button>
+      </div>
+    </div>
+
+    <div class="op-grid">
+      <!-- ==================== 左侧列 (41%)：紧贴美化地图 + 任务 / 全向手动遥控 / 5组实车机构详情 ==================== -->
+      <div class="op-col-left">
+        <!-- 卡片 L1：园区二维地图 -->
+        <section class="op-card op-map-card" data-testid="operator-map-card">
+          <header class="op-card-head">
+            <div class="op-head-title">
+              <span class="op-dot" />
+              <h2>园区二维地图</h2>
+              <span class="op-fixed-pill">{{ siteName || '园区停车场' }}</span>
+            </div>
+            <div class="op-map-toolbar">
+              <button
+                type="button"
+                class="op-mini-btn"
+                :class="{ active: showFixedRoute }"
+                data-audit-action="OP_TOGGLE_FIXED_ROUTE"
+                @click="showFixedRoute = !showFixedRoute"
+              >
+                {{ showFixedRoute ? '隐藏固定路线' : '显示固定路线' }}
+              </button>
+              <span class="op-lock-pill">地图已锁定</span>
+            </div>
+          </header>
+
+          <div class="op-map-stage">
+            <SceneMapCanvas
+              v-if="sceneView?.scene"
+              :view="sceneView"
+              :pose-state="poseState"
+              :alarms="alarms"
+              :selected-slot-id="selectedSlotId"
+              :show-slots="true"
+              :show-slot-labels="showSlotLabels"
+              :show-points="false"
+              :show-route="showFixedRoute"
+              :show-site-visual="true"
+              @slot-click="onSceneSlotClick"
+            />
+            <div v-else class="op-fallback-map" data-testid="operator-beautified-map">
+              <svg
+                class="op-fallback-svg"
+                :viewBox="PREVIEW_VIEWBOX"
+                preserveAspectRatio="xMidYMid meet"
+                role="img"
+                aria-label="园区二维地图"
+              >
+                <image
+                  :href="siteVisualOverlayUrl"
+                  x="0"
+                  y="0"
+                  :width="PREVIEW_W"
+                  :height="PREVIEW_H"
+                  preserveAspectRatio="none"
+                />
+                <polyline
+                  v-if="showFixedRoute"
+                  :points="fixedRoutePreviewPoints"
+                  fill="none"
+                  stroke="#146cff"
+                  stroke-width="10"
+                  stroke-dasharray="22 14"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  opacity="0.82"
+                />
+                <g v-for="slot in previewSlotPolygons" :key="slot.id">
+                  <polygon
+                    :points="slot.points"
+                    class="op-fallback-slot"
+                    :class="{ selected: slot.code === selectedSlotCode }"
+                    @click="onPreviewSlotClick(slot.code)"
+                  />
+                  <text
+                    v-if="showSlotLabels"
+                    :x="slot.cx"
+                    :y="slot.cy + 8"
+                    text-anchor="middle"
+                    class="op-fallback-slot-label"
+                    :class="{ selected: slot.code === selectedSlotCode }"
+                  >
+                    {{ slot.code }}
+                  </text>
+                </g>
+              </svg>
+            </div>
+          </div>
+
+          <footer class="op-map-foot">
+            <span>
+              车辆：<b>{{ robot?.vehicle_id || '未连接' }}</b> · 定位：<b>{{
+                localizationLabel(robot?.localization_status)
+              }}</b>
+            </span>
+            <span>
+              车位 <b>01~{{ slotOptions.length }}</b> · 已选：<b class="accent">{{ selectedSlotCode || '01' }} 号</b>
+            </span>
+          </footer>
+        </section>
+
+        <!-- 卡片 L2：任务日志 / 定时 / 告警 / 7键全向手动遥控 / R002实车机构与限位详情 -->
+        <section class="op-card op-left-bottom-card" data-testid="operator-task-card">
+          <header class="op-card-head compact">
+            <div class="op-left-tabs" role="tablist" aria-label="任务与拓展控制切换">
+              <button
+                type="button"
+                role="tab"
+                class="op-left-tab"
+                :class="{ active: leftPanelTab === 'logs' }"
+                :aria-selected="leftPanelTab === 'logs'"
+                data-testid="op-left-tab-logs"
+                data-audit-ignore
+                @click="switchLeftTab('logs')"
+              >
+                任务与日志
+              </button>
+              <button
+                type="button"
+                role="tab"
+                class="op-left-tab"
+                :class="{ active: leftPanelTab === 'schedules' }"
+                :aria-selected="leftPanelTab === 'schedules'"
+                data-testid="op-left-tab-schedules"
+                data-audit-ignore
+                @click="switchLeftTab('schedules')"
+              >
+                定时 ({{ localSchedules.length }})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                class="op-left-tab"
+                :class="{ active: leftPanelTab === 'alarms' }"
+                :aria-selected="leftPanelTab === 'alarms'"
+                data-testid="op-left-tab-alarms"
+                data-audit-ignore
+                @click="switchLeftTab('alarms')"
+              >
+                告警 ({{ alarms.length }})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                class="op-left-tab"
+                :class="{ active: leftPanelTab === 'manual' }"
+                :aria-selected="leftPanelTab === 'manual'"
+                data-testid="op-left-tab-manual"
+                data-audit-ignore
+                @click="switchLeftTab('manual')"
+              >
+                手动遥控
+              </button>
+              <button
+                type="button"
+                role="tab"
+                class="op-left-tab"
+                :class="{ active: leftPanelTab === 'mechanisms' }"
+                :aria-selected="leftPanelTab === 'mechanisms'"
+                data-testid="op-left-tab-mechanisms"
+                data-audit-ignore
+                @click="switchLeftTab('mechanisms')"
+              >
+                机构详情 (6)
+              </button>
+            </div>
+          </header>
+
+          <!-- 页签 L2-1：任务设置与执行日志 -->
+          <template v-if="leftPanelTab === 'logs'">
+            <form class="op-sched-form" @submit.prevent="saveSchedule">
+              <label class="op-field op-field-name">
+                <span>固定路线任务</span>
+                <input v-model="scheduleForm.name" type="text" maxlength="40" placeholder="夜间固定巡检" />
+              </label>
+              <label class="op-field">
+                <span>开始</span>
+                <input v-model="scheduleForm.startTime" type="time" />
+              </label>
+              <label class="op-field">
+                <span>结束</span>
+                <input v-model="scheduleForm.endTime" type="time" />
+              </label>
+              <label class="op-field op-field-num">
+                <span>次数</span>
+                <input v-model.number="scheduleForm.dailyCount" type="number" min="1" max="24" />
+              </label>
+              <div class="op-sched-btns">
+                <button type="submit" class="op-btn op-btn-primary" data-testid="op-save-schedule">保存</button>
+                <button type="button" class="op-btn op-btn-ghost" @click="resetScheduleForm">重置</button>
+              </div>
+            </form>
+            <div class="op-log-table-wrap">
+              <table class="op-log-table">
+                <thead>
+                  <tr>
+                    <th>任务</th>
+                    <th>固定巡检路线</th>
+                    <th>时段</th>
+                    <th>触发时间</th>
+                    <th>状态</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="row in combinedTaskRows" :key="row.id">
+                    <td><strong>{{ row.name }}</strong></td>
+                    <td>{{ row.route }}</td>
+                    <td class="mono">{{ row.timeWindow }}</td>
+                    <td class="mono">{{ row.createdAt }}</td>
+                    <td><StateChip :value="row.status" /></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </template>
+
+          <!-- 页签 L2-2：定时计划列表 -->
+          <div v-else-if="leftPanelTab === 'schedules'" class="op-log-table-wrap">
+            <table class="op-log-table">
+              <thead>
+                <tr>
+                  <th>定时任务</th>
+                  <th>固定路线</th>
+                  <th>每日时段</th>
+                  <th>频次</th>
+                  <th>最近记录</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="item in localSchedules" :key="item.id">
+                  <td><strong>{{ item.name }}</strong></td>
+                  <td>{{ item.routeName }}</td>
+                  <td class="mono">{{ item.startTime }} - {{ item.endTime }}</td>
+                  <td>{{ item.dailyCount }} 次/天</td>
+                  <td class="op-ok-text">{{ item.statusText }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <!-- 页签 L2-3：现场告警 -->
+          <div v-else-if="leftPanelTab === 'alarms'" class="op-log-table-wrap">
+            <table class="op-log-table">
+              <thead>
+                <tr>
+                  <th>告警编号</th>
+                  <th>类型</th>
+                  <th>位置</th>
+                  <th>状态</th>
+                  <th>最后出现</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-if="!alarms.length">
+                  <td colspan="5" class="op-empty-cell">当前场地无活动消防告警</td>
+                </tr>
+                <tr v-for="al in alarms.slice(0, 8)" :key="al.id">
+                  <td class="mono">{{ al.event_code }}</td>
+                  <td>{{ al.fire_type }}</td>
+                  <td>{{ al.reported_slot_code || al.location_state }}</td>
+                  <td><StateChip :value="al.state" /></td>
+                  <td class="mono">{{ (al.last_seen_at || '').slice(0, 19).replace('T', ' ') }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <!-- 页签 L2-4：全向 7 键手动遥控（含真实左右横移 + 底盘自动/手动模式切换） -->
+          <div v-else-if="leftPanelTab === 'manual'" class="op-left-pane" data-testid="op-manual-panel">
+            <div class="op-manual-live" data-testid="op-manual-live-pad">
+              <div class="op-manual-live-left">
+                <ManualControl
+                  :robot="robot ?? undefined"
+                  :show-safety="false"
+                  :server-allowed="manualAllowed"
+                  compact
+                  @notice="(msg) => emit('toast', msg)"
+                />
+              </div>
+              <div class="op-manual-live-right">
+                <div class="op-manual-mode-card">
+                  <div class="op-manual-mode-head">
+                    <h4>底盘运行模式</h4>
+                    <span class="op-reg-tag">0x0190</span>
+                  </div>
+                  <div class="op-mode-switch-grid">
+                    <button
+                      type="button"
+                      class="op-mode-btn"
+                      :class="{ active: chassisMode === 'ROS_AUTO' }"
+                      data-testid="op-chassis-mode-auto"
+                      data-audit-ignore
+                      @click="setChassisMode('ROS_AUTO')"
+                    >
+                      ROS 自动 (3)
+                    </button>
+                    <button
+                      type="button"
+                      class="op-mode-btn"
+                      :class="{ active: chassisMode === 'MANUAL' }"
+                      data-testid="op-chassis-mode-manual"
+                      data-audit-ignore
+                      @click="setChassisMode('MANUAL')"
+                    >
+                      底盘手动 (0)
+                    </button>
+                  </div>
+                </div>
+
+                <div class="op-manual-telemetry-card">
+                  <div class="op-mt-row">
+                    <span>最近障碍距离</span>
+                    <b>{{ obstacleDistanceM != null ? `${obstacleDistanceM.toFixed(2)} m` : '未触发' }}</b>
+                  </div>
+                  <div class="op-mt-row">
+                    <span>八路舵轮状态</span>
+                    <b :class="activeWheelFaults.length ? 'danger-txt' : 'ok-txt'">
+                      {{ activeWheelFaults.length ? `${activeWheelFaults.length} 路故障` : '8/8 正常' }}
+                    </b>
+                  </div>
+                  <p class="op-mt-tip">支持左移/右移（横移对齐车位）与原地左旋/右旋，松键即停。</p>
+                </div>
+
+                <button
+                  type="button"
+                  class="op-ind-btn slate full-width"
+                  data-testid="op-manual-back-btn"
+                  data-audit-ignore
+                  @click="switchLeftTab('logs')"
+                >
+                  返回任务与日志
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 页签 L2-5：R002 实车 5 组执行器 + 防火罩 4 步联动 + 8 路限位状态 (4x404) -->
+          <div v-else class="op-left-pane" data-testid="op-device-details-panel">
+            <div class="op-mech-summary-strip">
+              <span><b>4 步联动：</b>①升降降 → ②放绳+开门(6s) → ③伸缩出 → ④水阀开</span>
+              <span class="op-wheel-pill" :class="{ fault: activeWheelFaults.length > 0 }">
+                舵轮：{{ activeWheelFaults.length ? `${activeWheelFaults.length}路故障` : '8路正常' }}
+              </span>
+            </div>
+            <div class="op-mech-grid">
+              <section class="op-mech-card op-mech-card--master" data-testid="op-mech-fire-shield">
+                <div class="op-mech-head">
+                  <h4>防火罩一键联动</h4>
+                  <span class="op-reg-tag">4步时序</span>
+                </div>
+                <div class="op-mech-actions">
+                  <button type="button" class="op-mech-btn primary" data-audit-ignore @click="onFireBlanketDeploy">
+                    展开
+                  </button>
+                  <button type="button" class="op-mech-btn" :disabled="!shieldActions[1]?.state.allowed">停止</button>
+                  <button type="button" class="op-mech-btn amber" data-audit-ignore @click="onFireBlanketRetract">
+                    回收
+                  </button>
+                </div>
+                <small class="op-mech-reason">按限位自动顺序推进 · 需高危二次确认</small>
+              </section>
+
+              <section
+                v-for="mech in R002_MECHANISMS"
+                :key="mech.id"
+                class="op-mech-card"
+                :data-testid="`op-mech-${mech.id}`"
+              >
+                <div class="op-mech-head">
+                  <h4>{{ mech.label }}</h4>
+                  <span class="op-reg-tag">{{ mech.modbusRange }}</span>
+                </div>
+                <div class="op-mech-actions">
+                  <button
+                    v-for="act in mech.actions"
+                    :key="act.key"
+                    type="button"
+                    class="op-mech-btn"
+                    :disabled="!mechanismControlsAllowed"
+                    data-audit-ignore
+                    @click="onMechanismAction(mech, act)"
+                  >
+                    {{ act.label }}
+                  </button>
+                </div>
+                <div v-if="mech.limits.length" class="op-limit-row">
+                  <span
+                    v-for="lim in mech.limits"
+                    :key="lim.key"
+                    class="op-limit-dot"
+                    :class="{ on: isLimitTriggered(lim.bitIndex) }"
+                  >
+                    <i />{{ lim.label }}
+                  </span>
+                </div>
+                <small v-else class="op-mech-reason">{{ mech.note }}</small>
+              </section>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- ==================== 右侧列 (59%)：1+2 按需省流视频墙 + 紧凑高效综合操作台 ==================== -->
+      <div class="op-col-right">
+        <!-- 卡片 R1：1+2 多传感器视频墙（默认仅开启 RGB，深度图和红外按需开启节省 5G 流量） -->
+        <section class="op-card op-video-wall-card" data-testid="operator-video-card">
+          <header class="op-card-head compact">
+            <div class="op-head-title">
+              <span class="op-dot" />
+              <h2>多传感器实时视频监控</h2>
+              <span class="op-fixed-pill" data-testid="op-video-active-count">
+                5G 省流 · 已开 {{ activeVideoCount }}/3 路
+              </span>
+            </div>
+            <div class="op-video-wall-tools">
+              <button
+                type="button"
+                class="op-mini-btn"
+                data-testid="op-video-reset-layout"
+                @click="resetDefaultVideoLayout"
+              >
+                默认布局 (仅 RGB)
+              </button>
+            </div>
+          </header>
+
+          <div class="op-video-wall-grid">
+            <!-- 左侧主画面位（默认 RGB 且默认开启） -->
+            <div class="op-vslot op-vslot-primary" data-testid="op-video-slot-primary">
+              <div class="op-vslot-bar">
+                <span class="op-vslot-title">{{ sensorLabel(videoSlots.primary) }}</span>
+                <div v-if="videoSlots.primary === 'depth_lidar'" class="op-depth-legend">
+                  <span>0.5m</span><span class="op-depth-bar" /><span>12m+</span>
+                </div>
+                <div class="op-vslot-controls">
+                  <button
+                    v-if="sensorEnabled[videoSlots.primary]"
+                    type="button"
+                    class="op-vpower-btn off"
+                    data-testid="op-video-disable-primary"
+                    data-audit-ignore
+                    @click="toggleSensorStream(videoSlots.primary, false, 'primary')"
+                  >
+                    关闭
+                  </button>
+                  <div class="op-vslot-chips" role="group" aria-label="主画面切换传感器">
+                    <button
+                      v-for="opt in VIDEO_SENSOR_OPTIONS"
+                      :key="opt.id"
+                      type="button"
+                      class="op-vchip"
+                      :class="{ active: videoSlots.primary === opt.id }"
+                      :data-testid="`op-slot-primary-${opt.id}`"
+                      data-audit-ignore
+                      @click="assignVideoSlot('primary', opt.id)"
+                    >
+                      {{ opt.shortLabel }}
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div class="op-vslot-player">
+                <VideoCard
+                  v-if="sensorEnabled[videoSlots.primary]"
+                  :key="`primary-${videoSlots.primary}`"
+                  :stream="streamsByType[videoSlots.primary]"
+                  :title="sensorLabel(videoSlots.primary)"
+                  :active="true"
+                  :auto-connect="true"
+                  prominent
+                />
+                <div v-else class="op-video-standby" data-testid="op-video-standby-primary">
+                  <strong>{{ sensorLabel(videoSlots.primary) }} · 待机未拉流</strong>
+                  <small>按需开启节省 5G 流量卡带宽（约 {{ sensorOption(videoSlots.primary).bandwidthHint }}）</small>
+                  <button
+                    type="button"
+                    class="op-standby-open-btn"
+                    data-testid="op-video-enable-primary"
+                    data-audit-ignore
+                    @click="toggleSensorStream(videoSlots.primary, true, 'primary')"
+                  >
+                    开启 {{ sensorOption(videoSlots.primary).shortLabel }} 画面
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 右侧上下两路按需位（默认：上=雷达深度待机，下=红外热成像待机，支持一键开启/关闭及任意切换） -->
+            <div class="op-vslot-stack">
+              <div class="op-vslot op-vslot-sub" data-testid="op-video-slot-topRight">
+                <div class="op-vslot-bar">
+                  <span class="op-vslot-title">{{ sensorLabel(videoSlots.topRight) }}</span>
+                  <div v-if="videoSlots.topRight === 'depth_lidar'" class="op-depth-legend compact">
+                    <span>0.5m</span><span class="op-depth-bar" /><span>12m+</span>
+                  </div>
+                  <div class="op-vslot-controls">
+                    <button
+                      v-if="sensorEnabled[videoSlots.topRight]"
+                      type="button"
+                      class="op-vpower-btn off"
+                      data-testid="op-video-disable-topRight"
+                      data-audit-ignore
+                      @click="toggleSensorStream(videoSlots.topRight, false, 'topRight')"
+                    >
+                      关闭
+                    </button>
+                    <div class="op-vslot-chips" role="group" aria-label="右上画面切换传感器">
+                      <button
+                        v-for="opt in VIDEO_SENSOR_OPTIONS"
+                        :key="opt.id"
+                        type="button"
+                        class="op-vchip"
+                        :class="{ active: videoSlots.topRight === opt.id }"
+                        :data-testid="`op-slot-topRight-${opt.id}`"
+                        data-audit-ignore
+                        @click="assignVideoSlot('topRight', opt.id)"
+                      >
+                        {{ opt.shortLabel }}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <div class="op-vslot-player">
+                  <VideoCard
+                    v-if="sensorEnabled[videoSlots.topRight]"
+                    :key="`topRight-${videoSlots.topRight}`"
+                    :stream="streamsByType[videoSlots.topRight]"
+                    :title="sensorLabel(videoSlots.topRight)"
+                    :active="true"
+                    :auto-connect="true"
+                    prominent
+                  />
+                  <div v-else class="op-video-standby compact" data-testid="op-video-standby-topRight">
+                    <strong>{{ sensorLabel(videoSlots.topRight) }} · 按需开启</strong>
+                    <small>默认关闭省 5G 流量 ({{ sensorOption(videoSlots.topRight).bandwidthHint }})</small>
+                    <button
+                      type="button"
+                      class="op-standby-open-btn"
+                      data-testid="op-video-enable-topRight"
+                      data-audit-ignore
+                      @click="toggleSensorStream(videoSlots.topRight, true, 'topRight')"
+                    >
+                      开启 {{ sensorOption(videoSlots.topRight).shortLabel }} 画面
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="op-vslot op-vslot-sub" data-testid="op-video-slot-bottomRight">
+                <div class="op-vslot-bar">
+                  <span class="op-vslot-title">{{ sensorLabel(videoSlots.bottomRight) }}</span>
+                  <div v-if="videoSlots.bottomRight === 'depth_lidar'" class="op-depth-legend compact">
+                    <span>0.5m</span><span class="op-depth-bar" /><span>12m+</span>
+                  </div>
+                  <div class="op-vslot-controls">
+                    <button
+                      v-if="sensorEnabled[videoSlots.bottomRight]"
+                      type="button"
+                      class="op-vpower-btn off"
+                      data-testid="op-video-disable-bottomRight"
+                      data-audit-ignore
+                      @click="toggleSensorStream(videoSlots.bottomRight, false, 'bottomRight')"
+                    >
+                      关闭
+                    </button>
+                    <div class="op-vslot-chips" role="group" aria-label="右下画面切换传感器">
+                      <button
+                        v-for="opt in VIDEO_SENSOR_OPTIONS"
+                        :key="opt.id"
+                        type="button"
+                        class="op-vchip"
+                        :class="{ active: videoSlots.bottomRight === opt.id }"
+                        :data-testid="`op-slot-bottomRight-${opt.id}`"
+                        data-audit-ignore
+                        @click="assignVideoSlot('bottomRight', opt.id)"
+                      >
+                        {{ opt.shortLabel }}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <div class="op-vslot-player">
+                  <VideoCard
+                    v-if="sensorEnabled[videoSlots.bottomRight]"
+                    :key="`bottomRight-${videoSlots.bottomRight}`"
+                    :stream="streamsByType[videoSlots.bottomRight]"
+                    :title="sensorLabel(videoSlots.bottomRight)"
+                    :active="true"
+                    :auto-connect="true"
+                    prominent
+                  />
+                  <div v-else class="op-video-standby compact" data-testid="op-video-standby-bottomRight">
+                    <strong>{{ sensorLabel(videoSlots.bottomRight) }} · 按需开启</strong>
+                    <small>默认关闭省 5G 流量 ({{ sensorOption(videoSlots.bottomRight).bandwidthHint }})</small>
+                    <button
+                      type="button"
+                      class="op-standby-open-btn"
+                      data-testid="op-video-enable-bottomRight"
+                      data-audit-ignore
+                      @click="toggleSensorStream(videoSlots.bottomRight, true, 'bottomRight')"
+                    >
+                      开启 {{ sensorOption(videoSlots.bottomRight).shortLabel }} 画面
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 卡片 R2：紧凑高效综合操作台（按钮大小均衡无空旷感，对接方案A语音转文字TTS） -->
+        <section class="op-card op-console-card" data-testid="operator-console-card">
+          <header class="op-card-head compact">
+            <div class="op-head-title">
+              <span class="op-dot" />
+              <h2>综合操作台</h2>
+              <button
+                type="button"
+                class="op-manual-mini-btn"
+                :class="{ active: leftPanelTab === 'manual' }"
+                data-testid="op-open-manual-btn"
+                data-audit-ignore
+                @click="switchLeftTab(leftPanelTab === 'manual' ? 'logs' : 'manual')"
+              >
+                {{ leftPanelTab === 'manual' ? '关闭左侧手动遥控' : '全向手动遥控 ◂' }}
+              </button>
+            </div>
+            <div class="op-console-badges">
+              <span class="op-status-chip">
+                任务：<b>{{ activeTask ? taskTypeLabel(activeTask.type) : '空闲' }}</b>
+              </span>
+              <span class="op-status-chip" :class="{ frozen: motionFrozen }">
+                {{ motionFrozen ? '实车控制：已冻结' : '运动准入：就绪' }}
+              </span>
+            </div>
+          </header>
+
+          <div class="op-console-body">
+            <!-- 上排：方案 A 语音转文字播报（/voice/speak） + 防火布快捷控制 -->
+            <div class="op-quick-row">
+              <div class="op-subpanel op-voice-subpanel" data-testid="operator-voice-card">
+                <div class="op-subpanel-head">
+                  <h3>语音转文字播报 (TTS)</h3>
+                  <span class="op-mini-tag">
+                    {{ pttActive ? `正在听写 ${pttSeconds.toFixed(1)}s` : sttStatusText || '车载串口喇叭 /voice/speak' }}
+                  </span>
+                </div>
+
+                <!-- 第一行：按住说话转文字 + 可编辑播报输入框 + 单次/循环/停止 -->
+                <div class="op-voice-compose-row">
+                  <button
+                    type="button"
+                    class="op-ptt-pill"
+                    :class="{ recording: pttActive }"
+                    data-testid="op-ptt-btn"
+                    data-audit-ignore
+                    @mousedown="startPttStt"
+                    @mouseup="stopPttStt"
+                    @mouseleave="stopPttStt"
+                    @touchstart.prevent="startPttStt"
+                    @touchend.prevent="stopPttStt"
+                  >
+                    <span class="op-ptt-dot" />
+                    <strong>{{ pttActive ? `松开播报 ${pttSeconds.toFixed(1)}s` : '按住说话·转文字' }}</strong>
+                  </button>
+                  <input
+                    v-model="voiceText"
+                    type="text"
+                    class="op-voice-input"
+                    maxlength="120"
+                    placeholder="按住说话识别文字，或直接输入播报内容…"
+                    data-testid="op-voice-input"
+                    @keyup.enter="sendVoiceSpeak(voiceText, voiceLoop, 'enter_key')"
+                  />
+                  <button
+                    type="button"
+                    class="op-voice-act primary"
+                    data-testid="op-voice-send-btn"
+                    data-audit-ignore
+                    @click="sendVoiceSpeak(voiceText, false, 'single_btn')"
+                  >
+                    播报
+                  </button>
+                  <button
+                    type="button"
+                    class="op-voice-act"
+                    :class="{ active: voiceLoop }"
+                    data-testid="op-voice-loop-btn"
+                    data-audit-ignore
+                    @click="voiceLoop = !voiceLoop; if (voiceLoop && voiceText.trim()) sendVoiceSpeak(voiceText, true, 'loop_btn')"
+                  >
+                    {{ voiceLoop ? '循环中' : '循环' }}
+                  </button>
+                  <button
+                    type="button"
+                    class="op-voice-act danger"
+                    data-testid="op-voice-stop-btn"
+                    data-audit-ignore
+                    @click="stopVoiceSpeak"
+                  >
+                    停止
+                  </button>
+                </div>
+
+                <!-- 第二行：4 条 R002 实车快捷播报短语 -->
+                <div class="op-broadcast-row">
+                  <button
+                    v-for="item in QUICK_BROADCASTS"
+                    :key="item.code"
+                    type="button"
+                    class="op-broadcast-chip"
+                    data-audit-ignore
+                    @click="triggerQuickBroadcast(item)"
+                  >
+                    {{ item.label }}
+                  </button>
+                </div>
+              </div>
+
+              <div class="op-subpanel op-shield-subpanel" data-testid="operator-device-card">
+                <div class="op-subpanel-head">
+                  <h3>防火布快捷控制</h3>
+                  <button
+                    type="button"
+                    class="op-inline-link"
+                    data-testid="op-device-details-btn"
+                    data-audit-ignore
+                    @click="switchLeftTab('mechanisms')"
+                  >
+                    机构与限位 (6) ◂
+                  </button>
+                </div>
+                <div class="op-shield-btns op-shield-tall">
+                  <button
+                    type="button"
+                    class="op-btn-shield deploy"
+                    data-testid="op-blanket-deploy"
+                    data-audit-ignore
+                    @click="onFireBlanketDeploy"
+                  >
+                    ↑ 展开防火布
+                  </button>
+                  <button
+                    type="button"
+                    class="op-btn-shield retract"
+                    data-testid="op-blanket-retract"
+                    data-audit-ignore
+                    @click="onFireBlanketRetract"
+                  >
+                    ↓ 收起防火布
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 下排：三列紧凑均衡控制矩阵（所有按钮 38px 高度对齐，消除空旷感） -->
+            <div class="op-deck-grid op-deck-3col">
+              <div class="op-deck-group">
+                <div class="op-deck-head">
+                  <h3>智能车状态</h3>
+                  <span class="op-deck-mini-status" :class="{ on: robot?.online_state === 'ONLINE' }">
+                    {{ robot?.online_state === 'ONLINE' ? '在线待命' : '待连' }}
+                  </span>
+                </div>
+                <div class="op-btn-row-2">
+                  <button
+                    type="button"
+                    class="op-ind-btn green"
+                    data-testid="op-start-vehicle"
+                    data-audit-ignore
+                    @click="onStartVehicle"
+                  >
+                    启动车辆
+                  </button>
+                  <button
+                    type="button"
+                    class="op-ind-btn primary"
+                    data-testid="op-shutdown-vehicle"
+                    data-audit-ignore
+                    @click="onShutdownVehicle"
+                  >
+                    关闭车辆
+                  </button>
+                </div>
+                <div class="op-vehicle-status-row">
+                  <span class="op-mini-kv">底盘：<b>{{ chassisMode === 'ROS_AUTO' ? 'ROS自动' : '手动' }}</b></span>
+                  <span class="op-mini-kv" :class="{ fault: activeWheelFaults.length > 0 }">
+                    舵轮：<b>{{ activeWheelFaults.length ? `${activeWheelFaults.length}故障` : '8路正常' }}</b>
+                  </span>
+                </div>
+              </div>
+
+              <div class="op-deck-group">
+                <div class="op-deck-head">
+                  <h3>固定路线导航巡检</h3>
+                  <span class="op-deck-mini-status">遇障停车</span>
+                </div>
+                <div class="op-btn-grid-2x2">
+                  <button
+                    type="button"
+                    class="op-ind-btn primary"
+                    data-testid="op-start-patrol"
+                    data-audit-ignore
+                    @click="onStartPatrol"
+                  >
+                    开始巡逻
+                  </button>
+                  <button
+                    type="button"
+                    class="op-ind-btn amber"
+                    data-testid="op-stop-patrol"
+                    data-audit-ignore
+                    @click="onStopPatrol"
+                  >
+                    停止巡逻
+                  </button>
+                  <button
+                    type="button"
+                    class="op-ind-btn slate"
+                    data-testid="op-resume-patrol"
+                    data-audit-ignore
+                    @click="onResumePatrol"
+                  >
+                    恢复巡逻
+                  </button>
+                  <button
+                    type="button"
+                    class="op-ind-btn primary"
+                    data-testid="op-return-home"
+                    data-audit-ignore
+                    @click="onReturnHome"
+                  >
+                    一键返航
+                  </button>
+                </div>
+              </div>
+
+              <div class="op-deck-group">
+                <div class="op-deck-head">
+                  <h3>车位定点前往</h3>
+                  <span class="op-deck-mini-status">01~{{ slotOptions.length }}</span>
+                </div>
+                <div class="op-slot-nav-row">
+                  <select
+                    class="op-slot-select"
+                    :value="selectedSlotCode"
+                    aria-label="选择目标车位"
+                    data-testid="op-slot-select"
+                    @change="emit('update:selectedSlotCode', ($event.target as HTMLSelectElement).value)"
+                  >
+                    <option v-for="s in slotOptions" :key="s.id" :value="s.code">{{ s.code }} 号车位</option>
+                  </select>
+                  <button
+                    type="button"
+                    class="op-ind-btn primary"
+                    data-testid="op-goto-slot"
+                    data-audit-ignore
+                    @click="onNavigateToSlot"
+                  >
+                    前往目标
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  class="op-ind-btn slate full-width"
+                  data-testid="op-stop-target"
+                  data-audit-ignore
+                  @click="onStopTarget"
+                >
+                  停止前往目标
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <footer class="op-safety-bar">
+            <button
+              type="button"
+              class="op-estop-btn"
+              data-testid="op-estop-btn"
+              data-audit-ignore
+              @click="onEmergencyStop"
+            >
+              ■ 紧急停止 (E-STOP)
+            </button>
+            <button
+              type="button"
+              class="op-reset-estop-btn"
+              data-testid="op-reset-estop-btn"
+              data-audit-ignore
+              @click="onResetEstop"
+            >
+              解除急停
+            </button>
+          </footer>
+        </section>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.op-cockpit {
+  width: 100%;
+  height: calc(100vh - 58px);
+  min-height: 760px;
+  padding: 10px 14px 12px;
+  background: #eef3f9;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: hidden;
+}
+
+.op-toast {
+  position: fixed;
+  top: 64px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  background: rgba(15, 23, 42, 0.92);
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 6px 16px;
+  border-radius: 999px;
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.24);
+  pointer-events: none;
+}
+
+/* 顶部预留警告提示横幅位（顶栏下方、地图与视频卡片上方，不影响其他区域） */
+.op-alarm-ribbon {
+  flex: 0 0 auto;
+  margin-bottom: 10px;
+  min-height: 36px;
+  padding: 5px 14px;
+  border-radius: 9px;
+  background: linear-gradient(90deg, #fef2f2 0%, #fee2e2 100%);
+  border: 1.5px solid #f87171;
+  box-shadow: 0 2px 8px rgba(220, 38, 38, 0.12);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.op-alarm-ribbon-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  font-size: 13px;
+  color: #7f1d1d;
+}
+
+.op-alarm-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: #dc2626;
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 800;
+  flex: 0 0 auto;
+}
+
+.op-alarm-meta {
+  font-size: 12px;
+  color: #991b1b;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.op-alarm-ribbon-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 0 0 auto;
+}
+
+.op-alarm-act {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.op-alarm-act.primary {
+  border: none;
+  background: #dc2626;
+  color: #ffffff;
+}
+
+.op-alarm-act.ghost {
+  border: 1px solid #fca5a5;
+  background: #ffffff;
+  color: #991b1b;
+}
+
+/* 左侧 41% + 右侧 59%；将更多高度分配给地图与三路视频墙，使下方操作台按钮紧凑饱満不空旷 */
+.op-grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(640px, 0.82fr) minmax(880px, 1.18fr);
+  gap: 12px;
+}
+
+.op-col-left {
+  min-height: 0;
+  display: grid;
+  grid-template-rows: minmax(430px, 1.44fr) minmax(335px, 1fr);
+  gap: 10px;
+}
+
+.op-col-right {
+  min-height: 0;
+  display: grid;
+  grid-template-rows: minmax(450px, 1.5fr) minmax(340px, 1fr);
+  gap: 10px;
+}
+
+.op-card {
+  background: #ffffff;
+  border: 1px solid #dbe4f0;
+  border-radius: 12px;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.op-card-head {
+  height: 38px;
+  flex: 0 0 auto;
+  padding: 0 12px;
+  border-bottom: 1px solid #edf2f7;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: #fcfdff;
+}
+
+.op-card-head.compact {
+  height: 36px;
+  padding: 0 12px;
+}
+
+.op-head-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.op-head-title h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: #1e293b;
+  white-space: nowrap;
+}
+
+.op-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  background: #146cff;
+  flex: 0 0 auto;
+}
+
+.op-fixed-pill,
+.op-mini-tag {
+  font-size: 11px;
+  font-weight: 600;
+  color: #3b5998;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 999px;
+  padding: 1px 8px;
+  white-space: nowrap;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.op-lock-pill {
+  font-size: 11px;
+  font-weight: 600;
+  color: #b45309;
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+  border-radius: 999px;
+  padding: 2px 9px;
+}
+
+.op-map-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.op-mini-btn {
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.op-mini-btn.active {
+  background: #eff6ff;
+  border-color: #146cff;
+  color: #146cff;
+}
+
+/* ==================== 左侧地图 ==================== */
+.op-map-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  position: relative;
+  background: #f5f7fb;
+  display: flex;
+}
+
+.op-map-stage :deep(.scene-map) {
+  width: 100%;
+  height: 100%;
+}
+
+.op-fallback-map {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  background: #f5f7fb;
+}
+
+.op-fallback-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.op-fallback-slot {
+  fill: rgba(37, 99, 235, 0.14);
+  stroke: #2563eb;
+  stroke-width: 4;
+  cursor: pointer;
+  transition: fill 0.15s ease;
+}
+
+.op-fallback-slot:hover {
+  fill: rgba(37, 99, 235, 0.32);
+}
+
+.op-fallback-slot.selected {
+  fill: rgba(6, 182, 212, 0.36);
+  stroke: #0284c7;
+  stroke-width: 7;
+}
+
+.op-fallback-slot-label {
+  font-size: 24px;
+  font-weight: 800;
+  fill: #1e3a8a;
+  pointer-events: none;
+  paint-order: stroke;
+  stroke: #ffffff;
+  stroke-width: 5px;
+}
+
+.op-fallback-slot-label.selected {
+  fill: #0f172a;
+}
+
+.op-map-foot {
+  height: 29px;
+  flex: 0 0 auto;
+  padding: 0 12px;
+  border-top: 1px solid #edf2f7;
+  background: #f8fafc;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: #475569;
+}
+
+.op-map-foot b {
+  color: #0f172a;
+}
+
+.op-map-foot b.accent {
+  color: #146cff;
+}
+
+/* ==================== 左下：任务日志 / 全向手动遥控 / 5组实车机构详情 ==================== */
+.op-left-tabs {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+}
+
+.op-left-tab {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.op-left-tab.active {
+  background: #146cff;
+  border-color: #146cff;
+  color: #ffffff;
+}
+
+.op-sched-form {
+  flex: 0 0 auto;
+  padding: 7px 12px;
+  border-bottom: 1px solid #edf2f7;
+  display: flex;
+  align-items: flex-end;
+  gap: 7px;
+  background: #ffffff;
+}
+
+.op-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.op-field-name {
+  flex: 1.3;
+  min-width: 110px;
+}
+
+.op-field-num {
+  width: 56px;
+}
+
+.op-field input {
+  height: 30px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  padding: 0 7px;
+  font-size: 12px;
+  color: #0f172a;
+}
+
+.op-sched-btns {
+  display: flex;
+  gap: 5px;
+}
+
+.op-btn {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.op-btn-primary {
+  border: none;
+  background: #146cff;
+  color: #ffffff;
+}
+
+.op-btn-ghost {
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #475569;
+}
+
+.op-log-table-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.op-log-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+}
+
+.op-log-table th,
+.op-log-table td {
+  padding: 6px 10px;
+  text-align: left;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.op-log-table th {
+  position: sticky;
+  top: 0;
+  background: #f8fafc;
+  color: #64748b;
+  font-weight: 600;
+}
+
+.op-log-table .mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: #475569;
+}
+
+.op-ok-text {
+  color: #059669;
+  font-weight: 600;
+}
+
+.op-empty-cell {
+  text-align: center;
+  padding: 18px !important;
+  color: #94a3b8;
+}
+
+.op-left-pane {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  overflow: hidden;
+}
+
+/* 左下：全向 7 键手动遥控（左右满铺，按钮大小合手、无大块空白） */
+.op-manual-live {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1.38fr 0.88fr;
+  gap: 10px;
+  align-items: stretch;
+}
+
+.op-manual-live-left {
+  background: #f8fafc;
+  border: 1px solid #dbe4f0;
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  min-height: 0;
+}
+
+.op-manual-live-right {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+
+.op-manual-mode-card {
+  background: #f8fafc;
+  border: 1px solid #dbe4f0;
+  border-radius: 10px;
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.op-manual-mode-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.op-manual-mode-head h4 {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.op-reg-tag {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  font-weight: 600;
+  color: #475569;
+  background: #e2e8f0;
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+.op-mode-switch-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.op-mode-btn {
+  height: 34px;
+  border-radius: 7px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.op-mode-btn.active {
+  background: #146cff;
+  border-color: #146cff;
+  color: #ffffff;
+}
+
+.op-manual-telemetry-card {
+  flex: 1 1 auto;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+}
+
+.op-mt-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: #475569;
+}
+
+.op-mt-row b {
+  color: #0f172a;
+}
+
+.op-mt-row b.ok-txt {
+  color: #059669;
+}
+
+.op-mt-row b.danger-txt {
+  color: #dc2626;
+}
+
+.op-mt-tip {
+  margin: 2px 0 0;
+  font-size: 11px;
+  color: #64748b;
+  line-height: 1.4;
+}
+
+/* 左下：R002 实车 5 组执行器 + 防火罩 4 步联动 + 8 路限位状态 (3×2 均铺) */
+.op-mech-summary-strip {
+  flex: 0 0 auto;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: #1e3a8a;
+}
+
+.op-wheel-pill {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #dcfce7;
+  color: #15803d;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.op-wheel-pill.fault {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.op-mech-grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.op-mech-card {
+  border: 1px solid #dbe4f0;
+  border-radius: 9px;
+  padding: 8px 9px;
+  background: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 5px;
+}
+
+.op-mech-card--master {
+  background: #f0f7ff;
+  border-color: #93c5fd;
+}
+
+.op-mech-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.op-mech-head h4 {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.op-mech-actions {
+  display: flex;
+  gap: 5px;
+}
+
+.op-mech-btn {
+  flex: 1;
+  height: 30px;
+  border-radius: 6px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.op-mech-btn.primary {
+  background: #146cff;
+  border-color: #146cff;
+  color: #ffffff;
+}
+
+.op-mech-btn.amber {
+  background: #f59e0b;
+  border-color: #f59e0b;
+  color: #ffffff;
+}
+
+.op-mech-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.op-limit-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 10.5px;
+  color: #475569;
+}
+
+.op-limit-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 600;
+}
+
+.op-limit-dot i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #cbd5e1;
+  display: inline-block;
+}
+
+.op-limit-dot.on {
+  color: #047857;
+}
+
+.op-limit-dot.on i {
+  background: #10b981;
+  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.2);
+}
+
+.op-mech-reason {
+  font-size: 10.5px;
+  color: #64748b;
+  line-height: 1.25;
+}
+
+/* ==================== 右上：1+2 按需省流视频墙 ==================== */
+.op-video-wall-card {
+  min-height: 0;
+}
+
+.op-video-wall-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.op-video-wall-grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 8px 10px 10px;
+  display: grid;
+  grid-template-columns: minmax(0, 1.72fr) minmax(265px, 1fr);
+  gap: 10px;
+  background: #f4f7fb;
+}
+
+.op-vslot-stack {
+  min-height: 0;
+  display: grid;
+  grid-template-rows: 1fr 1fr;
+  gap: 8px;
+}
+
+.op-vslot {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: #0f172a;
+  border-radius: 9px;
+  border: 1px solid #cbd5e1;
+  overflow: hidden;
+}
+
+.op-vslot-bar {
+  height: 30px;
+  flex: 0 0 auto;
+  padding: 0 8px;
+  background: #162238;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.op-vslot-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #e2e8f0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.op-vslot-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+}
+
+.op-vpower-btn {
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 4px;
+  border: 1px solid rgba(248, 113, 113, 0.55);
+  background: rgba(220, 38, 38, 0.2);
+  color: #fecaca;
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.op-vpower-btn:hover {
+  background: #dc2626;
+  color: #ffffff;
+}
+
+.op-depth-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  color: #94a3b8;
+}
+
+.op-depth-legend.compact .op-depth-bar {
+  width: 34px;
+}
+
+.op-depth-bar {
+  width: 54px;
+  height: 5px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #dc2626 0%, #f59e0b 32%, #22c55e 62%, #1d4ed8 100%);
+}
+
+.op-vslot-chips {
+  display: inline-flex;
+  align-items: center;
+  background: rgba(15, 23, 42, 0.65);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  border-radius: 6px;
+  padding: 1px;
+  gap: 2px;
+  flex: 0 0 auto;
+}
+
+.op-vchip {
+  border: none;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+  line-height: 1.2;
+}
+
+.op-vchip:hover {
+  color: #ffffff;
+}
+
+.op-vchip.active {
+  background: #146cff;
+  color: #ffffff;
+}
+
+.op-vslot-player {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+}
+
+.op-vslot-player :deep(.video-card) {
+  width: 100%;
+  height: 100%;
+  background: #0f172a;
+}
+
+.op-vslot-player :deep(.video-stage) {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  border-radius: 0;
+}
+
+.op-video-standby {
+  width: 100%;
+  height: 100%;
+  padding: 14px;
+  background: radial-gradient(circle at 50% 35%, #17253e 0%, #0f172a 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 8px;
+}
+
+.op-video-standby.compact {
+  padding: 10px;
+  gap: 6px;
+}
+
+.op-video-standby strong {
+  font-size: 13px;
+  color: #e2e8f0;
+}
+
+.op-video-standby small {
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+.op-standby-open-btn {
+  margin-top: 2px;
+  height: 32px;
+  padding: 0 16px;
+  border-radius: 7px;
+  border: 1px solid #3b82f6;
+  background: linear-gradient(135deg, #2563eb, #1d4ed8);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 3px 10px rgba(37, 99, 235, 0.35);
+}
+
+.op-standby-open-btn:hover {
+  filter: brightness(1.08);
+}
+
+/* ==================== 右下：紧凑均衡综合操作台（消除空旷感，所有按钮尺寸合手） ==================== */
+.op-manual-mini-btn {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid #f59e0b;
+  background: #fffbeb;
+  color: #b45309;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.op-manual-mini-btn:hover,
+.op-manual-mini-btn.active {
+  background: #f59e0b;
+  color: #ffffff;
+}
+
+.op-console-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.op-status-chip {
+  font-size: 11px;
+  font-weight: 600;
+  color: #334155;
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  padding: 2px 8px;
+}
+
+.op-status-chip.frozen {
+  background: #fffbeb;
+  border-color: #fcd34d;
+  color: #92400e;
+}
+
+.op-console-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 8px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.op-quick-row {
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: 1.52fr 0.48fr;
+  gap: 9px;
+}
+
+.op-subpanel {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.op-subpanel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.op-subpanel-head h3 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: #475569;
+}
+
+.op-inline-link {
+  border: none;
+  background: transparent;
+  color: #146cff;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 0;
+}
+
+/* 方案 A：语音转文字紧凑工具行 */
+.op-voice-compose-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.op-ptt-pill {
+  height: 36px;
+  padding: 0 13px;
+  border-radius: 8px;
+  border: 1.5px solid #2563eb;
+  background: linear-gradient(135deg, #eff6ff, #dbeafe);
+  color: #1d4ed8;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.op-ptt-pill.recording {
+  background: linear-gradient(135deg, #2563eb, #1d4ed8);
+  color: #ffffff;
+}
+
+.op-ptt-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #2563eb;
+}
+
+.op-ptt-pill.recording .op-ptt-dot {
+  background: #fbbf24;
+}
+
+.op-ptt-pill strong {
+  font-size: 12.5px;
+}
+
+.op-voice-input {
+  flex: 1 1 auto;
+  min-width: 140px;
+  height: 36px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  padding: 0 10px;
+  font-size: 12.5px;
+  color: #0f172a;
+  background: #ffffff;
+}
+
+.op-voice-act {
+  height: 36px;
+  padding: 0 11px;
+  border-radius: 7px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.op-voice-act.primary {
+  border-color: #146cff;
+  background: #146cff;
+  color: #ffffff;
+}
+
+.op-voice-act.active {
+  border-color: #059669;
+  background: #ecfdf5;
+  color: #047857;
+}
+
+.op-voice-act.danger {
+  border-color: #fca5a5;
+  background: #fef2f2;
+  color: #b91c1c;
+}
+
+.op-broadcast-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.op-broadcast-chip {
+  height: 34px;
+  border-radius: 7px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0 6px;
+}
+
+.op-broadcast-chip:hover {
+  border-color: #2563eb;
+  color: #1d4ed8;
+  background: #eff6ff;
+}
+
+.op-shield-btns.op-shield-tall {
+  flex: 1 1 auto;
+  display: grid;
+  grid-template-columns: 1fr;
+  grid-template-rows: 1fr 1fr;
+  gap: 6px;
+}
+
+.op-btn-shield {
+  height: 35px;
+  border: none;
+  border-radius: 7px;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.op-btn-shield.deploy {
+  background: linear-gradient(135deg, #2563eb, #1d4ed8);
+}
+
+.op-btn-shield.retract {
+  background: linear-gradient(135deg, #f59e0b, #d97706);
+}
+
+/* 下排三列均分控制矩阵：按钮高度 38px 紧凑填充，无上下空旷留白 */
+.op-deck-grid.op-deck-3col {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 0.96fr 1.14fr 0.95fr;
+  gap: 9px;
+}
+
+.op-deck-group {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 7px;
+}
+
+.op-deck-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.op-deck-group h3 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: #475569;
+}
+
+.op-deck-mini-status {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #64748b;
+  background: #e2e8f0;
+  padding: 1px 7px;
+  border-radius: 999px;
+}
+
+.op-deck-mini-status.on {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.op-btn-row-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+
+.op-btn-grid-2x2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+
+.op-vehicle-status-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+
+.op-mini-kv {
+  height: 36px;
+  border-radius: 7px;
+  border: 1px solid #dbe4f0;
+  background: #ffffff;
+  padding: 0 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11.5px;
+  color: #475569;
+  white-space: nowrap;
+}
+
+.op-mini-kv b {
+  color: #0f172a;
+}
+
+.op-mini-kv.fault {
+  border-color: #fca5a5;
+  background: #fef2f2;
+  color: #991b1b;
+}
+
+.op-mini-kv.fault b {
+  color: #dc2626;
+}
+
+.op-slot-nav-row {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  gap: 7px;
+}
+
+.op-slot-select {
+  height: 36px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  padding: 0 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #0f172a;
+  background: #ffffff;
+}
+
+.op-ind-btn {
+  height: 36px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.op-ind-btn.primary {
+  background: #146cff;
+  color: #ffffff;
+}
+
+.op-ind-btn.green {
+  background: #10b981;
+  color: #ffffff;
+}
+
+.op-ind-btn.amber {
+  background: #f59e0b;
+  color: #ffffff;
+}
+
+.op-ind-btn.slate {
+  background: #e2e8f0;
+  color: #1e293b;
+}
+
+.op-ind-btn.full-width {
+  width: 100%;
+}
+
+/* 底部常驻急停区 */
+.op-safety-bar {
+  flex: 0 0 auto;
+  padding: 7px 11px 9px;
+  border-top: 1px solid #fee2e2;
+  background: linear-gradient(180deg, #fff8f8, #fff1f2);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.op-estop-btn {
+  flex: 1.5;
+  height: 36px;
+  border-radius: 8px;
+  border: 2px solid #dc2626;
+  background: linear-gradient(135deg, #ef4444, #b91c1c);
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  box-shadow: 0 3px 10px rgba(220, 38, 38, 0.22);
+}
+
+.op-reset-estop-btn {
+  flex: 0.85;
+  height: 36px;
+  border-radius: 8px;
+  border: 1.5px solid #f59e0b;
+  background: #ffffff;
+  color: #b45309;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+</style>

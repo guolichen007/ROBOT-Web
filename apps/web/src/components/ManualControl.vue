@@ -6,8 +6,13 @@ import { useAuthStore } from '@/stores/auth'
 import type { RobotState } from '@/types'
 
 const props = withDefaults(
-  defineProps<{ robot?: RobotState; showSafety?: boolean; serverAllowed?: boolean | null }>(),
-  { showSafety: true, serverAllowed: null },
+  defineProps<{
+    robot?: RobotState
+    showSafety?: boolean
+    serverAllowed?: boolean | null
+    compact?: boolean
+  }>(),
+  { showSafety: true, serverAllowed: null, compact: false },
 )
 const emit = defineEmits<{ notice: [message: string, tone?: string] }>()
 const auth = useAuthStore()
@@ -58,18 +63,23 @@ async function acquire(): Promise<boolean> {
   }
 }
 
-function vector(direction: string): { linear: number; angular: number } {
+function vector(direction: string): { linear: number; lateral: number; angular: number } {
   const profile = props.robot?.motion_profile
   const forward = profile?.max_manual_forward_mps ?? 0
   const reverse = profile?.reverse_allowed ? (profile.max_manual_reverse_mps ?? 0) : 0
+  const lateral = Math.min(0.4, forward || 0.4)
   const angular = profile?.max_manual_angular_radps ?? 0
   return (
     {
-      forward: { linear: forward, angular: 0 },
-      backward: { linear: -reverse, angular: 0 },
-      left: { linear: 0, angular },
-      right: { linear: 0, angular: -angular },
-    }[direction] || { linear: 0, angular: 0 }
+      forward: { linear: forward, lateral: 0, angular: 0 },
+      backward: { linear: -reverse, lateral: 0, angular: 0 },
+      strafe_left: { linear: 0, lateral, angular: 0 },
+      strafe_right: { linear: 0, lateral: -lateral, angular: 0 },
+      rotate_left: { linear: 0, lateral: 0, angular },
+      rotate_right: { linear: 0, lateral: 0, angular: -angular },
+      left: { linear: 0, lateral: 0, angular },
+      right: { linear: 0, lateral: 0, angular: -angular },
+    }[direction] || { linear: 0, lateral: 0, angular: 0 }
   )
 }
 
@@ -244,33 +254,67 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <section class="control-panel panel">
-    <div class="panel-heading">
+  <section class="control-panel panel" :class="{ 'control-panel--compact': compact }">
+    <div v-if="!compact" class="panel-heading">
       <div>
         <span class="eyebrow">手动控制</span>
-        <h3>手动控制</h3>
+        <h3>全向手动遥控</h3>
       </div>
       <span class="lease-state" :class="lease ? 'held' : ''">{{ lease ? '租约 HELD' : '无租约' }}</span>
     </div>
-    <div class="control-grid" :class="{ disabled: !auth.can('robot.control.manual') || !available }">
+    <div v-else class="compact-manual-head">
+      <strong>全向手动遥控（含左右横移）</strong>
+      <span class="lease-state" :class="lease ? 'held' : ''">{{ lease ? '租约 HELD' : '无租约' }}</span>
+    </div>
+    <div
+      class="control-grid control-grid--omni"
+      :class="{ disabled: !auth.can('robot.control.manual') || !available }"
+      data-testid="manual-omni-grid"
+    >
       <button
+        type="button"
+        class="direction rotate-left"
+        :class="{ active: activeDirection === 'rotate_left' }"
+        data-testid="manual-dir-rotate-left"
+        :disabled="busy || !auth.can('robot.control.manual') || !available"
+        @pointerdown.prevent="start('rotate_left')"
+      >
+        ↶<small>左旋</small>
+      </button>
+      <button
+        type="button"
         class="direction forward"
         :class="{ active: activeDirection === 'forward' }"
+        data-testid="manual-dir-forward"
         :disabled="busy || !auth.can('robot.control.manual') || !available"
         @pointerdown.prevent="start('forward')"
       >
         ↑<small>前进</small>
       </button>
       <button
-        class="direction left"
-        :class="{ active: activeDirection === 'left' }"
+        type="button"
+        class="direction rotate-right"
+        :class="{ active: activeDirection === 'rotate_right' }"
+        data-testid="manual-dir-rotate-right"
         :disabled="busy || !auth.can('robot.control.manual') || !available"
-        @pointerdown.prevent="start('left')"
+        @pointerdown.prevent="start('rotate_right')"
       >
-        ↶<small>左转</small>
+        ↷<small>右旋</small>
       </button>
       <button
+        type="button"
+        class="direction left strafe-left"
+        :class="{ active: activeDirection === 'strafe_left' }"
+        data-testid="manual-dir-strafe-left"
+        :disabled="busy || !auth.can('robot.control.manual') || !available"
+        @pointerdown.prevent="start('strafe_left')"
+      >
+        ←<small>左移</small>
+      </button>
+      <button
+        type="button"
         class="direction stop"
+        data-testid="manual-dir-stop"
         :disabled="
           busy || !auth.can('robot.control.stop') || !supports('stop_motion') || !safetyReady('stop_motion')
         "
@@ -279,23 +323,27 @@ onUnmounted(() => {
         ■<small>停止</small>
       </button>
       <button
-        class="direction right"
-        :class="{ active: activeDirection === 'right' }"
+        type="button"
+        class="direction right strafe-right"
+        :class="{ active: activeDirection === 'strafe_right' }"
+        data-testid="manual-dir-strafe-right"
         :disabled="busy || !auth.can('robot.control.manual') || !available"
-        @pointerdown.prevent="start('right')"
+        @pointerdown.prevent="start('strafe_right')"
       >
-        ↷<small>右转</small>
+        →<small>右移</small>
       </button>
       <button
+        type="button"
         class="direction backward"
         :class="{ active: activeDirection === 'backward' }"
+        data-testid="manual-dir-backward"
         :disabled="busy || !auth.can('robot.control.manual') || !available"
         @pointerdown.prevent="start('backward')"
       >
         ↓<small>后退</small>
       </button>
     </div>
-    <p class="safety-note">150 ms 脉冲 · TTL 500 ms · 松键/失焦自动停止；最终安全保障为车端 TTL watchdog</p>
+    <p class="safety-note">150 ms 脉冲 · TTL 500 ms · 松键/失焦自动停止（车端 watchdog 兜底）</p>
     <div v-if="showSafety" class="estop-row">
       <button
         v-if="!robot?.estop_active"

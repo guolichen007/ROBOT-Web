@@ -1,0 +1,229 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { defineComponent, nextTick } from 'vue'
+import DangerousActionModal from '@/components/DangerousActionModal.vue'
+import OperatorWorkstation from '@/components/monitor/OperatorWorkstation.vue'
+import { confirmDangerousAction } from '@/composables/useDangerousAction'
+
+const { postMock } = vi.hoisted(() => ({ postMock: vi.fn().mockResolvedValue({ data: { id: 'a1' } }) }))
+
+vi.mock('@/lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/api')>()),
+  api: {
+    get: vi.fn().mockResolvedValue({ data: [] }),
+    post: postMock,
+  },
+}))
+
+const mountedWrappers: Array<{ unmount: () => void }> = []
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+  postMock.mockClear()
+})
+
+afterEach(() => {
+  while (mountedWrappers.length) {
+    mountedWrappers.pop()?.unmount()
+  }
+  document.body.innerHTML = ''
+})
+
+describe('DangerousActionModal & OperatorWorkstation', () => {
+  it('requires safety check for critical ops and logs CANCELLED vs CONFIRMED to ui-events', async () => {
+    mountedWrappers.push(mount(DangerousActionModal, { attachTo: document.body }))
+
+    // 1) Critical action cancelled
+    const p1 = confirmDangerousAction({
+      action: 'FIRE_BLANKET_DEPLOY',
+      title: '高危确认：展开防火布',
+      riskLevel: 'CRITICAL',
+      label: '展开防火布',
+      robotId: 'firebot-vehicle-02',
+      consequences: ['机械展开风险'],
+      requireSafetyCheck: true,
+    })
+    await nextTick()
+
+    const confirmBtn1 = document.body.querySelector('[data-testid="danger-confirm-btn"]') as HTMLButtonElement
+    expect(confirmBtn1).toBeTruthy()
+    expect(confirmBtn1.disabled).toBe(true)
+
+    const cancelBtn = document.body.querySelector('[data-testid="danger-cancel-btn"]') as HTMLButtonElement
+    cancelBtn.click()
+    const out1 = await p1
+    expect(out1.confirmed).toBe(false)
+    expect(postMock).toHaveBeenCalledWith(
+      '/history/ui-events',
+      expect.objectContaining({
+        action: 'FIRE_BLANKET_DEPLOY',
+        risk_level: 'CRITICAL',
+        confirmation_state: 'CANCELLED',
+        result: 'CANCELLED',
+      }),
+    )
+
+    // 2) Critical action confirmed after safety checkbox
+    postMock.mockClear()
+    const p2 = confirmDangerousAction({
+      action: 'SHUTDOWN_VEHICLE',
+      title: '高危确认：关闭智能车',
+      riskLevel: 'CRITICAL',
+      label: '关闭智能车',
+      robotId: 'firebot-vehicle-02',
+      consequences: ['中断在线服务'],
+      requireSafetyCheck: true,
+    })
+    await nextTick()
+
+    const checkbox = document.body.querySelector('[data-testid="danger-safety-check"] input') as HTMLInputElement
+    checkbox.checked = true
+    checkbox.dispatchEvent(new Event('change'))
+    await nextTick()
+
+    const confirmBtn2 = document.body.querySelector('[data-testid="danger-confirm-btn"]') as HTMLButtonElement
+    expect(confirmBtn2.disabled).toBe(false)
+    confirmBtn2.click()
+    const out2 = await p2
+    expect(out2.confirmed).toBe(true)
+    expect(postMock).toHaveBeenCalledWith(
+      '/history/ui-events',
+      expect.objectContaining({
+        action: 'SHUTDOWN_VEHICLE',
+        risk_level: 'CRITICAL',
+        confirmation_state: 'CONFIRMED',
+        result: 'SUCCESS',
+      }),
+    )
+  })
+
+  it('renders single-screen operator cockpit and guards fire blanket with danger modal', async () => {
+    const Host = defineComponent({
+      components: { OperatorWorkstation, DangerousActionModal },
+      data() {
+        return { slotCode: '01', deployedCount: 0 }
+      },
+      methods: {
+        actionState() {
+          return { allowed: false, reasons: ['FROZEN'], labels: ['控制门禁已冻结'] }
+        },
+      },
+      template: `
+        <div>
+          <OperatorWorkstation
+            v-model:selected-slot-code="slotCode"
+            :robot="null"
+            site-name="园区停车场"
+            :scene-view="null"
+            pose-state="UNKNOWN"
+            :streams="[]"
+            :alarms="[]"
+            :tasks="[]"
+            :active-task="null"
+            :action-state="actionState"
+            :motion-frozen="true"
+            notice=""
+            @fire-blanket-deploy="deployedCount++"
+          />
+          <DangerousActionModal />
+        </div>
+      `,
+    })
+
+    const wrapper = mount(Host, {
+      attachTo: document.body,
+      global: { stubs: { 't-button': true } },
+    })
+    mountedWrappers.push(wrapper)
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="operator-cockpit"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="op-ptt-btn"]').exists()).toBe(true)
+    expect(wrapper.findAll('[data-testid="op-slot-select"] option').length).toBe(52)
+    expect(wrapper.text()).not.toContain('避障方式')
+    expect(wrapper.text()).not.toContain('实际场景')
+    expect(wrapper.text()).not.toContain('全操作审计留存中')
+
+    // Clicking fire blanket opens modal and does not fire event when cancelled
+    await wrapper.find('[data-testid="op-blanket-deploy"]').trigger('click')
+    await nextTick()
+    expect(document.body.querySelector('[data-testid="dangerous-action-modal"]')).toBeTruthy()
+    ;(document.body.querySelector('[data-testid="danger-cancel-btn"]') as HTMLButtonElement).click()
+    await flushPromises()
+    expect((wrapper.vm as { deployedCount: number }).deployedCount).toBe(0)
+
+    // Video wall defaults to 1+2 with ONLY RGB active (5G on-demand for depth & thermal)
+    expect(wrapper.find('[data-testid="op-video-active-count"]').text()).toContain('1/3')
+    expect(wrapper.find('[data-testid="op-video-standby-primary"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="op-video-standby-topRight"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="op-video-standby-bottomRight"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="op-slot-primary-roof_rgb"]').classes()).toContain('active')
+    expect(wrapper.find('[data-testid="op-slot-topRight-depth_lidar"]').classes()).toContain('active')
+    expect(wrapper.find('[data-testid="op-slot-bottomRight-roof_thermal"]').classes()).toContain('active')
+
+    // On-demand enable and disable of depth stream updates active count & logs audit
+    await wrapper.find('[data-testid="op-video-enable-topRight"]').trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-testid="op-video-active-count"]').text()).toContain('2/3')
+    expect(wrapper.find('[data-testid="op-video-standby-topRight"]').exists()).toBe(false)
+    await wrapper.find('[data-testid="op-video-disable-topRight"]').trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-testid="op-video-active-count"]').text()).toContain('1/3')
+
+    // Swapping sensors across slots works cleanly
+    await wrapper.find('[data-testid="op-slot-primary-roof_thermal"]').trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-testid="op-slot-primary-roof_thermal"]').classes()).toContain('active')
+    expect(wrapper.find('[data-testid="op-slot-bottomRight-roof_rgb"]').classes()).toContain('active')
+
+    // Scheme A Voice-to-Text TTS input + speak + stop
+    const voiceInput = wrapper.find('[data-testid="op-voice-input"]')
+    await voiceInput.setValue('前方消防通道请立即让行')
+    await wrapper.find('[data-testid="op-voice-send-btn"]').trigger('click')
+    await nextTick()
+    expect(postMock).toHaveBeenCalledWith(
+      '/history/ui-events',
+      expect.objectContaining({ action: 'VOICE_SPEAK' }),
+    )
+    await wrapper.find('[data-testid="op-voice-stop-btn"]').trigger('click')
+    await nextTick()
+    expect(postMock).toHaveBeenCalledWith(
+      '/history/ui-events',
+      expect.objectContaining({ action: 'VOICE_STOP' }),
+    )
+
+    // Clicking compact manual button directly opens 7-key omnidirectional manual pad (including strafe left/right)
+    await wrapper.find('[data-testid="op-open-manual-btn"]').trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-testid="operator-task-card"] [data-testid="op-manual-live-pad"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="manual-dir-strafe-left"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="manual-dir-strafe-right"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="manual-dir-rotate-left"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="manual-dir-rotate-right"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="op-chassis-mode-auto"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="op-chassis-mode-manual"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="operator-console-card"] [data-testid="op-start-patrol"]').exists()).toBe(true)
+    expect(postMock).toHaveBeenCalledWith(
+      '/history/ui-events',
+      expect.objectContaining({
+        action: 'OPEN_MANUAL_CONTROL',
+      }),
+    )
+    await wrapper.find('[data-testid="op-manual-back-btn"]').trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-testid="op-manual-live-pad"]').exists()).toBe(false)
+
+    // Opening device details switches left-bottom card to R002 real 5 actuator groups + master fire shield
+    await wrapper.find('[data-testid="op-left-tab-mechanisms"]').trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-testid="operator-task-card"] [data-testid="op-device-details-panel"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="operator-console-card"] [data-testid="op-start-patrol"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="op-mech-fire-shield"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="op-mech-lift"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="op-mech-winch"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="op-mech-doors"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="op-mech-frame"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="op-mech-water_valve"]').exists()).toBe(true)
+  })
+})

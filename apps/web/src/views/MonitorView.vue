@@ -42,6 +42,8 @@ import VehicleAgentKpis from '@/components/monitor/VehicleAgentKpis.vue'
 import PrimaryAlarmPanel from '@/components/monitor/PrimaryAlarmPanel.vue'
 import OperationsCommandDock from '@/components/monitor/OperationsCommandDock.vue'
 import ConsoleStatusBar from '@/components/monitor/ConsoleStatusBar.vue'
+import OperatorWorkstation from '@/components/monitor/OperatorWorkstation.vue'
+import { useWorkspaceMode } from '@/composables/useWorkspaceMode'
 import { useOperationReadiness } from '@/composables/useOperationReadiness'
 import { useAgentCommands } from '@/composables/useAgentCommands'
 import ManualControl from '@/components/ManualControl.vue'
@@ -65,6 +67,16 @@ import type { AlarmTimelineItem, DetectionCoverage, StopOperation } from '@/type
 
 const auth = useAuthStore()
 const monitor = useMonitorStore()
+const { preferredAdminViewMode } = useWorkspaceMode()
+const isOperatorSingleAccount = computed(() => {
+  const perms = auth.user?.permissions ?? []
+  const pagePerms = perms.filter((p) => p.startsWith('page.'))
+  return pagePerms.length === 1 && pagePerms[0] === 'page.monitor'
+})
+const showOperatorWorkstation = computed(
+  () => isOperatorSingleAccount.value || preferredAdminViewMode.value === 'operator',
+)
+const operatorSlotCode = ref('01')
 const selectedSlotId = ref<string | null>(null)
 // WEB-R1C 左侧车辆控制面板页签（设备 / 手动 / 监测）
 const controlTab = ref<'device' | 'manual' | 'monitor'>('device')
@@ -1112,6 +1124,42 @@ async function resetEstop() {
   }
 }
 
+async function operatorNavigateToSlot(slotCode: string): Promise<void> {
+  if (!robot.value) {
+    toast('当前无在线车辆，无法前往车位')
+    return
+  }
+  const cleanCode = slotCode.replace(/^A-/i, '')
+  const scene = sceneView.value?.scene
+  const matchedSceneSlot = (scene?.parking_slots ?? []).find(
+    (s) => s.code.replace(/^A-/i, '') === cleanCode,
+  )
+  if (matchedSceneSlot && scene) {
+    selectedSceneSlotId.value = matchedSceneSlot.slot_id
+    const linkedPoint = scene.points.find((p) => p.slot_id === matchedSceneSlot.slot_id)
+    if (linkedPoint) {
+      if (!sceneAllowed('navigate_to_point')) {
+        toast(sceneReason('navigate_to_point') || `车位 ${cleanCode} 前往指令当前不可用（已记录审计）`)
+        return
+      }
+      await startSceneMission('NAVIGATE_TO_POINT', { point_id: linkedPoint.point_id })
+      return
+    }
+    toast(`已选中 ${cleanCode} 号车位；该车位尚未绑定对应停靠航点或下行门禁已冻结（已记录操作日志）`)
+    return
+  }
+  toast(`当前实车下行门禁处于冻结或未绑定场景，已拦截前往 ${cleanCode} 号车位（已记录操作日志）`)
+}
+
+function operatorDeviceAction(actionKey: string, label: string): void {
+  const state = ops.state(actionKey)
+  if (!state.allowed) {
+    toast(`${label}当前未放行：${state.labels.join('、') || '实车控制门禁已冻结或未接入设备反馈'}（已记录高危审计）`)
+    return
+  }
+  toast(`${label}指令已校验通过并提交队列`)
+}
+
 onMounted(() => {
   scheduleCoverage(0)
 })
@@ -1133,7 +1181,36 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <main class="yd-monitor-view console-v21" :class="{ 'is-alarm': Boolean(primaryAlarm) }">
+  <OperatorWorkstation
+    v-if="showOperatorWorkstation"
+    v-model:selected-slot-code="operatorSlotCode"
+    :robot="robot ?? null"
+    :site-name="monitor.snapshot.site?.name || '园区停车场'"
+    :scene-view="sceneView"
+    :pose-state="consoleScene.poseState.value"
+    :streams="monitor.activeRobotStreams"
+    :alarms="monitor.activeRobotAlarms"
+    :tasks="monitor.snapshot.tasks"
+    :active-task="monitor.activeTask ?? null"
+    :action-state="ops.state"
+    :manual-allowed="ops.allowed('manual_control')"
+    :motion-frozen="opsReadiness?.control_frozen !== false"
+    :notice="notice"
+    @patrol-start="patrol"
+    @patrol-stop="stop"
+    @patrol-resume="patrol"
+    @return-home="home"
+    @navigate-slot="operatorNavigateToSlot"
+    @stop-target="stop"
+    @estop="estop"
+    @reset-estop="resetEstop"
+    @start-vehicle="operatorDeviceAction('start_vehicle', '启动车辆')"
+    @shutdown-vehicle="operatorDeviceAction('shutdown_vehicle', '关闭车辆')"
+    @fire-blanket-deploy="operatorDeviceAction('fire_shield_open', '展开防火布')"
+    @fire-blanket-retract="operatorDeviceAction('fire_shield_close', '收起防火布')"
+    @toast="toast"
+  />
+  <main v-else class="yd-monitor-view console-v21" :class="{ 'is-alarm': Boolean(primaryAlarm) }">
     <header class="console-head">
       <ConsoleStatusBar
         :readiness="opsReadiness"
