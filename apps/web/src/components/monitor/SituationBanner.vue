@@ -2,7 +2,15 @@
 import { AlarmIcon, ErrorCircleIcon } from 'tdesign-icons-vue-next'
 import { alarmTypeLabel, severityLabel, situationLabel } from '@/lib/ui-labels'
 import type { Alarm } from '@/types'
-defineProps<{ state: string; alarm?: Alarm }>()
+
+export interface LiveVehicleWarning {
+  severity: 'critical' | 'danger' | 'warning'
+  badge: string
+  title: string
+  detail: string
+}
+
+defineProps<{ state: string; alarm?: Alarm; liveWarning?: LiveVehicleWarning | null }>()
 defineEmits<{ select: [] }>()
 </script>
 <template>
@@ -14,6 +22,17 @@ defineEmits<{ select: [] }>()
       {{ severityLabel(alarm.severity) }}</span
     >
     <button type="button">查看详情</button>
+  </section>
+  <section
+    v-else-if="liveWarning"
+    class="situation-banner"
+    :class="liveWarning.severity"
+    role="alert"
+    data-testid="admin-live-warning-banner"
+  >
+    <ErrorCircleIcon />
+    <strong>{{ liveWarning.badge }}：{{ liveWarning.title }}</strong>
+    <span>{{ liveWarning.detail }}</span>
   </section>
   <section v-else-if="state === 'ESTOP_ACTIVE'" class="situation-banner danger" role="status">
     <ErrorCircleIcon />

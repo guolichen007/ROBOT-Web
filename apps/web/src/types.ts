@@ -59,8 +59,14 @@ export interface RobotState {
   smoke?: number
   bottom_ir?: number
   top_ir?: number
+  top_ir_max?: number
   /** G2-F typed telemetry（WS vehicle.sensor 事件投影；无 Provider 时键缺失，绝不填 0/false） */
-  thermal?: { value?: number | null; source_stamp?: string | null; received_at?: string | null } | null
+  thermal?: {
+    value?: number | null
+    max_temp?: number | null
+    source_stamp?: string | null
+    received_at?: string | null
+  } | null
   battery_info?: Record<string, unknown> | null
   smog_status?: Record<string, unknown> | null
   robot_status?: Record<string, unknown> | null

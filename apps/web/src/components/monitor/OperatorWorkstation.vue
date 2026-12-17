@@ -80,10 +80,12 @@ const props = withDefaults(
     actionState: (action: string) => ActionState
     manualAllowed?: boolean
     motionFrozen: boolean
+    cloudPaused?: boolean
     notice: string
   }>(),
   {
     manualAllowed: false,
+    cloudPaused: false,
   },
 )
 
@@ -230,7 +232,29 @@ const obstacleDistanceM = computed<number | null>(() => {
   return typeof val === 'number' && Number.isFinite(val) ? val : null
 })
 
+const pathStopState = computed<boolean>(() => robotStatusRaw.value.path_stop_state === true)
+
 const obstacleTakeover = computed<boolean>(() => robotStatusRaw.value.obstacle_takeover === true)
+
+const liveSmogAlarm = computed<boolean>(() => {
+  const smog = props.robot?.smog_status as Record<string, unknown> | null | undefined
+  return smog?.alarm === true
+})
+
+const liveThermalTemp = computed<number | null>(() => {
+  const thermal = props.robot?.thermal as Record<string, unknown> | null | undefined
+  const candidates = [
+    thermal?.max_temp,
+    thermal?.value,
+    robotStatusRaw.value.thermal_max_temp,
+    props.robot?.top_ir_max,
+    props.robot?.top_ir,
+  ]
+  for (const val of candidates) {
+    if (typeof val === 'number' && Number.isFinite(val)) return val
+  }
+  return null
+})
 
 const WHEEL_NAMES = ['左前行走', '左前转向', '右前行走', '右前转向', '左后行走', '左后转向', '右后行走', '右后转向']
 
@@ -254,8 +278,30 @@ function isLimitTriggered(bitIndex: number): boolean {
   return Boolean(ioInputBits.value & (1 << (bitIndex - 1)))
 }
 
-// ==================== 顶部预留告警横幅（支持火情告警 + 障碍接管 + 8路舵轮故障，永不遮挡画面或按钮） ====================
+// ==================== 顶部预留告警横幅（火情 / 烟雾高温 / 遇障接管 / 障碍距离 / 8路舵轮故障，永不遮挡画面或按钮） ====================
 const dismissedBannerKeys = ref<Set<string>>(new Set())
+
+// 告警条件清除后自动复位收起记录，确保下一次出现障碍物或告警时必然再次弹出
+watch(
+  [
+    obstacleTakeover,
+    () => pathStopState.value || obstacleDistanceM.value != null,
+    () => liveSmogAlarm.value || (liveThermalTemp.value != null && liveThermalTemp.value >= 65),
+    () => activeWheelFaults.value.length > 0,
+  ],
+  ([takeover, obsActive, liveFire, hasWheelFault]) => {
+    const next = new Set(dismissedBannerKeys.value)
+    let changed = false
+    if (!takeover && next.delete('obstacle:takeover')) changed = true
+    if (!obsActive) {
+      if (next.delete('obstacle:stop')) changed = true
+      if (next.delete('obstacle:near')) changed = true
+    }
+    if (!liveFire && next.delete('live:fire')) changed = true
+    if (!hasWheelFault && next.delete('wheel:fault')) changed = true
+    if (changed) dismissedBannerKeys.value = next
+  },
+)
 
 const activeAlertAlarm = computed(
   () =>
@@ -274,6 +320,7 @@ const activeWarningBanner = computed(() => {
       : a.location_state || '待核实'
     return {
       key: `alarm:${a.id}`,
+      severity: 'critical' as const,
       badge: '⚠ 现场火警',
       title: a.fire_type || '消防预警',
       meta: `编号 ${a.event_code} · 位置：${slotText} · ${(a.last_seen_at || '').slice(11, 19)}`,
@@ -282,16 +329,54 @@ const activeWarningBanner = computed(() => {
       alarm: a,
     }
   }
+  if (
+    (liveSmogAlarm.value || (liveThermalTemp.value != null && liveThermalTemp.value >= 65)) &&
+    !dismissedBannerKeys.value.has('live:fire')
+  ) {
+    const isCritical = liveSmogAlarm.value || (liveThermalTemp.value != null && liveThermalTemp.value >= 90)
+    return {
+      key: 'live:fire',
+      severity: (isCritical ? 'critical' : 'danger') as 'critical' | 'danger',
+      badge: liveSmogAlarm.value ? '⚠ 烟雾火警' : '⚠ 高温预警',
+      title: liveSmogAlarm.value
+        ? '烟雾传感器触发火情报警'
+        : `热成像检测到高温 ${liveThermalTemp.value?.toFixed(1)} °C`,
+      meta: '请立即核查右侧红外/RGB 画面并确认是否需要展开防火布',
+      actionLabel: '查看告警',
+      kind: 'alarm' as const,
+      alarm: null,
+    }
+  }
   if (obstacleTakeover.value && !dismissedBannerKeys.value.has('obstacle:takeover')) {
     const dist = obstacleDistanceM.value != null ? `${obstacleDistanceM.value.toFixed(2)} m` : '近距'
     return {
       key: 'obstacle:takeover',
+      severity: 'critical' as const,
       badge: '⚠ 遇障接管',
       title: '障碍物超时未消散，请人工接管',
       meta: `最近障碍距离 ${dist} · 当前策略：遇障停车`,
       actionLabel: '打开手动遥控',
       kind: 'obstacle' as const,
       alarm: null,
+    }
+  }
+  if (pathStopState.value || obstacleDistanceM.value != null) {
+    const isStopped = pathStopState.value || (obstacleDistanceM.value != null && obstacleDistanceM.value <= 2.0)
+    const key = isStopped ? 'obstacle:stop' : 'obstacle:near'
+    if (!dismissedBannerKeys.value.has(key)) {
+      const dist = obstacleDistanceM.value != null ? `${obstacleDistanceM.value.toFixed(2)} m` : '近距'
+      return {
+        key,
+        severity: (isStopped ? 'danger' : 'warning') as 'danger' | 'warning',
+        badge: isStopped ? '⚠ 遇障停车' : '⚠ 障碍预警',
+        title: isStopped
+          ? `前方 ${dist} 检测到障碍物，车辆已自动制动停车`
+          : `前方路径检测到障碍物 · 距离 ${dist}`,
+        meta: `最近障碍距离 ${dist} · 走廊监测 6.0 m / ±0.75 m · 当前策略：遇障停车`,
+        actionLabel: '打开手动遥控',
+        kind: 'obstacle' as const,
+        alarm: null,
+      }
     }
   }
   if (activeWheelFaults.value.length > 0 && !dismissedBannerKeys.value.has('wheel:fault')) {
@@ -301,6 +386,7 @@ const activeWarningBanner = computed(() => {
       .join('、')
     return {
       key: 'wheel:fault',
+      severity: 'danger' as const,
       badge: '⚠ 舵轮故障',
       title: `检测到 ${activeWheelFaults.value.length} 路舵轮故障码`,
       meta: `${summary} · 寄存器 4x324~4x331`,
@@ -1210,10 +1296,11 @@ const combinedTaskRows = computed(() => {
   <div class="op-cockpit" data-testid="operator-cockpit">
     <div v-if="notice" class="op-toast" role="status">{{ notice }}</div>
 
-    <!-- 顶部预留警告横幅位（支持火警 / 遇障接管 / 8路舵轮故障，仅在活动告警时平滑展开，绝不遮挡画面或按钮） -->
+    <!-- 顶部预留警告横幅位（火警 / 烟雾高温 / 遇障接管 / 障碍距离 / 8路舵轮故障，仅在活动告警时平滑展开，绝不遮挡画面或按钮） -->
     <div
       v-if="activeWarningBanner"
       class="op-alarm-ribbon"
+      :class="`sev-${activeWarningBanner.severity}`"
       role="alert"
       data-testid="op-reserved-alarm-banner"
     >
@@ -1254,11 +1341,19 @@ const combinedTaskRows = computed(() => {
               <span class="op-fixed-pill">{{ siteName || '园区停车场' }}</span>
             </div>
             <div class="op-map-toolbar">
+              <span
+                v-if="obstacleDistanceM != null || pathStopState || obstacleTakeover"
+                class="op-obstacle-pill"
+                :class="{ danger: obstacleTakeover || pathStopState || (obstacleDistanceM != null && obstacleDistanceM <= 2.0) }"
+                data-testid="op-obstacle-distance-pill"
+              >
+                ⚠ 障碍 {{ obstacleDistanceM != null ? `${obstacleDistanceM.toFixed(2)} m` : '近距' }}
+              </span>
               <button
                 type="button"
                 class="op-mini-btn"
                 :class="{ active: showFixedRoute }"
-                data-audit-action="OP_TOGGLE_FIXED_ROUTE"
+                data-audit-ignore
                 @click="showFixedRoute = !showFixedRoute"
               >
                 {{ showFixedRoute ? '隐藏固定路线' : '显示固定路线' }}
@@ -1704,7 +1799,7 @@ const combinedTaskRows = computed(() => {
               </div>
               <div class="op-vslot-player">
                 <VideoCard
-                  v-if="sensorEnabled[videoSlots.primary]"
+                  v-if="sensorEnabled[videoSlots.primary] && !cloudPaused"
                   :key="`primary-${videoSlots.primary}`"
                   :stream="streamsByType[videoSlots.primary]"
                   :title="sensorLabel(videoSlots.primary)"
@@ -1712,6 +1807,10 @@ const combinedTaskRows = computed(() => {
                   :auto-connect="true"
                   prominent
                 />
+                <div v-else-if="cloudPaused" class="op-video-standby" data-testid="op-video-paused-primary">
+                  <strong>云端接收已关闭 · 视频已暂停</strong>
+                  <small>管理员恢复云端连接后将自动重新拉流</small>
+                </div>
                 <div v-else class="op-video-standby" data-testid="op-video-standby-primary">
                   <strong>{{ sensorLabel(videoSlots.primary) }} · 待机未拉流</strong>
                   <small>按需开启节省 5G 流量卡带宽（约 {{ sensorOption(videoSlots.primary).bandwidthHint }}）</small>
@@ -1765,7 +1864,7 @@ const combinedTaskRows = computed(() => {
                 </div>
                 <div class="op-vslot-player">
                   <VideoCard
-                    v-if="sensorEnabled[videoSlots.topRight]"
+                    v-if="sensorEnabled[videoSlots.topRight] && !cloudPaused"
                     :key="`topRight-${videoSlots.topRight}`"
                     :stream="streamsByType[videoSlots.topRight]"
                     :title="sensorLabel(videoSlots.topRight)"
@@ -1773,6 +1872,10 @@ const combinedTaskRows = computed(() => {
                     :auto-connect="true"
                     prominent
                   />
+                  <div v-else-if="cloudPaused" class="op-video-standby compact">
+                    <strong>云端接收已关闭</strong>
+                    <small>已暂停视频拉流</small>
+                  </div>
                   <div v-else class="op-video-standby compact" data-testid="op-video-standby-topRight">
                     <strong>{{ sensorLabel(videoSlots.topRight) }} · 按需开启</strong>
                     <small>默认关闭省 5G 流量 ({{ sensorOption(videoSlots.topRight).bandwidthHint }})</small>
@@ -1824,7 +1927,7 @@ const combinedTaskRows = computed(() => {
                 </div>
                 <div class="op-vslot-player">
                   <VideoCard
-                    v-if="sensorEnabled[videoSlots.bottomRight]"
+                    v-if="sensorEnabled[videoSlots.bottomRight] && !cloudPaused"
                     :key="`bottomRight-${videoSlots.bottomRight}`"
                     :stream="streamsByType[videoSlots.bottomRight]"
                     :title="sensorLabel(videoSlots.bottomRight)"
@@ -1832,6 +1935,10 @@ const combinedTaskRows = computed(() => {
                     :auto-connect="true"
                     prominent
                   />
+                  <div v-else-if="cloudPaused" class="op-video-standby compact">
+                    <strong>云端接收已关闭</strong>
+                    <small>已暂停视频拉流</small>
+                  </div>
                   <div v-else class="op-video-standby compact" data-testid="op-video-standby-bottomRight">
                     <strong>{{ sensorLabel(videoSlots.bottomRight) }} · 按需开启</strong>
                     <small>默认关闭省 5G 流量 ({{ sensorOption(videoSlots.bottomRight).bandwidthHint }})</small>
@@ -2262,6 +2369,60 @@ const combinedTaskRows = computed(() => {
   border: 1px solid #fca5a5;
   background: #ffffff;
   color: #991b1b;
+}
+
+.op-alarm-ribbon.sev-warning {
+  background: linear-gradient(90deg, #fffbeb 0%, #fef3c7 100%);
+  border-color: #f59e0b;
+  box-shadow: 0 2px 8px rgba(217, 119, 6, 0.14);
+}
+
+.op-alarm-ribbon.sev-warning .op-alarm-ribbon-left,
+.op-alarm-ribbon.sev-warning .op-alarm-meta {
+  color: #92400e;
+}
+
+.op-alarm-ribbon.sev-warning .op-alarm-badge,
+.op-alarm-ribbon.sev-warning .op-alarm-act.primary {
+  background: #d97706;
+}
+
+.op-alarm-ribbon.sev-warning .op-alarm-act.ghost {
+  border-color: #fcd34d;
+  color: #92400e;
+}
+
+.op-alarm-ribbon.sev-critical {
+  animation: op-alarm-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes op-alarm-pulse {
+  0%, 100% {
+    box-shadow: 0 2px 8px rgba(220, 38, 38, 0.16);
+  }
+  50% {
+    box-shadow: 0 3px 16px rgba(220, 38, 38, 0.34);
+  }
+}
+
+.op-obstacle-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: #fef3c7;
+  border: 1px solid #f59e0b;
+  color: #92400e;
+  font-size: 11.5px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.op-obstacle-pill.danger {
+  background: #fee2e2;
+  border-color: #ef4444;
+  color: #b91c1c;
 }
 
 /* 左侧 41% + 右侧 59%；将更多高度分配给地图与三路视频墙，使下方操作台按钮紧凑饱満不空旷 */

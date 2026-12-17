@@ -1,0 +1,157 @@
+import { describe, expect, it, vi } from 'vitest'
+import { mount } from '@vue/test-utils'
+import { nextTick } from 'vue'
+import OperatorWorkstation from '@/components/monitor/OperatorWorkstation.vue'
+import SituationBanner from '@/components/monitor/SituationBanner.vue'
+import type { RobotState } from '@/types'
+
+vi.mock('@/lib/ui-audit', () => ({
+  trackUiClick: vi.fn(),
+}))
+
+function baseRobot(overrides: Partial<RobotState> = {}): RobotState {
+  return {
+    id: 'r2',
+    vehicle_id: 'firebot-vehicle-02',
+    name: '灭火车 R002',
+    online_state: 'ONLINE',
+    supported_commands: ['patrol_start', 'emergency_stop', 'manual_control'],
+    robot_status: {},
+    ...overrides,
+  }
+}
+
+function mountOperator(robot: RobotState) {
+  return mount(OperatorWorkstation, {
+    props: {
+      robot,
+      siteName: '园区停车场',
+      sceneView: null,
+      poseState: 'UNKNOWN',
+      streams: [],
+      alarms: [],
+      tasks: [],
+      activeTask: null,
+      selectedSlotCode: '01',
+      actionState: () => ({ allowed: true, reasons: [], labels: [] }),
+      manualAllowed: true,
+      motionFrozen: false,
+      notice: '',
+    },
+    global: {
+      stubs: {
+        SceneMapCanvas: true,
+        VideoCard: true,
+        ManualControl: true,
+        StateChip: true,
+      },
+    },
+  })
+}
+
+describe('Obstacle distance & live sensor warning banners', () => {
+  it('pops up obstacle distance warning immediately when path_obstacle_distance is finite (even without obstacle_takeover)', async () => {
+    const wrapper = mountOperator(
+      baseRobot({
+        robot_status: {
+          path_obstacle_distance: 3.45,
+          path_stop_state: false,
+          obstacle_takeover: false,
+        },
+      }),
+    )
+
+    const banner = wrapper.find('[data-testid="op-reserved-alarm-banner"]')
+    expect(banner.exists()).toBe(true)
+    expect(banner.text()).toContain('障碍预警')
+    expect(banner.text()).toContain('3.45 m')
+    expect(wrapper.find('[data-testid="op-obstacle-distance-pill"]').text()).toContain('3.45 m')
+  })
+
+  it('escalates to 遇障停车 when path_stop_state is true and resets dismiss state after obstacle clears', async () => {
+    const wrapper = mountOperator(
+      baseRobot({
+        robot_status: {
+          path_obstacle_distance: 1.42,
+          path_stop_state: true,
+          obstacle_takeover: false,
+        },
+      }),
+    )
+
+    expect(wrapper.find('[data-testid="op-reserved-alarm-banner"]').text()).toContain('遇障停车')
+    expect(wrapper.find('[data-testid="op-reserved-alarm-banner"]').text()).toContain('1.42 m')
+
+    // User temporarily dismisses banner
+    await wrapper.find('.op-alarm-act.ghost').trigger('click')
+    expect(wrapper.find('[data-testid="op-reserved-alarm-banner"]').exists()).toBe(false)
+
+    // Obstacle clears -> dismiss state must auto-reset
+    await wrapper.setProps({
+      robot: baseRobot({
+        robot_status: {
+          path_obstacle_distance: null,
+          path_stop_state: false,
+          obstacle_takeover: false,
+        },
+      }),
+    })
+    await nextTick()
+    expect(wrapper.find('[data-testid="op-obstacle-distance-pill"]').exists()).toBe(false)
+
+    // Next obstacle appears -> banner MUST pop up again
+    await wrapper.setProps({
+      robot: baseRobot({
+        robot_status: {
+          path_obstacle_distance: 1.18,
+          path_stop_state: true,
+          obstacle_takeover: false,
+        },
+      }),
+    })
+    await nextTick()
+    expect(wrapper.find('[data-testid="op-reserved-alarm-banner"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="op-reserved-alarm-banner"]').text()).toContain('1.18 m')
+  })
+
+  it('pops up live smoke and thermal high-temp warnings in OperatorWorkstation', async () => {
+    const wrapper = mountOperator(
+      baseRobot({
+        smog_status: { raw_value: 520, percentage: 5.2, alarm: true },
+        robot_status: { thermal_max_temp: 78.4 },
+      }),
+    )
+
+    const banner = wrapper.find('[data-testid="op-reserved-alarm-banner"]')
+    expect(banner.exists()).toBe(true)
+    expect(banner.text()).toContain('烟雾火警')
+
+    await wrapper.setProps({
+      robot: baseRobot({
+        smog_status: { raw_value: 10, percentage: 0.1, alarm: false },
+        robot_status: { thermal_max_temp: 78.4 },
+      }),
+    })
+    await nextTick()
+    expect(wrapper.find('[data-testid="op-reserved-alarm-banner"]').text()).toContain('高温预警')
+    expect(wrapper.find('[data-testid="op-reserved-alarm-banner"]').text()).toContain('78.4 °C')
+  })
+
+  it('renders live obstacle distance warning in Admin SituationBanner', () => {
+    const wrapper = mount(SituationBanner, {
+      props: {
+        state: 'NORMAL',
+        liveWarning: {
+          severity: 'danger',
+          badge: '遇障停车',
+          title: '前方 1.65 m 检测到障碍物，已自动制动停车',
+          detail: '最近障碍距离 1.65 m · 走廊监测 6.0 m / ±0.75 m',
+        },
+      },
+    })
+    const el = wrapper.find('[data-testid="admin-live-warning-banner"]')
+    expect(el.exists()).toBe(true)
+    expect(el.text()).toContain('遇障停车')
+    expect(el.text()).toContain('1.65 m')
+  })
+})

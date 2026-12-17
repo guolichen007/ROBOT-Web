@@ -28,7 +28,7 @@ import {
 } from '@/lib/scene-api'
 import { intentKey, keyFor, settle } from '@/lib/mission-intent'
 import { useConsoleScene } from '@/composables/useConsoleScene'
-import SituationBanner from '@/components/monitor/SituationBanner.vue'
+import SituationBanner, { type LiveVehicleWarning } from '@/components/monitor/SituationBanner.vue'
 import VoiceStatusChip from '@/components/monitor/VoiceStatusChip.vue'
 import MapSelectionBar from '@/components/monitor/MapSelectionBar.vue'
 import VideoSurveillancePanel from '@/components/monitor/VideoSurveillancePanel.vue'
@@ -685,8 +685,63 @@ const situation = computed(() =>
     estopSupport: robot.value?.data_channels?.estop?.support_state || 'NOT_CONNECTED',
   }),
 )
+const adminLiveWarning = computed<LiveVehicleWarning | null>(() => {
+  const r = robot.value
+  if (!r) return null
+  const rs = (r.robot_status as Record<string, unknown> | null | undefined) ?? {}
+  const smog = (r.smog_status as Record<string, unknown> | null | undefined) ?? {}
+  const thermal = (r.thermal as Record<string, unknown> | null | undefined) ?? {}
+  const distRaw = rs.path_obstacle_distance ?? rs.obstacle_distance_m
+  const dist = typeof distRaw === 'number' && Number.isFinite(distRaw) ? distRaw : null
+  const pathStop = rs.path_stop_state === true
+  const takeover = rs.obstacle_takeover === true
+  const tempCandidates = [thermal.max_temp, thermal.value, rs.thermal_max_temp, r.top_ir_max, r.top_ir]
+  const temp = tempCandidates.find((v): v is number => typeof v === 'number' && Number.isFinite(v)) ?? null
+  if (smog.alarm === true || (temp != null && temp >= 65)) {
+    const isCritical = smog.alarm === true || (temp != null && temp >= 90)
+    return {
+      severity: isCritical ? 'critical' : 'danger',
+      badge: smog.alarm === true ? '烟雾火警' : '高温预警',
+      title: smog.alarm === true ? '车端烟雾传感器触发火警' : `热成像最高温 ${temp?.toFixed(1)} °C`,
+      detail: '请立即核查实时视频并研判现场火情',
+    }
+  }
+  if (takeover) {
+    const distTxt = dist != null ? `${dist.toFixed(2)} m` : '近距'
+    return {
+      severity: 'critical',
+      badge: '遇障接管',
+      title: '障碍物超时未消散，请人工接管',
+      detail: `最近障碍距离 ${distTxt} · 策略：遇障停车`,
+    }
+  }
+  if (pathStop || dist != null) {
+    const distTxt = dist != null ? `${dist.toFixed(2)} m` : '近距'
+    const stopped = pathStop || (dist != null && dist <= 2.0)
+    return {
+      severity: stopped ? 'danger' : 'warning',
+      badge: stopped ? '遇障停车' : '障碍预警',
+      title: stopped
+        ? `前方 ${distTxt} 检测到障碍物，已自动制动停车`
+        : `前方路径检测到障碍物 · 距离 ${distTxt}`,
+      detail: `最近障碍距离 ${distTxt} · 走廊监测 6.0 m / ±0.75 m`,
+    }
+  }
+  const faults = Array.isArray(rs.wheel_faults) ? rs.wheel_faults.filter((c) => Number(c) !== 0) : []
+  if (faults.length > 0) {
+    return {
+      severity: 'danger',
+      badge: '舵轮故障',
+      title: `检测到 ${faults.length} 路舵轮故障码`,
+      detail: '请检查底盘 Modbus 4x324~4x331 状态',
+    }
+  }
+  return null
+})
 // 保持 Teleport host 稳定，避免动态 Teleport 生命周期触发 renderer 异常路径。
-const showSituationBanner = computed(() => Boolean(primaryAlarm.value) || situation.value !== 'NORMAL')
+const showSituationBanner = computed(
+  () => Boolean(primaryAlarm.value) || Boolean(adminLiveWarning.value) || situation.value !== 'NORMAL',
+)
 // WEB-R1C: goal navigation = server navigate_to_point + local target-selection facts only
 const navigationReason = computed(() => {
   if (mapKind.value === 'scene') {
@@ -1291,6 +1346,7 @@ onUnmounted(() => {
     :action-state="ops.state"
     :manual-allowed="ops.allowed('manual_control')"
     :motion-frozen="opsReadiness?.control_frozen !== false"
+    :cloud-paused="!cloudLinkEnabled"
     :notice="notice"
     @patrol-start="operatorPatrolAction('patrol_start', '开始巡逻')"
     @patrol-stop="stop"
@@ -1377,6 +1433,7 @@ onUnmounted(() => {
           v-if="showSituationBanner"
           :state="situation"
           :alarm="primaryAlarm"
+          :live-warning="adminLiveWarning"
           @select="primaryAlarmId = primaryAlarm?.id || null"
         />
       </div>

@@ -762,7 +762,21 @@ def handle_sensor(
     if top_ir_max is not None:
         updates["top_ir"] = top_ir_max
         updates["top_ir_max"] = top_ir_max
-    updates.update(structured)
+    for skey, sval in structured.items():
+        if skey == "robot_status" and isinstance(sval, dict):
+            # 多上行进程（sensor_uplink + r002_ros_cloud_agent）会分别上报不同子字段，
+            # 必须浅合并而不是整块覆盖，避免 5G 信号/电压与障碍物距离互相抹除；
+            # 显式传入 None（如障碍清除 path_obstacle_distance=None）会正常覆写清除。
+            merged_rs = dict(latest.get("robot_status") or {}) if isinstance(latest.get("robot_status"), dict) else {}
+            merged_rs.update(sval)
+            updates["robot_status"] = merged_rs
+        else:
+            updates[skey] = sval
+    if isinstance(msg.get("cellular"), dict):
+        merged_rs = dict(updates.get("robot_status") or latest.get("robot_status") or {})
+        merged_rs.update(msg["cellular"])
+        updates["robot_status"] = merged_rs
+        updates["cellular"] = msg["cellular"]
     latest.update(updates)
     # R1-TEL-01：battery/smoke 单一数据源 view（typed 优先、legacy 接管、主值详情同样本）
     if "battery_info" in structured:
