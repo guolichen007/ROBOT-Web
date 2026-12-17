@@ -170,3 +170,72 @@ def test_handle_ack_persists_human_readable_reason_payload(monkeypatch: pytest.M
         "reason": "底盘与导航已启动，已播报「车辆已启动」",
     }
     assert queued[-1][0] == "command.updated"
+
+
+def test_handle_sensor_with_both_smoke_and_smog_status_avoids_duplicate_channel_insert(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ingress = _load_mqtt_ingress()
+    fake_redis = _FakeRedis()
+    monkeypatch.setattr(ingress, "redis", fake_redis)
+    monkeypatch.setattr(ingress, "queue_redis_set", lambda _db, k, v: fake_redis.set(k, v))
+    monkeypatch.setattr(ingress, "queue_event", lambda *_a, **_kw: None)
+
+    class _FakeDb:
+        def __init__(self) -> None:
+            self.new: list[object] = []
+
+        def scalar(self, _stmt):
+            return None
+
+        def add(self, obj) -> None:
+            self.new.append(obj)
+
+        def flush(self) -> None:
+            pass
+
+    db = _FakeDb()
+    robot = SimpleNamespace(id="robot-r002", vehicle_id="firebot-vehicle-02")
+    now = datetime.now(UTC)
+    ingress.handle_sensor(
+        db,
+        robot,
+        {
+            "boot_id": "boot-1",
+            "seq": 2001,
+            "smoke": 0.0,
+            "smog_status": {"raw_value": 0, "percentage": 0.0, "alarm": False},
+            "robot_status": {"path_obstacle_distance": 1.35, "path_stop_state": True},
+        },
+        now,
+        now,
+        "CANONICAL_MQTT",
+    )
+    smoke_channels = [
+        o for o in db.new if getattr(o, "channel", None) == "smoke" and getattr(o, "robot_id", None) == "robot-r002"
+    ]
+    assert len(smoke_channels) == 1
+    latest = json.loads(fake_redis.get("robot:firebot-vehicle-02:latest") or "{}")
+    assert latest["robot_status"]["path_obstacle_distance"] == 1.35
+    assert latest["robot_status"]["path_stop_state"] is True
+
+
+def test_pose_quality_accepts_valid_localization_status() -> None:
+    from app.modules.scenes.pose_quality import pose_quality
+
+    now = datetime.now(UTC)
+    robot = SimpleNamespace(online_state="ONLINE", boot_id="boot-1")
+    latest = {
+        "x": 4.9,
+        "y": 0.4,
+        "theta": -0.06,
+        "frame_id": "map",
+        "pose_boot_id": "boot-1",
+        "pose_observed_at": now.isoformat(),
+        "pose_received_at": now.isoformat(),
+        "localization_status": "VALID",
+        "pose_provider": "amcl_pose",
+    }
+    res = pose_quality(robot, latest, "MATCH", now=now, stale_s=5.0)
+    assert res["state"] == "LIVE"
+    assert "LOCALIZATION_NOT_OK" not in res["reasons"]

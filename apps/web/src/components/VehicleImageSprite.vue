@@ -7,12 +7,13 @@
  * and pose state from parent; NEVER duplicates pose identity/freshness logic or treats the PNG
  * 2:3 aspect ratio as physical vehicle footprint (optional `footprintCorners` uses URDF 3.0x1.5m).
  */
+import { computed } from 'vue'
 import robotTopdownImg from '@/assets/yd/map/robot_topdown_v4.png'
 import { VEHICLE_SPRITE_SCREEN_PX } from '@/lib/vehicle-model'
 
 export type VehicleSpriteState = 'LIVE' | 'UNVERIFIED' | 'STALE' | 'OFFLINE' | 'HIDDEN' | 'SIM_PREVIEW'
 
-withDefaults(
+const props = withDefaults(
   defineProps<{
     uv: { u: number; v: number }
     rotationDeg: number
@@ -23,16 +24,25 @@ withDefaults(
     footprintCorners?: Array<{ u: number; v: number }> | null
     showFootprint?: boolean
     subtitle?: string
+    /** Optional world-metric size in map UV pixels (scales naturally with zoom to match parking slot size). */
+    worldSizeUv?: { width: number; height: number } | null
   }>(),
   {
     footprintCorners: null,
     showFootprint: false,
     subtitle: '',
+    worldSizeUv: null,
   },
 )
 
-const widthPx = VEHICLE_SPRITE_SCREEN_PX.width
-const heightPx = VEHICLE_SPRITE_SCREEN_PX.height
+const effectiveScale = computed(() => (props.worldSizeUv ? 1 : props.scale))
+const widthPx = computed(() => props.worldSizeUv?.width ?? VEHICLE_SPRITE_SCREEN_PX.width)
+const heightPx = computed(() => props.worldSizeUv?.height ?? VEHICLE_SPRITE_SCREEN_PX.height)
+const haloRadius = computed(() => (props.worldSizeUv ? Math.max(widthPx.value, heightPx.value) * 0.54 : 25))
+const previewRadius = computed(() => (props.worldSizeUv ? Math.max(widthPx.value, heightPx.value) * 0.52 : 24))
+const arrowTipY = computed(() => (props.worldSizeUv ? -heightPx.value * 0.68 : -39))
+const arrowBaseY = computed(() => (props.worldSizeUv ? -heightPx.value * 0.5 : -28))
+const arrowHalfW = computed(() => (props.worldSizeUv ? widthPx.value * 0.16 : 6))
 </script>
 
 <template>
@@ -59,19 +69,19 @@ const heightPx = VEHICLE_SPRITE_SCREEN_PX.height
       data-testid="vehicle-physical-footprint"
     />
 
-    <g :transform="`translate(${uv.u} ${uv.v}) scale(${scale})`">
+    <g :transform="`translate(${uv.u} ${uv.v}) scale(${effectiveScale})`">
       <circle
         v-if="poseState === 'UNVERIFIED' || poseState === 'SIM_PREVIEW'"
-        r="24"
+        :r="previewRadius"
         class="sprite-preview-ring"
         :class="{ sim: poseState === 'SIM_PREVIEW' }"
       />
-      <circle v-else-if="poseState === 'LIVE'" r="25" class="sprite-live-halo" />
+      <circle v-else-if="poseState === 'LIVE'" :r="haloRadius" class="sprite-live-halo" />
 
       <g :transform="`rotate(${rotationDeg})`" data-testid="vehicle-sprite-rotator">
         <polygon
-          v-if="poseState === 'LIVE'"
-          points="0,-39 -6,-28 6,-28"
+          v-if="poseState === 'LIVE' || poseState === 'UNVERIFIED'"
+          :points="`0,${arrowTipY} ${-arrowHalfW},${arrowBaseY} ${arrowHalfW},${arrowBaseY}`"
           class="sprite-heading-pointer"
           data-testid="vehicle-heading-pointer"
         />
@@ -87,13 +97,16 @@ const heightPx = VEHICLE_SPRITE_SCREEN_PX.height
         />
       </g>
 
-      <text x="0" y="30" text-anchor="middle" class="sprite-label" data-testid="robot-label">
+      <text v-if="label" x="0" :y="heightPx / 2 + 10" text-anchor="middle" class="sprite-label" data-testid="robot-label">
         {{ label }}
       </text>
       <text
-        v-if="poseState === 'UNVERIFIED' || poseState === 'SIM_PREVIEW' || poseState === 'STALE' || poseState === 'OFFLINE'"
+        v-if="
+          (subtitle || label) &&
+          (poseState === 'UNVERIFIED' || poseState === 'SIM_PREVIEW' || poseState === 'STALE' || poseState === 'OFFLINE')
+        "
         x="0"
-        y="42"
+        :y="heightPx / 2 + 22"
         text-anchor="middle"
         class="sprite-sub-label"
         data-testid="robot-state-label"

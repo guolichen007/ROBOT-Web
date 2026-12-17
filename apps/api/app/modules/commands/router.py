@@ -109,6 +109,7 @@ CANONICAL_ACTION_PERMS: dict[str, str] = {
     "patrol_start": "patrol.create",
     "patrol_resume": "patrol.create",
     "navigate_slot": "robot.control.task",
+    "spot_return": "robot.control.task",
     "return_home": "patrol.create",
     "fire_shield_open": "robot.control.device",
     "fire_shield_close": "robot.control.device",

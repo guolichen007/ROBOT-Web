@@ -9,6 +9,7 @@ import { R002_REGISTERED_52_SLOTS } from '@/lib/site-visual-slots'
 import { trackUiClick } from '@/lib/ui-audit'
 import { localizationLabel, taskTypeLabel } from '@/lib/ui-labels'
 import siteVisualOverlayUrl from '@/assets/site_visual/r002-2d-v2/site_visual_2d.webp?url'
+import robotTopdownImg from '@/assets/yd/map/robot_topdown_v4.png'
 import type { ConsoleView, PoseState, ServerSlot } from '@/lib/scene-api'
 import type { ActionState } from '@/composables/useOperationReadiness'
 import type { Alarm, CommandReceipt, RobotState, StreamInfo, Task } from '@/types'
@@ -99,6 +100,7 @@ const emit = defineEmits<{
   returnHome: []
   navigateSlot: [slotCode: string]
   stopTarget: []
+  spotReturn: []
   estop: []
   resetEstop: []
   startVehicle: []
@@ -310,11 +312,43 @@ function isLimitTriggered(bitIndex: number): boolean {
 // ==================== 顶部预留告警横幅（火情 / 烟雾高温 / 遇障接管 / 障碍距离 / 8路舵轮故障，永不遮挡画面或按钮） ====================
 const dismissedBannerKeys = ref<Set<string>>(new Set())
 
+const obstacleBlockedSinceMs = ref<number | null>(null)
+const obstacleBlockedSec = ref(0)
+let obstacleDurationTimer = 0
+const SUSTAINED_OBSTACLE_TAKEOVER_S = 15
+
+const obstacleBlockedNow = computed(() => pathStopState.value || obstacleDistanceM.value != null)
+watch(
+  obstacleBlockedNow,
+  (blocked) => {
+    window.clearInterval(obstacleDurationTimer)
+    obstacleDurationTimer = 0
+    if (blocked) {
+      const started = obstacleBlockedSinceMs.value ?? Date.now()
+      obstacleBlockedSinceMs.value = started
+      obstacleBlockedSec.value = Math.max(0, Math.floor((Date.now() - started) / 1000))
+      obstacleDurationTimer = window.setInterval(() => {
+        if (obstacleBlockedSinceMs.value != null) {
+          obstacleBlockedSec.value = Math.max(0, Math.floor((Date.now() - obstacleBlockedSinceMs.value) / 1000))
+        }
+      }, 1000)
+    } else {
+      obstacleBlockedSinceMs.value = null
+      obstacleBlockedSec.value = 0
+    }
+  },
+  { immediate: true },
+)
+
+const sustainedObstacleTakeover = computed(
+  () => obstacleTakeover.value || (obstacleBlockedNow.value && obstacleBlockedSec.value >= SUSTAINED_OBSTACLE_TAKEOVER_S),
+)
+
 // 告警条件清除后自动复位收起记录，确保下一次出现障碍物或告警时必然再次弹出
 watch(
   [
-    obstacleTakeover,
-    () => pathStopState.value || obstacleDistanceM.value != null,
+    sustainedObstacleTakeover,
+    obstacleBlockedNow,
     () => liveSmogAlarm.value || (liveThermalTemp.value != null && liveThermalTemp.value >= 65),
     () => activeWheelFaults.value.length > 0,
     chassisRcOverride,
@@ -378,32 +412,35 @@ const activeWarningBanner = computed(() => {
       alarm: null,
     }
   }
-  if (obstacleTakeover.value && !dismissedBannerKeys.value.has('obstacle:takeover')) {
+  if (sustainedObstacleTakeover.value && !dismissedBannerKeys.value.has('obstacle:takeover')) {
     const dist = obstacleDistanceM.value != null ? `${obstacleDistanceM.value.toFixed(2)} m` : '近距'
+    const durText = obstacleBlockedSec.value > 0 ? `已持续阻挡 ${obstacleBlockedSec.value}s · ` : ''
     return {
       key: 'obstacle:takeover',
       severity: 'critical' as const,
-      badge: '⚠ 遇障接管',
-      title: '障碍物超时未消散，请人工接管',
-      meta: `最近障碍距离 ${dist} · 当前策略：遇障停车`,
+      badge: '⚠ 长时间阻挡',
+      title: '长时间阻挡，请求接管',
+      meta: `${durText}最近障碍距离 ${dist} · 请人工接管或在 ROS 模式下遥控避让`,
       actionLabel: '打开手动遥控',
       kind: 'obstacle' as const,
       alarm: null,
     }
   }
-  if (pathStopState.value || obstacleDistanceM.value != null) {
+  if (obstacleBlockedNow.value) {
     const isStopped = pathStopState.value || (obstacleDistanceM.value != null && obstacleDistanceM.value <= 2.0)
     const key = isStopped ? 'obstacle:stop' : 'obstacle:near'
     if (!dismissedBannerKeys.value.has(key)) {
       const dist = obstacleDistanceM.value != null ? `${obstacleDistanceM.value.toFixed(2)} m` : '近距'
+      const durText = obstacleBlockedSec.value > 0 ? `已阻挡 ${obstacleBlockedSec.value}s · ` : ''
       return {
         key,
         severity: (isStopped ? 'danger' : 'warning') as 'danger' | 'warning',
-        badge: isStopped ? '⚠ 遇障停车' : '⚠ 障碍预警',
-        title: isStopped
-          ? `前方 ${dist} 检测到障碍物，车辆已自动制动停车`
-          : `前方路径检测到障碍物 · 距离 ${dist}`,
-        meta: `最近障碍距离 ${dist} · 走廊监测 6.0 m / ±0.75 m · 当前策略：遇障停车`,
+        badge: '⚠ 障碍阻挡',
+        title:
+          obstacleDistanceM.value != null
+            ? `前方有障碍阻挡（距离 ${dist}）`
+            : '前方有障碍阻挡，车辆已遇障停车',
+        meta: `${durText}当前策略：遇障停车 · 持续阻挡超过 ${SUSTAINED_OBSTACLE_TAKEOVER_S}s 将自动升级为请求接管`,
         actionLabel: '打开手动遥控',
         kind: 'obstacle' as const,
         alarm: null,
@@ -461,6 +498,10 @@ function handleBannerPrimaryAction(): void {
 function dismissWarningBanner(key: string): void {
   const next = new Set(dismissedBannerKeys.value)
   next.add(key)
+  if (key === 'obstacle:takeover') {
+    next.add('obstacle:stop')
+    next.add('obstacle:near')
+  }
   dismissedBannerKeys.value = next
 }
 
@@ -640,6 +681,21 @@ const previewSlotPolygons = computed(() =>
     }
   }),
 )
+
+const previewRobotSprite = computed(() => {
+  const rx = props.robot?.x
+  const ry = props.robot?.y
+  if (typeof rx !== 'number' || typeof ry !== 'number' || !Number.isFinite(rx) || !Number.isFinite(ry)) {
+    return null
+  }
+  const uv = worldToPreviewUv({ x: rx, y: ry })
+  const theta = typeof props.robot?.theta === 'number' && Number.isFinite(props.robot.theta) ? props.robot.theta : 0
+  // Map UV: +u = +x (right), +v = -y (down). Heading yaw CCW from +x -> SVG clockwise from +u is -yaw; PNG nose faces UP (-v) so +90deg
+  const rotDeg = 90 - (theta * 180) / Math.PI
+  const w = 1.9 / PREVIEW_RES
+  const h = 2.85 / PREVIEW_RES
+  return { u: uv.u, v: uv.v, rotDeg, w, h }
+})
 
 const fixedRoutePreviewPoints = computed(() => {
   const scene = props.sceneView?.scene
@@ -907,7 +963,7 @@ async function startPttStt(): Promise<void> {
     sttStatusText.value = '麦克风已采集声音（当前浏览器无内置转写引擎，可直接输入文字播报）'
     return
   }
-  sttStatusText.value = '正在收音并转文字…（再次点击结束）'
+  sttStatusText.value = '正在收音并转文字…（松开自动结束并播报）'
   try {
     const rec = new Ctor()
     rec.lang = 'zh-CN'
@@ -1010,11 +1066,31 @@ function stopPttStt(): void {
   }
 }
 
-function togglePttStt(): void {
+let pttPointerId: number | null = null
+
+function onPttPointerDown(event: PointerEvent): void {
+  if (pttActive.value) return
+  pttPointerId = event.pointerId
+  try {
+    ;(event.currentTarget as HTMLElement | null)?.setPointerCapture?.(event.pointerId)
+  } catch {
+    /* ignore capture unsupported */
+  }
+  void startPttStt()
+}
+
+function onPttPointerUp(event: PointerEvent): void {
+  if (pttPointerId !== null && event.pointerId !== pttPointerId) return
+  try {
+    if (pttPointerId !== null) {
+      ;(event.currentTarget as HTMLElement | null)?.releasePointerCapture?.(pttPointerId)
+    }
+  } catch {
+    /* ignore */
+  }
+  pttPointerId = null
   if (pttActive.value) {
     stopPttStt()
-  } else {
-    void startPttStt()
   }
 }
 
@@ -1285,6 +1361,17 @@ function onStopTarget(): void {
   emit('stopTarget')
 }
 
+function onSpotReturn(): void {
+  trackUiClick('SPOT_RETURN', {
+    target: props.selectedSlotCode || 'HOME',
+    label: '目标点返回（左移离开并回原点）',
+    category: 'NAVIGATION',
+    riskLevel: 'WARNING',
+    robotId: props.robot?.vehicle_id,
+  })
+  emit('spotReturn')
+}
+
 watch(
   slotOptions,
   (list) => {
@@ -1297,9 +1384,12 @@ watch(
 
 onMounted(() => {
   void refreshMicDevices()
+  window.addEventListener('blur', stopPttStt)
 })
 
 onUnmounted(() => {
+  window.removeEventListener('blur', stopPttStt)
+  window.clearInterval(obstacleDurationTimer)
   window.clearInterval(pttTimer)
   window.clearTimeout(sttFinishTimer)
   stopMicVolumeCapture()
@@ -1489,6 +1579,28 @@ const combinedTaskRows = computed(() => {
                   >
                     {{ slot.code }}
                   </text>
+                </g>
+                <g
+                  v-if="previewRobotSprite"
+                  :transform="`translate(${previewRobotSprite.u} ${previewRobotSprite.v})`"
+                  data-testid="fallback-robot-sprite"
+                >
+                  <circle
+                    :r="previewRobotSprite.h * 0.54"
+                    fill="rgba(56, 189, 248, 0.2)"
+                    stroke="#38bdf8"
+                    stroke-width="3"
+                  />
+                  <g :transform="`rotate(${previewRobotSprite.rotDeg})`">
+                    <image
+                      :href="robotTopdownImg"
+                      :x="-previewRobotSprite.w / 2"
+                      :y="-previewRobotSprite.h / 2"
+                      :width="previewRobotSprite.w"
+                      :height="previewRobotSprite.h"
+                      preserveAspectRatio="xMidYMid meet"
+                    />
+                  </g>
                 </g>
               </svg>
             </div>
@@ -1687,6 +1799,7 @@ const combinedTaskRows = computed(() => {
                   :robot="robot ?? undefined"
                   :show-safety="false"
                   :server-allowed="manualAllowed"
+                  :chassis-mode="chassisMode"
                   compact
                   @notice="(msg) => emit('toast', msg)"
                 />
@@ -1694,8 +1807,15 @@ const combinedTaskRows = computed(() => {
               <div class="op-manual-live-right">
                 <div class="op-manual-mode-card">
                   <div class="op-manual-mode-head">
-                    <h4>底盘运行模式</h4>
-                    <span class="op-reg-tag">0x0190</span>
+                    <h4>云端遥控运行模式</h4>
+                    <span class="op-reg-tag">ROS(3) 生效</span>
+                  </div>
+                  <div
+                    v-if="chassisMode === 'MANUAL'"
+                    class="op-manual-ros-warn"
+                    data-testid="op-manual-ros-warn"
+                  >
+                    当前为硬件遥控器手动(0)，云端遥控需在 <b>ROS模式(3)</b> 下操作
                   </div>
                   <div class="op-mode-switch-grid">
                     <button
@@ -1706,7 +1826,7 @@ const combinedTaskRows = computed(() => {
                       data-audit-ignore
                       @click="setChassisMode('ROS_AUTO')"
                     >
-                      ROS 自动 (3)
+                      ROS 模式 (3 · 云端遥控)
                     </button>
                     <button
                       type="button"
@@ -1716,7 +1836,7 @@ const combinedTaskRows = computed(() => {
                       data-audit-ignore
                       @click="setChassisMode('MANUAL')"
                     >
-                      底盘手动 (0)
+                      硬件遥控器 (0)
                     </button>
                   </div>
                 </div>
@@ -1732,7 +1852,7 @@ const combinedTaskRows = computed(() => {
                       {{ activeWheelFaults.length ? `${activeWheelFaults.length} 路故障` : '8/8 正常' }}
                     </b>
                   </div>
-                  <p class="op-mt-tip">支持左移/右移（横移对齐车位）与原地左旋/右旋，松键即停。</p>
+                  <p class="op-mt-tip">云端全向遥控在 ROS 模式(3)下发速度（支持左/右横移），硬件遥控器(0)为现场手持独占。</p>
                 </div>
 
                 <button
@@ -2036,7 +2156,7 @@ const combinedTaskRows = computed(() => {
 
         <!-- 卡片 R2：紧凑高效综合操作台（按钮大小均衡无空旷感，对接方案A语音转文字TTS） -->
         <section class="op-card op-console-card" data-testid="operator-console-card">
-          <header class="op-card-head compact">
+          <header class="op-card-head compact op-console-head">
             <div class="op-head-title">
               <span class="op-dot" />
               <h2>综合操作台</h2>
@@ -2050,6 +2170,27 @@ const combinedTaskRows = computed(() => {
               >
                 {{ leftPanelTab === 'manual' ? '关闭左侧手动遥控' : '全向手动遥控 ◂' }}
               </button>
+            </div>
+            <div
+              v-if="commandReceipt"
+              class="op-inline-receipt"
+              :class="`state-${commandReceipt.status.toLowerCase()}`"
+              role="status"
+              :title="`${commandReceipt.label}：${commandReceipt.message} (${commandReceipt.at})`"
+              data-testid="op-command-receipt"
+            >
+              <span class="op-inline-receipt-icon">{{
+                commandReceipt.status === 'ACCEPTED'
+                  ? '✓'
+                  : commandReceipt.status === 'REJECTED'
+                    ? '✕'
+                    : commandReceipt.status === 'TIMEOUT'
+                      ? '⚠'
+                      : '…'
+              }}</span>
+              <span class="op-inline-receipt-text">
+                <b>{{ commandReceipt.label }}</b> · {{ commandReceipt.message }}
+              </span>
             </div>
             <div class="op-console-badges">
               <span
@@ -2068,29 +2209,6 @@ const combinedTaskRows = computed(() => {
               </span>
             </div>
           </header>
-
-          <div
-            v-if="commandReceipt"
-            class="op-receipt-strip"
-            :class="`state-${commandReceipt.status.toLowerCase()}`"
-            role="status"
-            data-testid="op-command-receipt"
-          >
-            <span class="op-receipt-pill">
-              {{
-                commandReceipt.status === 'ACCEPTED'
-                  ? '✓ 车端已回执'
-                  : commandReceipt.status === 'REJECTED'
-                    ? '✕ 车端已拒绝'
-                    : commandReceipt.status === 'TIMEOUT'
-                      ? '⚠ 回执超时'
-                      : '… 等待回执'
-              }}
-            </span>
-            <strong class="op-receipt-label">{{ commandReceipt.label }}</strong>
-            <span class="op-receipt-msg">{{ commandReceipt.message }}</span>
-            <span class="op-receipt-time">{{ commandReceipt.at }}</span>
-          </div>
 
           <div class="op-console-body">
             <!-- 上排：方案 A 语音转文字播报（/voice/speak） + 防火布快捷控制 -->
@@ -2126,7 +2244,7 @@ const combinedTaskRows = computed(() => {
                   </div>
                 </div>
 
-                <!-- 第一行：点击开始/停止麦克风收音转文字 + 可编辑播报输入框 + 单次/循环/停止 -->
+                <!-- 第一行：长按说话松开结束收音转文字 + 可编辑播报输入框 + 单次/循环/停止 -->
                 <div class="op-voice-compose-row">
                   <button
                     type="button"
@@ -2134,17 +2252,20 @@ const combinedTaskRows = computed(() => {
                     :class="{ recording: pttActive }"
                     data-testid="op-ptt-btn"
                     data-audit-ignore
-                    @click="togglePttStt"
+                    @pointerdown.prevent="onPttPointerDown"
+                    @pointerup.prevent="onPttPointerUp"
+                    @pointercancel="onPttPointerUp"
+                    @contextmenu.prevent
                   >
                     <span class="op-ptt-dot" />
-                    <strong>{{ pttActive ? `停止收音 ${pttSeconds.toFixed(1)}s` : '点击说话·收音' }}</strong>
+                    <strong>{{ pttActive ? `松开发送 ${pttSeconds.toFixed(1)}s` : '按住说话' }}</strong>
                   </button>
                   <input
                     v-model="voiceText"
                     type="text"
                     class="op-voice-input"
                     maxlength="120"
-                    placeholder="点击左侧开始麦克风收音转文字，或直接输入播报内容…"
+                    placeholder="按住左侧说话松开自动播报，或直接输入文字…"
                     data-testid="op-voice-input"
                     @keyup.enter="sendVoiceSpeak(voiceText, voiceLoop, 'enter_key')"
                   />
@@ -2342,15 +2463,26 @@ const combinedTaskRows = computed(() => {
                     前往目标
                   </button>
                 </div>
-                <button
-                  type="button"
-                  class="op-ind-btn slate full-width"
-                  data-testid="op-stop-target"
-                  data-audit-ignore
-                  @click="onStopTarget"
-                >
-                  停止前往目标
-                </button>
+                <div class="op-btn-row-2">
+                  <button
+                    type="button"
+                    class="op-ind-btn slate"
+                    data-testid="op-stop-target"
+                    data-audit-ignore
+                    @click="onStopTarget"
+                  >
+                    停止前往目标
+                  </button>
+                  <button
+                    type="button"
+                    class="op-ind-btn primary"
+                    data-testid="op-spot-return"
+                    data-audit-ignore
+                    @click="onSpotReturn"
+                  >
+                    返回
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -3519,69 +3651,70 @@ const combinedTaskRows = computed(() => {
   color: #065f46;
 }
 
-.op-receipt-strip {
-  display: flex;
-  align-items: center;
+.op-console-head {
   gap: 8px;
-  padding: 5px 11px;
-  font-size: 12px;
-  border-bottom: 1px solid #e2e8f0;
-  background: #f8fafc;
-  color: #1e293b;
 }
 
-.op-receipt-strip.state-pending {
+.op-inline-receipt {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #1e293b;
+  overflow: hidden;
+}
+
+.op-inline-receipt.state-pending {
   background: #eff6ff;
-  border-bottom-color: #bfdbfe;
+  border-color: #bfdbfe;
   color: #1e40af;
 }
 
-.op-receipt-strip.state-accepted {
+.op-inline-receipt.state-accepted {
   background: #ecfdf5;
-  border-bottom-color: #a7f3d0;
+  border-color: #6ee7b7;
   color: #065f46;
 }
 
-.op-receipt-strip.state-rejected {
+.op-inline-receipt.state-rejected {
   background: #fef2f2;
-  border-bottom-color: #fecaca;
+  border-color: #fca5a5;
   color: #991b1b;
 }
 
-.op-receipt-strip.state-timeout {
+.op-inline-receipt.state-timeout {
   background: #fffbeb;
-  border-bottom-color: #fde68a;
+  border-color: #fcd34d;
   color: #92400e;
 }
 
-.op-receipt-pill {
+.op-inline-receipt-icon {
   flex: 0 0 auto;
-  font-size: 11px;
-  font-weight: 700;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.72);
-  border: 1px solid currentColor;
+  font-weight: 800;
 }
 
-.op-receipt-label {
-  flex: 0 0 auto;
-  font-weight: 700;
-}
-
-.op-receipt-msg {
-  flex: 1 1 auto;
+.op-inline-receipt-text {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.op-receipt-time {
-  flex: 0 0 auto;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+.op-manual-ros-warn {
+  margin-bottom: 6px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: #fffbeb;
+  border: 1px solid #fcd34d;
+  color: #92400e;
   font-size: 11px;
-  opacity: 0.78;
+  line-height: 1.35;
 }
 
 .op-console-body {

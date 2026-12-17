@@ -136,7 +136,7 @@ def pose_quality(
         reasons.append("POSE_FROM_FUTURE")
     if robot.boot_id is None or latest.get("pose_boot_id") != robot.boot_id:
         reasons.append("POSE_BOOT_MISMATCH")
-    if latest.get("localization_status") != "OK":
+    if str(latest.get("localization_status") or "").upper() not in {"OK", "VALID"}:
         reasons.append("LOCALIZATION_NOT_OK")
     if robot.online_state != "ONLINE":
         state = "OFFLINE"

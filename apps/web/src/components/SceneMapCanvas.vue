@@ -272,12 +272,21 @@ const currentPoseIdentity = computed<PoseBufferIdentity>(() => ({
 }))
 
 const effectivePoseWorld = computed<{ x: number; y: number; yaw: number } | null>(() => {
-  if (props.poseState === 'LIVE' && smoothedLivePose.value) return smoothedLivePose.value
+  if ((props.poseState === 'LIVE' || props.poseState === 'UNVERIFIED') && smoothedLivePose.value) {
+    return smoothedLivePose.value
+  }
   if (pose.value.x != null && pose.value.y != null && props.poseState !== 'HIDDEN' && props.poseState !== 'UNKNOWN') {
     return { x: pose.value.x, y: pose.value.y, yaw: pose.value.theta ?? 0 }
   }
   if (props.simPreviewPose) return props.simPreviewPose
   return null
+})
+
+/** 按真实单车位尺寸（1.9m × 2.85m，保持 2:3 车模比例）在地图 UV 空间缩放，避免车模盖住多个车位 */
+const slotSizedVehicleUv = computed(() => {
+  if (!props.externalChrome) return null
+  const r = Math.max(0.01, grid.value.r)
+  return { width: 1.9 / r, height: 2.85 / r }
 })
 
 const displayPoseUv = computed<UV | null>(() =>
@@ -316,7 +325,7 @@ function stepMotionLoop(nowMs: number): void {
   const dtSec = motionLastFrameMs > 0 ? (nowMs - motionLastFrameMs) / 1000 : 1 / 60
   motionLastFrameMs = nowMs
 
-  if (props.poseState === 'LIVE') {
+  if (props.poseState === 'LIVE' || props.poseState === 'UNVERIFIED') {
     const sampled = poseBuffer.sampleAt(Date.now(), 120)
     if (sampled) {
       smoothedLivePose.value = { x: sampled.x, y: sampled.y, yaw: sampled.yaw }
@@ -331,7 +340,7 @@ function stepMotionLoop(nowMs: number): void {
     }
   }
 
-  if ((props.poseState === 'LIVE' && poseBuffer.length > 0) || follow.value) {
+  if (((props.poseState === 'LIVE' || props.poseState === 'UNVERIFIED') && poseBuffer.length > 0) || follow.value) {
     if (typeof requestAnimationFrame === 'function') {
       motionRafId = requestAnimationFrame(stepMotionLoop)
     }
@@ -340,7 +349,7 @@ function stepMotionLoop(nowMs: number): void {
 
 function ensureMotionLoop(): void {
   if (motionRafId || typeof requestAnimationFrame !== 'function') return
-  if ((props.poseState === 'LIVE' && poseBuffer.length > 0) || follow.value) {
+  if (((props.poseState === 'LIVE' || props.poseState === 'UNVERIFIED') && poseBuffer.length > 0) || follow.value) {
     motionLastFrameMs = 0
     motionRafId = requestAnimationFrame(stepMotionLoop)
   }
@@ -798,7 +807,7 @@ watch(
     currentPoseIdentity,
   ],
   () => {
-    if (props.poseState !== 'LIVE') {
+    if (props.poseState !== 'LIVE' && props.poseState !== 'UNVERIFIED') {
       follow.value = false
       smoothedLivePose.value = null
       poseBuffer.reset()
@@ -1085,6 +1094,7 @@ defineExpose({
         :uv="displayPoseUv"
         :rotation-deg="poseSpriteRotation"
         :scale="k"
+        :world-size-uv="slotSizedVehicleUv"
         :pose-state="vehicleSpriteState"
         :label="externalChrome ? '' : view.vehicle_id"
         :footprint-corners="poseModel?.corners ?? null"

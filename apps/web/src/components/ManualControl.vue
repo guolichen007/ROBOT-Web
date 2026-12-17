@@ -11,8 +11,9 @@ const props = withDefaults(
     showSafety?: boolean
     serverAllowed?: boolean | null
     compact?: boolean
+    chassisMode?: 'ROS_AUTO' | 'MANUAL' | 'UNKNOWN'
   }>(),
-  { showSafety: true, serverAllowed: null, compact: false },
+  { showSafety: true, serverAllowed: null, compact: false, chassisMode: 'UNKNOWN' },
 )
 const emit = defineEmits<{ notice: [message: string, tone?: string] }>()
 const auth = useAuthStore()
@@ -40,6 +41,10 @@ async function acquire(): Promise<boolean> {
   if (lease.value) return true
   if (!auth.can('robot.control.manual')) {
     emit('notice', '无手动控制权限，未申请控制租约', 'danger')
+    return false
+  }
+  if (props.chassisMode === 'MANUAL') {
+    emit('notice', '当前底盘为硬件遥控器手动模式 (0)，云端遥控需在 ROS 模式 (3) 下操作，请先切回 ROS 模式 (3)', 'danger')
     return false
   }
   if (!available.value) {

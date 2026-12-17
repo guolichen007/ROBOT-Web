@@ -473,7 +473,6 @@ function onUserMenuClick(data: { value?: unknown }): void {
       <header class="topbar" :class="{ 'topbar--operator': isOperatorCockpitActive }">
         <div v-if="isMonitor" class="hmi-title">
           <img v-if="isOperatorCockpitActive" class="operator-brand-mini" :src="brandLogo" alt="友道智造" />
-          <h1>智能灭火机器人监控系统</h1>
           <div v-if="isOperatorCockpitActive" class="operator-top-pills" data-testid="operator-telemetry-pills">
             <span class="op-top-pill" :class="sevLabel(sevClass.robot)">
               车辆：<b>{{ robot?.vehicle_id || '待连' }}</b>

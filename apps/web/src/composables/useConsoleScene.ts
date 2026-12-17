@@ -102,12 +102,12 @@ export function useConsoleScene(
     },
     { immediate: true },
   )
-  // G2-C WS 增量：vehicle.location 事件到达即触发本车控制台视图刷新（≤2 Hz 节流）
+  // G2-C WS 增量：vehicle.location 事件到达即触发本车控制台视图刷新（≤4 Hz 节流）
   if (wsPoseTick) {
     watch(wsPoseTick, (tick) => {
       if (!tick || tick.vehicle_id !== vehicleId.value) return
       const at = clock()
-      if (at - lastWsRefreshAt < 500) return
+      if (at - lastWsRefreshAt < 250) return
       lastWsRefreshAt = at
       void refresh()
     })

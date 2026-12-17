@@ -197,13 +197,19 @@ export const useMonitorStore = defineStore('monitor', () => {
       if (index >= 0) {
         const current = snapshot.value.robots[index]
         const incomingChannels = event.data.data_channels
-        // data_channels 是部分 channel delta，必须深合并，绝不能整对象覆盖
-        // （否则 battery 更新会把 heartbeat/smoke 等其它 channel 全部丢掉）
+        const incomingRobotStatus =
+          event.data.robot_status && typeof event.data.robot_status === 'object'
+            ? (event.data.robot_status as Record<string, unknown>)
+            : null
+        // data_channels 和 robot_status 均可能是部分 delta，必须浅合并，避免障碍/底盘状态被其他事件抹除
         snapshot.value.robots[index] = {
           ...current,
           ...event.data,
           ...(incomingChannels
             ? { data_channels: { ...(current.data_channels || {}), ...incomingChannels } }
+            : {}),
+          ...(incomingRobotStatus
+            ? { robot_status: { ...((current.robot_status as Record<string, unknown>) || {}), ...incomingRobotStatus } }
             : {}),
         }
         // Another client may disable the active vehicle in real time via

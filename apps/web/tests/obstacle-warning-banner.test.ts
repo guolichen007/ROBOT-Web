@@ -64,12 +64,12 @@ describe('Obstacle distance & live sensor warning banners', () => {
 
     const banner = wrapper.find('[data-testid="op-reserved-alarm-banner"]')
     expect(banner.exists()).toBe(true)
-    expect(banner.text()).toContain('障碍预警')
+    expect(banner.text()).toContain('有障碍阻挡')
     expect(banner.text()).toContain('3.45 m')
     expect(wrapper.find('[data-testid="op-obstacle-distance-pill"]').text()).toContain('3.45 m')
   })
 
-  it('escalates to 遇障停车 when path_stop_state is true and resets dismiss state after obstacle clears', async () => {
+  it('escalates from 有障碍阻挡 to 长时间阻挡，请求接管 and resets dismiss state after obstacle clears', async () => {
     const wrapper = mountOperator(
       baseRobot({
         robot_status: {
@@ -80,8 +80,21 @@ describe('Obstacle distance & live sensor warning banners', () => {
       }),
     )
 
-    expect(wrapper.find('[data-testid="op-reserved-alarm-banner"]').text()).toContain('遇障停车')
+    expect(wrapper.find('[data-testid="op-reserved-alarm-banner"]').text()).toContain('有障碍阻挡')
     expect(wrapper.find('[data-testid="op-reserved-alarm-banner"]').text()).toContain('1.42 m')
+
+    // Sustained obstruction -> takeover escalation
+    await wrapper.setProps({
+      robot: baseRobot({
+        robot_status: {
+          path_obstacle_distance: 1.42,
+          path_stop_state: true,
+          obstacle_takeover: true,
+        },
+      }),
+    })
+    await nextTick()
+    expect(wrapper.find('[data-testid="op-reserved-alarm-banner"]').text()).toContain('长时间阻挡，请求接管')
 
     // User temporarily dismisses banner
     await wrapper.find('.op-alarm-act.ghost').trigger('click')
@@ -207,8 +220,16 @@ describe('Obstacle distance & live sensor warning banners', () => {
     await nextTick()
     const receipt = wrapper.find('[data-testid="op-command-receipt"]')
     expect(receipt.exists()).toBe(true)
-    expect(receipt.text()).toContain('车端已回执')
+    expect(receipt.classes()).toContain('op-inline-receipt')
+    expect(receipt.text()).toContain('启动车辆')
     expect(receipt.text()).toContain('车辆已启动')
     expect(reasonCodeLabel('BRIDGE_ADAPTER_NOT_CONNECTED')).toContain('ROS 网关未连接')
+
+    // Press-and-hold PTT button & spot return button next to stop target
+    expect(wrapper.find('[data-testid="op-ptt-btn"]').text()).toContain('按住说话')
+    const returnBtn = wrapper.find('[data-testid="op-spot-return"]')
+    expect(returnBtn.exists()).toBe(true)
+    await returnBtn.trigger('click')
+    expect(wrapper.emitted('spotReturn')).toBeTruthy()
   })
 })

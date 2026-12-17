@@ -1378,6 +1378,18 @@ async function operatorReturnHome(): Promise<void> {
   await home()
 }
 
+async function operatorSpotReturn(): Promise<void> {
+  if (robot.value?.supported_commands?.includes('spot_return')) {
+    await dispatchOperatorAction('spot_return', '目标点返回')
+    return
+  }
+  if (robot.value?.supported_commands?.includes('return_home')) {
+    await dispatchOperatorAction('return_home', '目标点返回（返航）')
+    return
+  }
+  await home()
+}
+
 async function operatorNavigateToSlot(slotCode: string): Promise<void> {
   if (!robot.value) {
     toast('当前无在线车辆，无法前往车位')
@@ -1501,6 +1513,7 @@ onUnmounted(() => {
     @return-home="operatorReturnHome"
     @navigate-slot="operatorNavigateToSlot"
     @stop-target="stop"
+    @spot-return="operatorSpotReturn"
     @estop="estop"
     @reset-estop="resetEstop"
     @start-vehicle="operatorDeviceAction('start_vehicle', '启动车辆')"
