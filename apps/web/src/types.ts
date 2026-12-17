@@ -300,6 +300,7 @@ export interface CloudLinkState {
   reason?: string
   downlink_frozen_env?: boolean
   mqtt_ingress_paused?: boolean
+  dispatcher_ok?: boolean
   online_robots?: number
   total_robots?: number
 }

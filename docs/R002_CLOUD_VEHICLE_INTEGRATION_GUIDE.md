@@ -158,8 +158,11 @@
 
 ## 6. 联调启停与安全门禁操作速查
 
-### 6.1 管理员一键断开 / 重连（无需 SSH，推荐日常维护使用）
-- **界面操作**：管理员登录 `https://firebot.youdaozd.com` → 点击顶部栏或监控页「**关闭云端全部连接**」/「**打开云端并重新连接**」。
+### 6.1 管理员一键断开 / 重连（统一运行期门禁，无需 SSH）
+- 云端 `.env.server` 保持 `FIREBOT_DEPLOYMENT_ENV=REAL`、`DOWNLINK_FROZEN=false`、`CANONICAL_DOWNLINK_ALLOWLIST=firebot-vehicle-02`，`u-dao-firebot-command-dispatcher-1` 与 `tailscale serve :8883` 常驻运行。
+- **界面操作**：管理员登录 `https://firebot.youdaozd.com` → 点击顶部栏或监控页「**关闭云端全部连接**」/「**打开云端并重新连接**」：
+  - 关闭时：`mqtt-ingress` 丢弃入站、API/`OperationReadiness`/`dispatch_gate` 立即冻结全部下行（`CLOUD_LINK_DISABLED`）、撤销全部手动租约、暂停视频。
+  - 重新打开时：立即恢复 MQTT 接收与视频拉流，并自动解除冻结（前端即时刷新 `OperationReadiness`，无需重启容器或 SSH 手动解冻）。
 - **接口调用**：`POST /api/v1/system/cloud-link`（需 `settings.manage` 权限）。
 
 ### 6.2 云端服务器底层门禁（`u-dao-cc`）

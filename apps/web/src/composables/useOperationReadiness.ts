@@ -3,6 +3,7 @@ import { api } from '@/lib/api'
 import { decisionWindowFailure } from '@/lib/readiness-validity'
 import { reasonCodeLabel } from '@/lib/ui-labels'
 import { useAuthStore } from '@/stores/auth'
+import { useMonitorStore } from '@/stores/monitor'
 import type { OperationReadiness, RobotState } from '@/types'
 
 export interface ActionState {
@@ -39,6 +40,7 @@ export function useOperationReadiness(
   clock: () => number = Date.now,
 ) {
   const auth = useAuthStore()
+  const monitor = useMonitorStore()
   const latest = ref<OperationReadiness | null>(null)
   const receivedAt = ref(0)
   const failed = ref<ReadinessFailure | ''>('')
@@ -97,6 +99,13 @@ export function useOperationReadiness(
       void poll()
     },
     { immediate: true },
+  )
+  // 云端全局总开关切换后立即刷新服务端 OperationReadiness，确保重连瞬间即解除前端冻结态
+  watch(
+    () => monitor.cloudLink.enabled,
+    () => {
+      void poll()
+    },
   )
   timer = window.setInterval(() => void poll(), intervalMs)
   // the validity window elapses between polls too (a throttled / failing poll never extends it)
@@ -160,5 +169,5 @@ export function useOperationReadiness(
     tick()
     return allowed(action)
   }
-  return { readiness: latest, authority, failure, allowed, allowedNow, reasons, state, tick, poll }
+  return { readiness: latest, authority, failure, allowed, allowedNow, reasons, state, tick, poll, refresh: poll }
 }

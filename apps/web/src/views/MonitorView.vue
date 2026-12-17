@@ -1317,7 +1317,8 @@ async function onAdminToggleCloudLink(): Promise<void> {
       nextEnabled,
       nextEnabled ? '管理员在控制台恢复云端连接' : '管理员在控制台一键关闭云端全部接收与控制',
     )
-    toast(nextEnabled ? '云端接收与连接已开启，正在自动重连车辆与视频' : '已关闭云端全部接收与控制，车端可安全调整')
+    await Promise.allSettled([ops.refresh(), consoleScene.refresh()])
+    toast(nextEnabled ? '云端接收与控制已重新开启并放行，正在自动重连车辆与视频' : '已关闭云端全部接收与控制，车端可安全调整')
   } catch (reason) {
     toast(friendlyError(reason))
   }
@@ -1377,9 +1378,16 @@ onUnmounted(() => {
           <span class="admin-strip-meta">
             在线车辆 <b>{{ onlineRobotCount }}</b> / {{ monitor.snapshot.robots.length }} 台
           </span>
-          <span class="admin-strip-meta">
-            下行门禁：<b :class="{ warn: opsReadiness?.control_frozen !== false }">{{
-              opsReadiness?.control_frozen === false ? '已放行' : '已冻结'
+          <span
+            class="admin-strip-meta"
+            :title="(opsReadiness?.freeze_reasons ?? []).join(', ') || '下行控制门禁正常放行'"
+          >
+            下行门禁：<b :class="{ warn: !cloudLinkEnabled || opsReadiness?.control_frozen !== false }">{{
+              !cloudLinkEnabled
+                ? '总开关已关断'
+                : opsReadiness?.control_frozen === false
+                  ? '已放行'
+                  : '已冻结'
             }}</b>
           </span>
         </div>

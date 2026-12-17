@@ -270,12 +270,22 @@ def _cloud_link_payload(db: DbSession) -> dict:
         db.scalar(select(func.count()).select_from(Robot).where(Robot.online_state == "ONLINE")) or 0
     )
     total_count = db.scalar(select(func.count()).select_from(Robot)) or 0
+    dispatcher_ok = False
+    try:
+        r = get_redis()
+        dispatcher_ok = bool(
+            r.get("service:command-dispatcher:outbox-heartbeat")
+            and r.get("service:command-dispatcher:safety-heartbeat")
+        )
+    except Exception:
+        dispatcher_ok = False
     return {
         "enabled": bool(state["enabled"]),
         "updated_at": state.get("updated_at"),
         "updated_by": state.get("updated_by"),
         "reason": state.get("reason") or "",
         "downlink_frozen_env": bool(settings.downlink_frozen),
+        "dispatcher_ok": dispatcher_ok,
         "mqtt_ingress_paused": not bool(state["enabled"]),
         "online_robots": int(online_count),
         "total_robots": int(total_count),
