@@ -168,7 +168,7 @@ def manual(
         operator_id=auth.user.id,
         cmd="manual_control",
         params={"linear_x": clamped_linear, "linear_y": clamped_lateral, "angular_z": clamped_angular},
-        ttl_ms=500,
+        ttl_ms=1500,
         priority=80,
         lease_id=payload.lease_id,
         control_session_id=payload.control_session_id,

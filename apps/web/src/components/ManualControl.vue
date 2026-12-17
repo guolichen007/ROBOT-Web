@@ -21,8 +21,22 @@ const lease = ref<{ lease_id: string; control_session_id: string; expires_at: st
 const activeDirection = ref('')
 const seq = ref(0)
 const busy = ref(false)
+const acquiringLease = ref(false)
 let pulseTimer = 0
+let jogStopTimer = 0
 let pointerHeld = false
+let pressStartedAt = 0
+const TAP_JOG_THRESHOLD_MS = 320
+const TAP_JOG_DURATION_MS = 750
+
+const DIRECTION_LABELS: Record<string, string> = {
+  forward: '前进',
+  backward: '后退',
+  strafe_left: '左移',
+  strafe_right: '右移',
+  rotate_left: '左旋',
+  rotate_right: '右旋',
+}
 
 const supports = (command: string): boolean => Boolean(props.robot?.supported_commands?.includes(command))
 const safetyReady = (command: string): boolean => props.robot?.safety_command_ready?.[command] === true
@@ -39,6 +53,7 @@ const available = computed(
 
 async function acquire(): Promise<boolean> {
   if (lease.value) return true
+  if (acquiringLease.value) return false
   if (!auth.can('robot.control.manual')) {
     emit('notice', '无手动控制权限，未申请控制租约', 'danger')
     return false
@@ -51,7 +66,7 @@ async function acquire(): Promise<boolean> {
     emit('notice', '机器人离线、陈旧或处于急停状态，无法手动控制', 'danger')
     return false
   }
-  busy.value = true
+  acquiringLease.value = true
   try {
     lease.value = (
       await api.post(`/robots/${props.robot?.vehicle_id}/manual-lease`, {
@@ -64,7 +79,7 @@ async function acquire(): Promise<boolean> {
     emit('notice', errorMessage(error), 'danger')
     return false
   } finally {
-    busy.value = false
+    acquiringLease.value = false
   }
 }
 
@@ -106,25 +121,81 @@ async function pulse(): Promise<void> {
   }
 }
 
+async function sendZeroPulse(): Promise<void> {
+  if (!lease.value || !available.value || !auth.can('robot.control.manual')) return
+  seq.value += 1
+  try {
+    await api.post(`/robots/${props.robot?.vehicle_id}/commands/manual`, {
+      lease_id: lease.value.lease_id,
+      control_session_id: lease.value.control_session_id,
+      seq: seq.value,
+      linear: 0,
+      lateral: 0,
+      angular: 0,
+    })
+  } catch {
+    /* watchdog and stop-motion remain safety backup */
+  }
+}
+
+async function stopMotionKeepLease(): Promise<void> {
+  window.clearInterval(pulseTimer)
+  pulseTimer = 0
+  window.clearTimeout(jogStopTimer)
+  jogStopTimer = 0
+  const hadDir = Boolean(activeDirection.value)
+  activeDirection.value = ''
+  if (hadDir && lease.value) {
+    await sendZeroPulse()
+  }
+}
+
 async function start(direction: string): Promise<void> {
-  if (activeDirection.value || pointerHeld) return
+  if (acquiringLease.value) return
+  window.clearTimeout(jogStopTimer)
+  jogStopTimer = 0
+  window.clearInterval(pulseTimer)
+  pulseTimer = 0
   pointerHeld = true
+  pressStartedAt = Date.now()
   if (!(await acquire())) {
     pointerHeld = false
-    return
-  }
-  if (!pointerHeld) {
-    await stopAndRelease('松键发生在租约建立前，已安全停止')
     return
   }
   activeDirection.value = direction
   await pulse()
   pulseTimer = window.setInterval(() => void pulse(), 150)
+  // 若用户是短按点击（松键发生在租约返回前），自动执行一段受控点动（~750ms）后安全停车，不吞掉点击
+  if (!pointerHeld) {
+    jogStopTimer = window.setTimeout(() => {
+      void stopMotionKeepLease()
+    }, TAP_JOG_DURATION_MS)
+  }
+}
+
+function handlePointerUp(): void {
+  if (!pointerHeld) return
+  pointerHeld = false
+  if (!activeDirection.value) return
+  const heldMs = Date.now() - pressStartedAt
+  if (heldMs < TAP_JOG_THRESHOLD_MS) {
+    // 短按点动：补足一小段受控步进后自动回零停车（可随时点「停止」立即中断）
+    const remaining = Math.max(200, TAP_JOG_DURATION_MS - heldMs)
+    window.clearTimeout(jogStopTimer)
+    jogStopTimer = window.setTimeout(() => {
+      void stopMotionKeepLease()
+    }, remaining)
+    return
+  }
+  void stopMotionKeepLease()
 }
 
 async function stopAndRelease(reason = '手动控制结束'): Promise<void> {
   pointerHeld = false
   window.clearInterval(pulseTimer)
+  pulseTimer = 0
+  window.clearTimeout(jogStopTimer)
+  jogStopTimer = 0
   const held = lease.value
   activeDirection.value = ''
   if (!held) return
@@ -159,6 +230,9 @@ async function safeRelease(reason: string, notify = true): Promise<void> {
 function keepaliveStopAndRelease(reason: string): void {
   pointerHeld = false
   window.clearInterval(pulseTimer)
+  pulseTimer = 0
+  window.clearTimeout(jogStopTimer)
+  jogStopTimer = 0
   activeDirection.value = ''
   const held = lease.value
   lease.value = null
@@ -244,14 +318,17 @@ watch(
 
 onMounted(() => {
   window.addEventListener('blur', safetyRelease)
-  window.addEventListener('pointerup', safetyRelease)
+  window.addEventListener('pointerup', handlePointerUp)
+  window.addEventListener('pointercancel', handlePointerUp)
   document.addEventListener('visibilitychange', visibilityRelease)
   window.addEventListener('pagehide', pageHideRelease)
 })
 onUnmounted(() => {
   window.clearInterval(pulseTimer)
+  window.clearTimeout(jogStopTimer)
   window.removeEventListener('blur', safetyRelease)
-  window.removeEventListener('pointerup', safetyRelease)
+  window.removeEventListener('pointerup', handlePointerUp)
+  window.removeEventListener('pointercancel', handlePointerUp)
   document.removeEventListener('visibilitychange', visibilityRelease)
   window.removeEventListener('pagehide', pageHideRelease)
   if (lease.value) keepaliveStopAndRelease('控制页面已关闭')
@@ -268,8 +345,10 @@ onUnmounted(() => {
       <span class="lease-state" :class="lease ? 'held' : ''">{{ lease ? '租约 HELD' : '无租约' }}</span>
     </div>
     <div v-else class="compact-manual-head">
-      <strong>全向手动遥控（含左右横移）</strong>
-      <span class="lease-state" :class="lease ? 'held' : ''">{{ lease ? '租约 HELD' : '无租约' }}</span>
+      <strong>全向手动遥控（点按步进 / 长按连续）</strong>
+      <span class="lease-state" :class="lease ? 'held' : ''">
+        {{ activeDirection ? `移动中：${DIRECTION_LABELS[activeDirection] || activeDirection}` : lease ? '租约就绪' : '无租约' }}
+      </span>
     </div>
     <div
       class="control-grid control-grid--omni"

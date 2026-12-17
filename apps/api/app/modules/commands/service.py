@@ -75,6 +75,9 @@ def assert_robot_can_execute(
     if robot.estop_active and action not in {
         "emergency_stop",
         "reset_estop",
+        "shutdown_vehicle",
+        "voice_speak",
+        "voice_stop",
         "ping",
         "get_status",
         "get_telemetry",

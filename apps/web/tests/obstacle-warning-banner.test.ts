@@ -232,4 +232,101 @@ describe('Obstacle distance & live sensor warning banners', () => {
     await returnBtn.trigger('click')
     expect(wrapper.emitted('spotReturn')).toBeTruthy()
   })
+
+  it('shows video-wall obstacle badge even when vehicle has no active task and escalates to takeover', async () => {
+    const wrapper = mountOperator(
+      baseRobot({
+        robot_status: {
+          path_obstacle_distance: 2.35,
+          path_stop_state: false,
+          obstacle_takeover: false,
+        },
+      }),
+    )
+    const badge = wrapper.find('[data-testid="op-video-obstacle-warn"]')
+    expect(badge.exists()).toBe(true)
+    expect(badge.text()).toContain('有障碍阻挡')
+    expect(badge.text()).toContain('2.35 m')
+
+    await wrapper.setProps({
+      robot: baseRobot({
+        robot_status: {
+          path_obstacle_distance: 1.1,
+          path_stop_state: true,
+          obstacle_takeover: true,
+        },
+      }),
+    })
+    await nextTick()
+    expect(wrapper.find('[data-testid="op-video-obstacle-warn"]').text()).toContain('长时间阻挡，请求接管')
+  })
+
+  it('clears previous voice text on new press-and-hold PTT and never repeats stale speech', async () => {
+    const mockGetUserMedia = vi.fn().mockResolvedValue({
+      getTracks: () => [{ stop: vi.fn() }],
+    })
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: {
+        getUserMedia: mockGetUserMedia,
+        enumerateDevices: vi.fn().mockResolvedValue([]),
+      },
+    })
+    const recInstances: Array<{
+      onresult: ((e: unknown) => void) | null
+      onerror: ((e: unknown) => void) | null
+      onend: (() => void) | null
+      start: () => void
+      stop: () => void
+      abort: () => void
+    }> = []
+    class FakeRecognition {
+      lang = 'zh-CN'
+      continuous = true
+      interimResults = true
+      onresult: ((e: unknown) => void) | null = null
+      onerror: ((e: unknown) => void) | null = null
+      onend: (() => void) | null = null
+      start = vi.fn()
+      stop = vi.fn(() => {
+        this.onend?.()
+      })
+      abort = vi.fn()
+      constructor() {
+        recInstances.push(this)
+      }
+    }
+    ;(window as unknown as { SpeechRecognition?: unknown }).SpeechRecognition = FakeRecognition
+
+    const wrapper = mountOperator(baseRobot())
+    const pttBtn = wrapper.find('[data-testid="op-ptt-btn"]')
+    const input = wrapper.find('[data-testid="op-voice-input"]')
+
+    // 1st hold: recognizes "前方让行"
+    await pttBtn.trigger('pointerdown', { pointerId: 1 })
+    await Promise.resolve()
+    await nextTick()
+    expect(recInstances.length).toBe(1)
+    recInstances[0].onresult?.({
+      resultIndex: 0,
+      results: [{ isFinal: true, 0: { transcript: '前方让行' } }],
+    })
+    await nextTick()
+    await pttBtn.trigger('pointerup', { pointerId: 1 })
+    await nextTick()
+    expect(wrapper.emitted('voiceSpeak')).toHaveLength(1)
+    expect(wrapper.emitted('voiceSpeak')?.[0]).toEqual([{ text: '前方让行', loop: false }])
+    expect((input.element as HTMLInputElement).value).toBe('前方让行')
+
+    // 2nd hold: immediately clears previous text; if nothing recognized, MUST NOT repeat "前方让行"
+    await pttBtn.trigger('pointerdown', { pointerId: 2 })
+    await Promise.resolve()
+    await nextTick()
+    expect((input.element as HTMLInputElement).value).toBe('')
+    await pttBtn.trigger('pointerup', { pointerId: 2 })
+    await nextTick()
+    expect(wrapper.emitted('voiceSpeak')).toHaveLength(1)
+
+    delete (window as unknown as { SpeechRecognition?: unknown }).SpeechRecognition
+  })
 })

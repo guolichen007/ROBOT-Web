@@ -19,6 +19,7 @@ VEHICLE_CONTROL_ACTIONS = (
     "patrol_start",
     "patrol_resume",
     "navigate_slot",
+    "spot_return",
     "return_home",
     "fire_shield_open",
     "fire_shield_close",

@@ -456,7 +456,7 @@ class SceneLoadReceiptRow(Base):
     )
     robot_id: Mapped[str] = mapped_column(String(36), ForeignKey("robots.id"))
     boot_id: Mapped[str] = mapped_column(String(36))
-    seq: Mapped[int] = mapped_column(Integer)
+    seq: Mapped[int] = mapped_column(BigInteger)
     result: Mapped[str] = mapped_column(String(16))
     reason_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
     loaded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -845,7 +845,7 @@ class ManualControlSession(Base):
     acquired_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     last_renewed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    last_seq: Mapped[int] = mapped_column(Integer, default=0)
+    last_seq: Mapped[int] = mapped_column(BigInteger, default=0)
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     end_reason: Mapped[str | None] = mapped_column(String(128), nullable=True)
 
@@ -1292,7 +1292,7 @@ class TelemetrySample(Base):
     localization_status: Mapped[str] = mapped_column(String(32), default="UNKNOWN")
     map_version: Mapped[str] = mapped_column(String(32))
     boot_id: Mapped[str] = mapped_column(String(36))
-    seq: Mapped[int] = mapped_column(Integer)
+    seq: Mapped[int] = mapped_column(BigInteger)
     __table_args__ = (
         Index("ix_telemetry_robot_received", "robot_id", "server_received_at"),
         {"postgresql_partition_by": "RANGE (server_received_at)"},
@@ -1310,7 +1310,7 @@ class SensorSample(Base):
     top_ir_max: Mapped[float | None] = mapped_column(Float, nullable=True)
     payload_json: Mapped[dict[str, Any]] = mapped_column(JsonType, default=dict)
     boot_id: Mapped[str] = mapped_column(String(36))
-    seq: Mapped[int] = mapped_column(Integer)
+    seq: Mapped[int] = mapped_column(BigInteger)
     __table_args__ = (
         Index("ix_sensor_robot_received", "robot_id", "server_received_at"),
         {"postgresql_partition_by": "RANGE (server_received_at)"},

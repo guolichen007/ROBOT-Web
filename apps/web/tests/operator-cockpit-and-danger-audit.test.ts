@@ -306,7 +306,7 @@ describe('DangerousActionModal & OperatorWorkstation', () => {
     await flushPromises()
 
     expect(wrapper.find('[data-testid="op-mic-meter"]').exists()).toBe(true)
-    await wrapper.find('[data-testid="op-ptt-btn"]').trigger('click')
+    await wrapper.find('[data-testid="op-ptt-btn"]').trigger('pointerdown', { pointerId: 1 })
     await flushPromises()
 
     expect(getUserMediaMock).toHaveBeenCalledTimes(1)
@@ -323,8 +323,8 @@ describe('DangerousActionModal & OperatorWorkstation', () => {
       '测试车载喇叭播报',
     )
 
-    // Click again to stop recording -> stops audio track & emits voiceSpeak
-    await wrapper.find('[data-testid="op-ptt-btn"]').trigger('click')
+    // Release pointer to stop recording -> stops audio track & emits voiceSpeak
+    await wrapper.find('[data-testid="op-ptt-btn"]').trigger('pointerup', { pointerId: 1 })
     await flushPromises()
     expect(stopTrack).toHaveBeenCalled()
     expect(spoken).toEqual([{ text: '测试车载喇叭播报', loop: false }])

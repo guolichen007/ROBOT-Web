@@ -710,8 +710,8 @@ const adminLiveWarning = computed<LiveVehicleWarning | null>(() => {
     const distTxt = dist != null ? `${dist.toFixed(2)} m` : '近距'
     return {
       severity: 'critical',
-      badge: '遇障接管',
-      title: '障碍物超时未消散，请人工接管',
+      badge: '长时间阻挡',
+      title: '长时间阻挡，请求接管',
       detail: `最近障碍距离 ${distTxt} · 策略：遇障停车`,
     }
   }
@@ -720,11 +720,9 @@ const adminLiveWarning = computed<LiveVehicleWarning | null>(() => {
     const stopped = pathStop || (dist != null && dist <= 2.0)
     return {
       severity: stopped ? 'danger' : 'warning',
-      badge: stopped ? '遇障停车' : '障碍预警',
-      title: stopped
-        ? `前方 ${distTxt} 检测到障碍物，已自动制动停车`
-        : `前方路径检测到障碍物 · 距离 ${distTxt}`,
-      detail: `最近障碍距离 ${distTxt} · 走廊监测 6.0 m / ±0.75 m`,
+      badge: '障碍阻挡',
+      title: dist != null ? `有障碍阻挡（距离 ${distTxt}）` : '有障碍阻挡，车辆已遇障停车',
+      detail: `最近障碍距离 ${distTxt} · 策略：遇障停车`,
     }
   }
   const faults = Array.isArray(rs.wheel_faults) ? rs.wheel_faults.filter((c) => Number(c) !== 0) : []

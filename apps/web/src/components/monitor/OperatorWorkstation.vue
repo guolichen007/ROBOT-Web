@@ -42,6 +42,7 @@ interface SpeechRecognitionLike {
   onend: (() => void) | null
   start: () => void
   stop: () => void
+  abort?: () => void
 }
 
 type SpeechRecognitionCtor = new () => SpeechRecognitionLike
@@ -782,6 +783,7 @@ let sttFinalText = ''
 let sttInterimText = ''
 let sttHadError = ''
 let sttFinishTimer = 0
+let pttSessionId = 0
 
 const QUICK_BROADCASTS = [
   { code: 'obstacle', label: '前方有障碍物', text: '前方检测到障碍物，请注意避让' },
@@ -932,8 +934,24 @@ function stopVoiceSpeak(): void {
 async function startPttStt(): Promise<void> {
   if (pttActive.value) return
   window.clearTimeout(sttFinishTimer)
+  const sessionId = ++pttSessionId
+  if (recognition) {
+    const prevRec = recognition
+    recognition = null
+    prevRec.onresult = null
+    prevRec.onerror = null
+    prevRec.onend = null
+    try {
+      if (typeof prevRec.abort === 'function') prevRec.abort()
+      else prevRec.stop()
+    } catch {
+      /* ignore stale recognition cleanup */
+    }
+  }
   pttActive.value = true
   pttSeconds.value = 0
+  // 每次重新按住说话先彻底清空上一次识别与播报残留，杜绝语音滞留重复播报
+  voiceText.value = ''
   sttFinalText = ''
   sttInterimText = ''
   sttHadError = ''
@@ -947,7 +965,7 @@ async function startPttStt(): Promise<void> {
 
   // 1) 真实调用 getUserMedia 拉取麦克风音频 + 启动实时音量指示条
   const micResult = await startMicVolumeCapture()
-  if (!pttActive.value) return
+  if (!pttActive.value || sessionId !== pttSessionId) return
   if (!micResult.ok && micResult.error) {
     pttActive.value = false
     window.clearInterval(pttTimer)
@@ -970,6 +988,7 @@ async function startPttStt(): Promise<void> {
     rec.continuous = true
     rec.interimResults = true
     rec.onresult = (event) => {
+      if (sessionId !== pttSessionId) return
       let finalPart = ''
       let interimPart = ''
       const startIdx = typeof event.resultIndex === 'number' ? event.resultIndex : 0
@@ -987,6 +1006,7 @@ async function startPttStt(): Promise<void> {
       }
     }
     rec.onerror = (err) => {
+      if (sessionId !== pttSessionId) return
       const code = err?.error || ''
       sttHadError = code
       if (code === 'not-allowed' || code === 'service-not-allowed') {
@@ -1000,7 +1020,7 @@ async function startPttStt(): Promise<void> {
       }
     }
     rec.onend = () => {
-      recognition = null
+      if (recognition === rec) recognition = null
     }
     recognition = rec
     rec.start()
@@ -1009,8 +1029,10 @@ async function startPttStt(): Promise<void> {
   }
 }
 
-function finalizePttResult(duration: number): void {
-  const recognized = (sttFinalText + sttInterimText).trim() || voiceText.value.trim()
+function finalizePttResult(duration: number, sessionId: number): void {
+  if (sessionId !== pttSessionId) return
+  // 严格只使用本次按住期间识别到的新文本，绝不回退读取历史 voiceText 防止重复播报
+  const recognized = (sttFinalText + sttInterimText).trim()
   trackUiClick('VOICE_PTT', {
     target: 'voice-stt',
     label: `语音收音转文字（${duration}s）`,
@@ -1033,6 +1055,7 @@ function finalizePttResult(duration: number): void {
 
 function stopPttStt(): void {
   if (!pttActive.value) return
+  const sessionId = pttSessionId
   pttActive.value = false
   window.clearInterval(pttTimer)
   const duration = Number(pttSeconds.value.toFixed(1))
@@ -1047,22 +1070,22 @@ function stopPttStt(): void {
       if (settled) return
       settled = true
       window.clearTimeout(sttFinishTimer)
-      finalizePttResult(duration)
+      finalizePttResult(duration, sessionId)
     }
     activeRec.onend = () => {
-      recognition = null
+      if (recognition === activeRec) recognition = null
       finishOnce()
     }
     try {
       activeRec.stop()
     } catch {
-      recognition = null
+      if (recognition === activeRec) recognition = null
       finishOnce()
       return
     }
     sttFinishTimer = window.setTimeout(finishOnce, 550)
   } else {
-    finalizePttResult(duration)
+    finalizePttResult(duration, sessionId)
   }
 }
 
@@ -1945,6 +1968,22 @@ const combinedTaskRows = computed(() => {
               <span class="op-fixed-pill" data-testid="op-video-active-count">
                 5G 省流 · 已开 {{ activeVideoCount }}/3 路
               </span>
+              <span
+                v-if="sustainedObstacleTakeover || obstacleBlockedNow"
+                class="op-video-obstacle-badge"
+                :class="{ critical: sustainedObstacleTakeover }"
+                role="alert"
+                data-testid="op-video-obstacle-warn"
+              >
+                ⚠
+                {{
+                  sustainedObstacleTakeover
+                    ? '长时间阻挡，请求接管'
+                    : obstacleDistanceM != null
+                      ? `有障碍阻挡 · ${obstacleDistanceM.toFixed(2)} m`
+                      : '有障碍阻挡'
+                }}
+              </span>
             </div>
             <div class="op-video-wall-tools">
               <button
@@ -2668,6 +2707,29 @@ const combinedTaskRows = computed(() => {
   background: #fee2e2;
   border-color: #ef4444;
   color: #b91c1c;
+}
+
+.op-video-obstacle-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: #fef3c7;
+  border: 1.5px solid #f59e0b;
+  color: #92400e;
+  font-size: 12px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.op-video-obstacle-badge.critical {
+  background: #dc2626;
+  border-color: #991b1b;
+  color: #ffffff;
+  animation: op-alarm-pulse 1.4s ease-in-out infinite;
 }
 
 /* 左侧 41% + 右侧 59%；将更多高度分配给地图与三路视频墙，使下方操作台按钮紧凑饱満不空旷 */
