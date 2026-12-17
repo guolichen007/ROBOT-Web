@@ -64,7 +64,7 @@ import { alarmStateLabel, alarmTypeLabel, reasonCodeLabel } from '@/lib/ui-label
 import robotIdleArt from '@/assets/yd/gate4/status/robot_state_idle_art.png'
 import robotOnlineArt from '@/assets/yd/gate4/status/robot_state_online_art.png'
 import robotAlarmArt from '@/assets/yd/gate4/status/robot_state_alarm_art.png'
-import type { AlarmTimelineItem, DetectionCoverage, StopOperation } from '@/types'
+import type { AlarmTimelineItem, CommandReceipt, DetectionCoverage, StopOperation } from '@/types'
 
 const auth = useAuthStore()
 const monitor = useMonitorStore()
@@ -1121,15 +1121,36 @@ async function estop() {
   if (!requireControl(estopReady.value, '软件急停')) return
   busyCommand.value = 'estop'
   try {
-    await api.post(
+    const { data } = await api.post(
       `/robots/${robot.value.vehicle_id}/commands/emergency-stop`,
       {},
       { headers: { 'Idempotency-Key': newUuid() } },
     )
+    const cmdId = String(data?.command_id || data?.id || '')
+    lastCommandReceipt.value = {
+      commandId: cmdId || `estop-${Date.now()}`,
+      action: 'emergency_stop',
+      label: '紧急停止',
+      status: 'PENDING',
+      message: '软件急停命令已发送，等待车辆确认…',
+      at: receiptTimeLabel(),
+    }
     await monitor.loadSnapshot()
     toast('软件急停命令已发送，等待车辆确认')
+    if (cmdId) {
+      void pollCommandReceipt(cmdId, 'emergency_stop', '紧急停止')
+    }
   } catch (reason) {
-    toast(friendlyError(reason))
+    const msg = friendlyError(reason)
+    lastCommandReceipt.value = {
+      commandId: `estop-err-${Date.now()}`,
+      action: 'emergency_stop',
+      label: '紧急停止',
+      status: 'REJECTED',
+      message: msg,
+      at: receiptTimeLabel(),
+    }
+    toast(msg)
   } finally {
     busyCommand.value = ''
   }
@@ -1180,6 +1201,90 @@ async function resetEstop() {
   }
 }
 
+const lastCommandReceipt = ref<CommandReceipt | null>(null)
+let receiptDisposed = false
+
+function receiptTimeLabel(): string {
+  return new Date().toTimeString().slice(0, 8)
+}
+
+function formatAckMessage(cmdRow: Record<string, any> | null | undefined, fallback: string): string {
+  const payloadReason =
+    cmdRow?.ack_payload_json && typeof cmdRow.ack_payload_json.reason === 'string'
+      ? cmdRow.ack_payload_json.reason.trim()
+      : ''
+  if (payloadReason) return payloadReason
+  const rawReason = typeof cmdRow?.ack_reason === 'string' ? cmdRow.ack_reason.trim() : ''
+  if (!rawReason) return fallback
+  const translated = reasonCodeLabel(rawReason)
+  return translated && translated !== rawReason ? translated : rawReason
+}
+
+async function pollCommandReceipt(commandId: string, actionKey: string, label: string): Promise<void> {
+  const timeoutMs = actionKey === 'start_vehicle' || actionKey === 'shutdown_vehicle' ? 18000 : 8000
+  const started = Date.now()
+  while (!receiptDisposed && Date.now() - started < timeoutMs) {
+    await new Promise((resolve) => window.setTimeout(resolve, 350))
+    if (receiptDisposed) return
+    try {
+      const cmdRow = (await api.get(`/commands/${commandId}`)).data as Record<string, any>
+      const status = String(cmdRow?.lifecycle_status || '').toUpperCase()
+      if (status === 'ACK_ACCEPTED' || status === 'SUCCEEDED') {
+        const msg = formatAckMessage(cmdRow, `${label}已由车端接收执行`)
+        if (lastCommandReceipt.value?.commandId === commandId) {
+          lastCommandReceipt.value = {
+            commandId,
+            action: actionKey,
+            label,
+            status: 'ACCEPTED',
+            message: msg,
+            at: receiptTimeLabel(),
+          }
+        }
+        toast(`✓ ${label}：${msg}`)
+        void monitor.loadSnapshot()
+        return
+      }
+      if (
+        status === 'ACK_REJECTED' ||
+        status === 'ACK_UNSUPPORTED' ||
+        status === 'FAILED' ||
+        status === 'CANCELLED' ||
+        status === 'EXPIRED'
+      ) {
+        const msg = formatAckMessage(cmdRow, status === 'EXPIRED' ? '指令超时未获车端响应' : '车端拒绝执行')
+        if (lastCommandReceipt.value?.commandId === commandId) {
+          lastCommandReceipt.value = {
+            commandId,
+            action: actionKey,
+            label,
+            status: 'REJECTED',
+            message: msg,
+            at: receiptTimeLabel(),
+          }
+        }
+        toast(`✕ ${label}失败：${msg}`)
+        void monitor.loadSnapshot()
+        return
+      }
+    } catch {
+      /* transient poll error; keep polling until timeout */
+    }
+  }
+  if (!receiptDisposed && lastCommandReceipt.value?.commandId === commandId && lastCommandReceipt.value.status === 'PENDING') {
+    const msg = '未在限定时间内收到车端回执，请检查车端网络或代理日志'
+    lastCommandReceipt.value = {
+      commandId,
+      action: actionKey,
+      label,
+      status: 'TIMEOUT',
+      message: msg,
+      at: receiptTimeLabel(),
+    }
+    toast(`⚠ ${label}：${msg}`)
+  }
+}
+
 async function dispatchOperatorAction(
   actionKey: string,
   label: string,
@@ -1192,12 +1297,30 @@ async function dispatchOperatorAction(
   const supported = robot.value.supported_commands ?? []
   const frozen = opsReadiness.value?.control_frozen !== false
   if (frozen) {
-    toast(`${label}当前未放行：云端实车下行门禁处于冻结状态`)
+    const msg = `${label}当前未放行：云端实车下行门禁处于冻结状态`
+    lastCommandReceipt.value = {
+      commandId: `local-${Date.now()}`,
+      action: actionKey,
+      label,
+      status: 'REJECTED',
+      message: msg,
+      at: receiptTimeLabel(),
+    }
+    toast(msg)
     return false
   }
   if (!supported.includes(actionKey)) {
     const state = ops.state(actionKey)
-    toast(`${label}当前未放行：${state.labels.join('、') || `车辆能力未声明 ${actionKey}`}`)
+    const msg = state.labels.join('、') || `车辆能力未声明 ${actionKey}`
+    lastCommandReceipt.value = {
+      commandId: `local-${Date.now()}`,
+      action: actionKey,
+      label,
+      status: 'REJECTED',
+      message: msg,
+      at: receiptTimeLabel(),
+    }
+    toast(`${label}当前未放行：${msg}`)
     return false
   }
   busyCommand.value = actionKey
@@ -1207,11 +1330,32 @@ async function dispatchOperatorAction(
       { action: actionKey, params },
       { headers: { 'Idempotency-Key': newUuid() } },
     )
-    await monitor.loadSnapshot()
-    toast(`${label}指令已下发车端（${data.command_code || data.command_id || '已入队'}），等待回执`)
+    const cmdId = String(data.command_id || data.id || '')
+    lastCommandReceipt.value = {
+      commandId: cmdId || `cmd-${Date.now()}`,
+      action: actionKey,
+      label,
+      status: 'PENDING',
+      message: `指令已下发车端（${cmdId || '已入队'}），正在等待车端执行回执…`,
+      at: receiptTimeLabel(),
+    }
+    toast(`${label}指令已下发车端，等待回执…`)
+    void monitor.loadSnapshot()
+    if (cmdId) {
+      void pollCommandReceipt(cmdId, actionKey, label)
+    }
     return true
   } catch (reason) {
-    toast(friendlyError(reason))
+    const msg = friendlyError(reason)
+    lastCommandReceipt.value = {
+      commandId: `err-${Date.now()}`,
+      action: actionKey,
+      label,
+      status: 'REJECTED',
+      message: msg,
+      at: receiptTimeLabel(),
+    }
+    toast(msg)
     return false
   } finally {
     busyCommand.value = ''
@@ -1325,6 +1469,7 @@ async function onAdminToggleCloudLink(): Promise<void> {
 }
 
 onUnmounted(() => {
+  receiptDisposed = true
   clearDevPcdSample()
   coverageStopped = true
   window.clearTimeout(coverageTimer)
@@ -1348,6 +1493,7 @@ onUnmounted(() => {
     :manual-allowed="ops.allowed('manual_control')"
     :motion-frozen="opsReadiness?.control_frozen !== false"
     :cloud-paused="!cloudLinkEnabled"
+    :command-receipt="lastCommandReceipt"
     :notice="notice"
     @patrol-start="operatorPatrolAction('patrol_start', '开始巡逻')"
     @patrol-stop="stop"

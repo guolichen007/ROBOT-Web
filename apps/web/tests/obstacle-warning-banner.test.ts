@@ -3,6 +3,7 @@ import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import OperatorWorkstation from '@/components/monitor/OperatorWorkstation.vue'
 import SituationBanner from '@/components/monitor/SituationBanner.vue'
+import { reasonCodeLabel } from '@/lib/ui-labels'
 import type { RobotState } from '@/types'
 
 vi.mock('@/lib/ui-audit', () => ({
@@ -182,5 +183,32 @@ describe('Obstacle distance & live sensor warning banners', () => {
     expect(footerLegend.exists()).toBe(true)
     expect(footerLegend.text()).toContain('巡检')
     expect(footerLegend.text()).toContain('车位')
+  })
+
+  it('displays command receipt strip and ROS gateway connection status in OperatorWorkstation', async () => {
+    const wrapper = mountOperator(
+      baseRobot({
+        robot_status: { rosbridge_connected: true },
+      }),
+    )
+    expect(wrapper.find('[data-testid="op-ros-gateway-chip"]').text()).toContain('已连接')
+    expect(wrapper.find('[data-testid="op-command-receipt"]').exists()).toBe(false)
+
+    await wrapper.setProps({
+      commandReceipt: {
+        commandId: 'C20261217040000-11223344',
+        action: 'start_vehicle',
+        label: '启动车辆',
+        status: 'ACCEPTED',
+        message: '底盘与导航已启动，已播报「车辆已启动」',
+        at: '12:08:10',
+      },
+    })
+    await nextTick()
+    const receipt = wrapper.find('[data-testid="op-command-receipt"]')
+    expect(receipt.exists()).toBe(true)
+    expect(receipt.text()).toContain('车端已回执')
+    expect(receipt.text()).toContain('车辆已启动')
+    expect(reasonCodeLabel('BRIDGE_ADAPTER_NOT_CONNECTED')).toContain('ROS 网关未连接')
   })
 })

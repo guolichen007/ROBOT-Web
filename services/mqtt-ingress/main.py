@@ -1242,6 +1242,12 @@ def handle_ack(db, robot: Robot, msg: dict, received: datetime) -> None:
     command.ack_at = received
     command.ack_status = msg["status"]
     command.ack_reason = msg.get("reason_code") or msg.get("reason")
+    if msg.get("reason") or msg.get("reason_code"):
+        command.ack_payload_json = {
+            "ack_source": "vehicle",
+            "reason_code": msg.get("reason_code"),
+            "reason": msg.get("reason"),
+        }
     if msg["status"] == "accepted":
         command.lifecycle_status = "ACK_ACCEPTED"
     elif msg["status"] == "unsupported":

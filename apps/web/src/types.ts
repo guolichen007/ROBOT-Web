@@ -305,6 +305,15 @@ export interface CloudLinkState {
   total_robots?: number
 }
 
+export interface CommandReceipt {
+  commandId: string
+  action: string
+  label: string
+  status: 'PENDING' | 'ACCEPTED' | 'REJECTED' | 'TIMEOUT'
+  message: string
+  at: string
+}
+
 export interface MonitorSnapshot {
   commands?: AgentCommand[]
   snapshot_watermark: string

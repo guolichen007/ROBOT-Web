@@ -125,3 +125,48 @@ def test_handle_sensor_merges_robot_status_and_clears_obstacle_distance(monkeypa
     assert latest_after["robot_status"]["path_obstacle_distance"] is None
     assert latest_after["robot_status"]["path_stop_state"] is False
     assert latest_after["robot_status"]["signal_percent"] == 58
+
+
+def test_handle_ack_persists_human_readable_reason_payload(monkeypatch: pytest.MonkeyPatch) -> None:
+    ingress = _load_mqtt_ingress()
+    queued: list[tuple[str, dict]] = []
+    monkeypatch.setattr(ingress, "queue_event", lambda _db, kind, payload: queued.append((kind, payload)))
+    monkeypatch.setattr(ingress, "serialize_model", lambda obj: {"command_id": obj.command_id, "ack_reason": obj.ack_reason, "ack_payload_json": obj.ack_payload_json})
+
+    cmd = SimpleNamespace(
+        command_id="C20261217040000-deadbeef",
+        robot_id="robot-r002",
+        ack_at=None,
+        ack_status=None,
+        ack_reason=None,
+        ack_payload_json=None,
+        lifecycle_status="PUBLISHED",
+        published_at=None,
+        terminal_at=None,
+    )
+
+    class _FakeDb:
+        def scalar(self, _stmt):
+            return cmd
+
+    robot = SimpleNamespace(id="robot-r002", vehicle_id="firebot-vehicle-02")
+    now = datetime.now(UTC)
+    ingress.handle_ack(
+        _FakeDb(),
+        robot,
+        {
+            "command_id": cmd.command_id,
+            "status": "accepted",
+            "reason_code": None,
+            "reason": "底盘与导航已启动，已播报「车辆已启动」",
+        },
+        now,
+    )
+    assert cmd.lifecycle_status == "ACK_ACCEPTED"
+    assert cmd.ack_reason == "底盘与导航已启动，已播报「车辆已启动」"
+    assert cmd.ack_payload_json == {
+        "ack_source": "vehicle",
+        "reason_code": None,
+        "reason": "底盘与导航已启动，已播报「车辆已启动」",
+    }
+    assert queued[-1][0] == "command.updated"

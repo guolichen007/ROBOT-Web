@@ -11,7 +11,7 @@ import { localizationLabel, taskTypeLabel } from '@/lib/ui-labels'
 import siteVisualOverlayUrl from '@/assets/site_visual/r002-2d-v2/site_visual_2d.webp?url'
 import type { ConsoleView, PoseState, ServerSlot } from '@/lib/scene-api'
 import type { ActionState } from '@/composables/useOperationReadiness'
-import type { Alarm, RobotState, StreamInfo, Task } from '@/types'
+import type { Alarm, CommandReceipt, RobotState, StreamInfo, Task } from '@/types'
 
 type VideoSourceType = 'roof_rgb' | 'depth_lidar' | 'roof_thermal'
 type VideoSlotKey = 'primary' | 'topRight' | 'bottomRight'
@@ -81,11 +81,13 @@ const props = withDefaults(
     manualAllowed?: boolean
     motionFrozen: boolean
     cloudPaused?: boolean
+    commandReceipt?: CommandReceipt | null
     notice: string
   }>(),
   {
     manualAllowed: false,
     cloudPaused: false,
+    commandReceipt: null,
   },
 )
 
@@ -197,6 +199,10 @@ function resetDefaultVideoLayout(): void {
 const robotStatusRaw = computed(
   () => (props.robot?.robot_status as Record<string, unknown> | null | undefined) ?? {},
 )
+const rosGatewayConnected = computed<boolean | null>(() => {
+  const raw = robotStatusRaw.value.rosbridge_connected
+  return typeof raw === 'boolean' ? raw : null
+})
 
 const chassisMode = ref<ChassisMode | 'UNKNOWN'>('UNKNOWN')
 const chassisRcOverride = computed<boolean>(() => robotStatusRaw.value.chassis_mode_rc_override === true)
@@ -2046,6 +2052,14 @@ const combinedTaskRows = computed(() => {
               </button>
             </div>
             <div class="op-console-badges">
+              <span
+                v-if="rosGatewayConnected !== null"
+                class="op-status-chip"
+                :class="rosGatewayConnected ? 'ok' : 'frozen'"
+                data-testid="op-ros-gateway-chip"
+              >
+                ROS网关：<b>{{ rosGatewayConnected ? '已连接' : '未连接' }}</b>
+              </span>
               <span class="op-status-chip">
                 任务：<b>{{ activeTask ? taskTypeLabel(activeTask.type) : '空闲' }}</b>
               </span>
@@ -2054,6 +2068,29 @@ const combinedTaskRows = computed(() => {
               </span>
             </div>
           </header>
+
+          <div
+            v-if="commandReceipt"
+            class="op-receipt-strip"
+            :class="`state-${commandReceipt.status.toLowerCase()}`"
+            role="status"
+            data-testid="op-command-receipt"
+          >
+            <span class="op-receipt-pill">
+              {{
+                commandReceipt.status === 'ACCEPTED'
+                  ? '✓ 车端已回执'
+                  : commandReceipt.status === 'REJECTED'
+                    ? '✕ 车端已拒绝'
+                    : commandReceipt.status === 'TIMEOUT'
+                      ? '⚠ 回执超时'
+                      : '… 等待回执'
+              }}
+            </span>
+            <strong class="op-receipt-label">{{ commandReceipt.label }}</strong>
+            <span class="op-receipt-msg">{{ commandReceipt.message }}</span>
+            <span class="op-receipt-time">{{ commandReceipt.at }}</span>
+          </div>
 
           <div class="op-console-body">
             <!-- 上排：方案 A 语音转文字播报（/voice/speak） + 防火布快捷控制 -->
@@ -3474,6 +3511,77 @@ const combinedTaskRows = computed(() => {
   background: #fffbeb;
   border-color: #fcd34d;
   color: #92400e;
+}
+
+.op-status-chip.ok {
+  background: #ecfdf5;
+  border-color: #6ee7b7;
+  color: #065f46;
+}
+
+.op-receipt-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 11px;
+  font-size: 12px;
+  border-bottom: 1px solid #e2e8f0;
+  background: #f8fafc;
+  color: #1e293b;
+}
+
+.op-receipt-strip.state-pending {
+  background: #eff6ff;
+  border-bottom-color: #bfdbfe;
+  color: #1e40af;
+}
+
+.op-receipt-strip.state-accepted {
+  background: #ecfdf5;
+  border-bottom-color: #a7f3d0;
+  color: #065f46;
+}
+
+.op-receipt-strip.state-rejected {
+  background: #fef2f2;
+  border-bottom-color: #fecaca;
+  color: #991b1b;
+}
+
+.op-receipt-strip.state-timeout {
+  background: #fffbeb;
+  border-bottom-color: #fde68a;
+  color: #92400e;
+}
+
+.op-receipt-pill {
+  flex: 0 0 auto;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid currentColor;
+}
+
+.op-receipt-label {
+  flex: 0 0 auto;
+  font-weight: 700;
+}
+
+.op-receipt-msg {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.op-receipt-time {
+  flex: 0 0 auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  opacity: 0.78;
 }
 
 .op-console-body {
