@@ -44,6 +44,21 @@ import siteVisualOverlayAssetUrl from '@/assets/site_visual/r002-2d-v2/site_visu
 import { R002_REGISTERED_52_SLOTS } from '@/lib/site-visual-slots'
 import type { Alarm } from '@/types'
 
+export interface SceneMapChromeMeta {
+  mapCode: string
+  resolution: number
+  widthPx: number
+  heightPx: number
+  loadLabel: string
+  loadTone: 'ok' | 'loading' | 'error'
+  poseLabel: string
+  poseTone: 'live' | 'warn' | 'muted'
+  coords: { x: number; y: number } | null
+  follow: boolean
+  isLive: boolean
+  panZoomUnlocked: boolean
+}
+
 const props = withDefaults(
   defineProps<{
     view: ConsoleView
@@ -70,6 +85,8 @@ const props = withDefaults(
     showSiteVisual?: boolean
     siteVisualManifestOverride?: SiteVisualManifest | null
     siteVisualSvgShaOverride?: string | null
+    /** 操作员工作台外置栏模式：隐藏画布内浮层胶囊/元数据/图例，通过 metaChange 统一渲染到顶栏与底栏 */
+    externalChrome?: boolean
   }>(),
   {
     alarms: () => [],
@@ -86,11 +103,13 @@ const props = withDefaults(
     showSiteVisual: false,
     siteVisualManifestOverride: null,
     siteVisualSvgShaOverride: null,
+    externalChrome: false,
   },
 )
 const emit = defineEmits<{
   pointClick: [point: ServerPoint]
   slotClick: [slot: ServerSlot]
+  metaChange: [meta: SceneMapChromeMeta]
 }>()
 
 const scene = computed(() => props.view.scene!)
@@ -827,6 +846,69 @@ onUnmounted(() => {
     siteVisualBlobUrl.value = ''
   }
 })
+const chromeMeta = computed<SceneMapChromeMeta>(() => {
+  let loadLabel = '底图加载中'
+  let loadTone: 'ok' | 'loading' | 'error' = 'loading'
+  if (imageError.value) {
+    loadLabel = imageError.value
+    loadTone = 'error'
+  } else if (assetState.value === 'CHECKSUM_MISMATCH') {
+    loadLabel = '底图校验异常'
+    loadTone = 'error'
+  } else if (assetState.value === 'UNAVAILABLE') {
+    loadLabel = '底图不可用'
+    loadTone = 'error'
+  } else if (assetState.value === 'READY' && rasterLoaded.value) {
+    loadLabel = siteVisualState.value === 'VISIBLE' ? '美化底图就绪' : '底图就绪'
+    loadTone = 'ok'
+  }
+
+  let shortPoseLabel = '待定位'
+  let poseTone: 'live' | 'warn' | 'muted' = 'muted'
+  if (props.poseState === 'LIVE') {
+    shortPoseLabel = `实时位姿 ${timeOf(pose.value.received_at)}`
+    poseTone = 'live'
+  } else if (props.poseState === 'UNVERIFIED') {
+    shortPoseLabel = `未核实 ${timeOf(pose.value.received_at)}`
+    poseTone = 'warn'
+  } else if (props.poseState === 'STALE') {
+    shortPoseLabel = `位姿陈旧 ${timeOf(pose.value.observed_at ?? pose.value.received_at)}`
+    poseTone = 'warn'
+  } else if (props.poseState === 'OFFLINE') {
+    shortPoseLabel = `最后位姿 ${timeOf(pose.value.received_at)}`
+    poseTone = 'warn'
+  }
+
+  const coords = cursor.value
+    ? { x: cursor.value.x, y: cursor.value.y }
+    : effectivePoseWorld.value
+      ? { x: effectivePoseWorld.value.x, y: effectivePoseWorld.value.y }
+      : null
+
+  return {
+    mapCode: scene.value.map_code || 'OUTDOOR_2D',
+    resolution: scene.value.nav_map.resolution_m_per_px,
+    widthPx: scene.value.nav_map.width_px,
+    heightPx: scene.value.nav_map.height_px,
+    loadLabel,
+    loadTone,
+    poseLabel: shortPoseLabel,
+    poseTone,
+    coords,
+    follow: follow.value,
+    isLive: isLive.value,
+    panZoomUnlocked: panZoomUnlocked.value,
+  }
+})
+
+watch(
+  chromeMeta,
+  (meta) => {
+    emit('metaChange', meta)
+  },
+  { immediate: true },
+)
+
 defineExpose({
   vb,
   follow,
@@ -835,6 +917,9 @@ defineExpose({
   siteVisualCompatible,
   siteVisualEnabled,
   siteVisualState,
+  panZoomUnlocked,
+  toggleFollow,
+  togglePanZoomLock,
 })
 </script>
 
@@ -893,7 +978,7 @@ defineExpose({
       />
       <image
         v-if="siteVisualState === 'VISIBLE'"
-        :href="siteVisualBlobUrl || siteVisualOverlayAssetUrl"
+        :href="siteVisualOverlayAssetUrl || siteVisualBlobUrl"
         x="0"
         y="0"
         :width="grid.w"
@@ -1001,10 +1086,10 @@ defineExpose({
         :rotation-deg="poseSpriteRotation"
         :scale="k"
         :pose-state="vehicleSpriteState"
-        :label="view.vehicle_id"
+        :label="externalChrome ? '' : view.vehicle_id"
         :footprint-corners="poseModel?.corners ?? null"
         :show-footprint="showVehicleFootprint"
-        :subtitle="isGhost ? `最后位姿 ${timeOf(pose.received_at)}` : ''"
+        :subtitle="externalChrome ? '' : isGhost ? `最后位姿 ${timeOf(pose.received_at)}` : ''"
       />
     </svg>
 
@@ -1041,7 +1126,7 @@ defineExpose({
       </div>
     </div>
 
-    <div class="scene-status" data-testid="scene-status">
+    <div v-if="!externalChrome" class="scene-status" data-testid="scene-status">
       <div class="dt-follow-pill" data-testid="dt-follow-pill">
         <button
           type="button"
@@ -1171,7 +1256,7 @@ defineExpose({
       </button>
       <button type="button" class="cancel" @click="overlap = null">取消</button>
     </div>
-    <div class="map-legend scene-legend">
+    <div v-if="!externalChrome" class="map-legend scene-legend">
       <span class="glyphs" title="点位图形：巡检●  消防▲  返航■H  等待◆  过渡·"
         >巡检● 消防▲ 返航■ 等待◆ 过渡·</span
       >
@@ -1186,10 +1271,10 @@ defineExpose({
     </div>
     <div class="scene-scale" data-testid="scene-scale">
       <i :style="{ width: `${bar.px}px` }"></i><span>{{ bar.label }}</span>
-      <small v-if="cursor">x {{ cursor.x.toFixed(2) }} · y {{ cursor.y.toFixed(2) }} m</small>
+      <small v-if="cursor && !externalChrome">x {{ cursor.x.toFixed(2) }} · y {{ cursor.y.toFixed(2) }} m</small>
     </div>
     <!-- A2 资产元数据：map 身份 / 校验和短标识 / 分辨率 / 原点 / 宽高 / 当前底图来源 -->
-    <div class="map-meta" data-testid="map-meta" data-asset-source="assetSource">
+    <div v-if="!externalChrome" class="map-meta" data-testid="map-meta" data-asset-source="assetSource">
       <span>地图 {{ scene.map_code }}</span>
       <span data-testid="map-meta-checksum">
         校验和 {{ (scene.nav_map.map_checksum ?? '未登记').slice(0, 8)
@@ -1211,21 +1296,21 @@ defineExpose({
       }}</span>
     </div>
     <div
-      v-if="assetState === 'UNAVAILABLE' && !imageUrl"
+      v-if="!externalChrome && assetState === 'UNAVAILABLE' && !imageUrl"
       class="map-warning"
       data-testid="map-asset-unavailable"
     >
       MAP_ASSET_UNAVAILABLE：该场景无可用地图资产（无展示层且无导航底图）
     </div>
     <div
-      v-else-if="assetState === 'CHECKSUM_MISMATCH'"
+      v-else-if="!externalChrome && assetState === 'CHECKSUM_MISMATCH'"
       class="map-warning"
       data-testid="map-asset-checksum-mismatch"
     >
       底图校验和不符：{{ imageError }}
     </div>
-    <div v-else-if="imageError" class="map-warning">{{ imageError }}</div>
-    <div v-else-if="assetState === 'LOADING'" class="map-warning">底图加载中…</div>
+    <div v-else-if="!externalChrome && imageError" class="map-warning">{{ imageError }}</div>
+    <div v-else-if="!externalChrome && assetState === 'LOADING'" class="map-warning">底图加载中…</div>
   </div>
 </template>
 

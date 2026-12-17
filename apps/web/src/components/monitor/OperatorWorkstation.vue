@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import ManualControl from '@/components/ManualControl.vue'
-import SceneMapCanvas from '@/components/SceneMapCanvas.vue'
+import SceneMapCanvas, { type SceneMapChromeMeta } from '@/components/SceneMapCanvas.vue'
 import StateChip from '@/components/StateChip.vue'
 import VideoCard from '@/components/VideoCard.vue'
 import { confirmDangerousAction } from '@/composables/useDangerousAction'
@@ -198,15 +198,38 @@ const robotStatusRaw = computed(
   () => (props.robot?.robot_status as Record<string, unknown> | null | undefined) ?? {},
 )
 
-const chassisMode = ref<ChassisMode>('ROS_AUTO')
+const chassisMode = ref<ChassisMode | 'UNKNOWN'>('UNKNOWN')
+const chassisRcOverride = computed<boolean>(() => robotStatusRaw.value.chassis_mode_rc_override === true)
 watch(
-  () => robotStatusRaw.value.chassis_mode,
-  (val) => {
-    if (val === 0 || val === 'MANUAL') chassisMode.value = 'MANUAL'
-    else if (val === 3 || val === 'ROS_AUTO') chassisMode.value = 'ROS_AUTO'
+  [() => robotStatusRaw.value.chassis_mode, () => props.robot?.online_state],
+  ([val, online]) => {
+    if (val === 0 || val === 'MANUAL' || val === '手动模式') {
+      chassisMode.value = 'MANUAL'
+    } else if (val === 3 || val === 'ROS_AUTO' || val === 'ROS模式') {
+      chassisMode.value = 'ROS_AUTO'
+    } else if (online !== 'ONLINE') {
+      chassisMode.value = 'UNKNOWN'
+    }
   },
   { immediate: true },
 )
+
+const chassisModeDisplay = computed(() => {
+  if (chassisMode.value === 'MANUAL') {
+    return chassisRcOverride.value
+      ? { text: '手动 (遥控接管)', tone: 'rc' as const }
+      : { text: '手动模式', tone: 'manual' as const }
+  }
+  if (chassisMode.value === 'ROS_AUTO') {
+    return { text: 'ROS自动', tone: 'auto' as const }
+  }
+  return { text: '待读取', tone: 'muted' as const }
+})
+
+const mapChromeMeta = ref<SceneMapChromeMeta | null>(null)
+function onMapChromeMeta(meta: SceneMapChromeMeta): void {
+  mapChromeMeta.value = meta
+}
 
 function setChassisMode(mode: ChassisMode): void {
   chassisMode.value = mode
@@ -288,8 +311,9 @@ watch(
     () => pathStopState.value || obstacleDistanceM.value != null,
     () => liveSmogAlarm.value || (liveThermalTemp.value != null && liveThermalTemp.value >= 65),
     () => activeWheelFaults.value.length > 0,
+    chassisRcOverride,
   ],
-  ([takeover, obsActive, liveFire, hasWheelFault]) => {
+  ([takeover, obsActive, liveFire, hasWheelFault, rcOverride]) => {
     const next = new Set(dismissedBannerKeys.value)
     let changed = false
     if (!takeover && next.delete('obstacle:takeover')) changed = true
@@ -299,6 +323,7 @@ watch(
     }
     if (!liveFire && next.delete('live:fire')) changed = true
     if (!hasWheelFault && next.delete('wheel:fault')) changed = true
+    if (!rcOverride && next.delete('chassis:rc')) changed = true
     if (changed) dismissedBannerKeys.value = next
   },
 )
@@ -392,6 +417,18 @@ const activeWarningBanner = computed(() => {
       meta: `${summary} · 寄存器 4x324~4x331`,
       actionLabel: '查看机构状态',
       kind: 'wheel' as const,
+      alarm: null,
+    }
+  }
+  if (chassisRcOverride.value && !dismissedBannerKeys.value.has('chassis:rc')) {
+    return {
+      key: 'chassis:rc',
+      severity: 'warning' as const,
+      badge: '⚠ 遥控接管',
+      title: '检测到现场遥控器强制切换，底盘当前处于手动模式',
+      meta: '自动导航与云端速度指令已暂停；如需云端接管请先将遥控器归位并切回 ROS 自动 (0x0190=3)',
+      actionLabel: '查看底盘模式',
+      kind: 'obstacle' as const,
       alarm: null,
     }
   }
@@ -1332,13 +1369,35 @@ const combinedTaskRows = computed(() => {
     <div class="op-grid">
       <!-- ==================== 左侧列 (41%)：紧贴美化地图 + 任务 / 全向手动遥控 / 5组实车机构详情 ==================== -->
       <div class="op-col-left">
-        <!-- 卡片 L1：园区二维地图 -->
+        <!-- 卡片 L1：园区二维地图（画布内零浮层遮挡；加载/位姿/分辨率/坐标统一归入顶栏，图例归入底栏） -->
         <section class="op-card op-map-card" data-testid="operator-map-card">
-          <header class="op-card-head">
-            <div class="op-head-title">
+          <header class="op-card-head op-map-head">
+            <div class="op-head-title op-map-head-left">
               <span class="op-dot" />
               <h2>园区二维地图</h2>
-              <span class="op-fixed-pill">{{ siteName || '园区停车场' }}</span>
+              <span class="op-map-meta-chip" data-testid="op-map-code-res">
+                {{ mapChromeMeta?.mapCode || siteName || 'OUTDOOR_2D' }} ·
+                {{ mapChromeMeta ? `${mapChromeMeta.resolution} m/px` : '0.05 m/px' }}
+              </span>
+              <span
+                v-if="mapChromeMeta"
+                class="op-map-status-chip"
+                :class="`tone-${mapChromeMeta.loadTone}`"
+                data-testid="op-map-load-status"
+              >
+                {{ mapChromeMeta.loadLabel }}
+              </span>
+              <span
+                v-if="mapChromeMeta"
+                class="op-map-status-chip"
+                :class="`tone-${mapChromeMeta.poseTone}`"
+                data-testid="op-map-pose-status"
+              >
+                {{ mapChromeMeta.poseLabel }}
+              </span>
+              <span v-if="mapChromeMeta?.coords" class="op-map-coords-chip" data-testid="op-map-coords">
+                X {{ mapChromeMeta.coords.x.toFixed(2) }} · Y {{ mapChromeMeta.coords.y.toFixed(2) }} m
+              </span>
             </div>
             <div class="op-map-toolbar">
               <span
@@ -1358,7 +1417,9 @@ const combinedTaskRows = computed(() => {
               >
                 {{ showFixedRoute ? '隐藏固定路线' : '显示固定路线' }}
               </button>
-              <span class="op-lock-pill">地图已锁定</span>
+              <span class="op-lock-pill">
+                {{ mapChromeMeta?.panZoomUnlocked ? '地图可移动' : '地图已锁定' }}
+              </span>
             </div>
           </header>
 
@@ -1374,7 +1435,9 @@ const combinedTaskRows = computed(() => {
               :show-points="false"
               :show-route="showFixedRoute"
               :show-site-visual="true"
+              :external-chrome="true"
               @slot-click="onSceneSlotClick"
+              @meta-change="onMapChromeMeta"
             />
             <div v-else class="op-fallback-map" data-testid="operator-beautified-map">
               <svg
@@ -1425,13 +1488,20 @@ const combinedTaskRows = computed(() => {
             </div>
           </div>
 
-          <footer class="op-map-foot">
-            <span>
+          <footer class="op-map-foot" data-testid="op-map-footer">
+            <span class="op-map-foot-left">
               车辆：<b>{{ robot?.vehicle_id || '未连接' }}</b> · 定位：<b>{{
                 localizationLabel(robot?.localization_status)
               }}</b>
             </span>
-            <span>
+            <span class="op-map-foot-legend" data-testid="op-map-footer-legend">
+              <span>巡检●</span>
+              <span>消防▲</span>
+              <span>返航■</span>
+              <span><i class="op-slot-swatch" />车位</span>
+              <span><i class="op-route-dash" />路线</span>
+            </span>
+            <span class="op-map-foot-right">
               车位 <b>01~{{ slotOptions.length }}</b> · 已选：<b class="accent">{{ selectedSlotCode || '01' }} 号</b>
             </span>
           </footer>
@@ -2152,7 +2222,13 @@ const combinedTaskRows = computed(() => {
                   </button>
                 </div>
                 <div class="op-vehicle-status-row">
-                  <span class="op-mini-kv">底盘：<b>{{ chassisMode === 'ROS_AUTO' ? 'ROS自动' : '手动' }}</b></span>
+                  <span
+                    class="op-mini-kv"
+                    :class="`chassis-${chassisModeDisplay.tone}`"
+                    data-testid="op-chassis-mode-badge"
+                  >
+                    底盘：<b>{{ chassisModeDisplay.text }}</b>
+                  </span>
                   <span class="op-mini-kv" :class="{ fault: activeWheelFaults.length > 0 }">
                     舵轮：<b>{{ activeWheelFaults.length ? `${activeWheelFaults.length}故障` : '8路正常' }}</b>
                   </span>
@@ -2607,17 +2683,138 @@ const combinedTaskRows = computed(() => {
   fill: #0f172a;
 }
 
+.op-map-head {
+  min-height: 38px;
+  height: auto;
+  padding: 5px 12px;
+  flex-wrap: wrap;
+}
+
+.op-map-head-left {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.op-map-meta-chip,
+.op-map-coords-chip,
+.op-map-status-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.op-map-meta-chip {
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1d4ed8;
+}
+
+.op-map-coords-chip {
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  color: #334155;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.op-map-status-chip.tone-ok,
+.op-map-status-chip.tone-live {
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  color: #047857;
+}
+
+.op-map-status-chip.tone-loading,
+.op-map-status-chip.tone-warn {
+  background: #fffbeb;
+  border: 1px solid #fcd34d;
+  color: #b45309;
+}
+
+.op-map-status-chip.tone-error {
+  background: #fef2f2;
+  border: 1px solid #fca5a5;
+  color: #b91c1c;
+}
+
+.op-map-status-chip.tone-muted {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  color: #64748b;
+}
+
 .op-map-foot {
-  height: 29px;
+  min-height: 30px;
+  height: auto;
   flex: 0 0 auto;
-  padding: 0 12px;
+  padding: 4px 12px;
   border-top: 1px solid #edf2f7;
   background: #f8fafc;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 12px;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
   color: #475569;
+}
+
+.op-map-foot-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: #64748b;
+  font-size: 11px;
+}
+
+.op-map-foot-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.op-slot-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: rgba(37, 99, 235, 0.16);
+  border: 1.5px solid #2563eb;
+}
+
+.op-route-dash {
+  display: inline-block;
+  width: 14px;
+  border-top: 2px dashed #146cff;
+}
+
+.op-mini-kv.chassis-auto {
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+  color: #065f46;
+}
+
+.op-mini-kv.chassis-manual {
+  background: #fffbeb;
+  border-color: #fcd34d;
+  color: #92400e;
+}
+
+.op-mini-kv.chassis-rc {
+  background: #fef2f2;
+  border-color: #f87171;
+  color: #b91c1c;
+}
+
+.op-mini-kv.chassis-muted {
+  background: #f8fafc;
+  border-color: #e2e8f0;
+  color: #64748b;
 }
 
 .op-map-foot b {

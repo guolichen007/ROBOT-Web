@@ -154,4 +154,33 @@ describe('Obstacle distance & live sensor warning banners', () => {
     expect(el.text()).toContain('遇障停车')
     expect(el.text()).toContain('1.65 m')
   })
+
+  it('shows real-time chassis mode (待读取 / ROS自动 / 手动 (遥控接管)) and alerts on physical RC takeover', async () => {
+    const wrapper = mountOperator(baseRobot({ robot_status: {} }))
+    expect(wrapper.find('[data-testid="op-chassis-mode-badge"]').text()).toContain('待读取')
+
+    await wrapper.setProps({
+      robot: baseRobot({
+        robot_status: { chassis_mode: 3, chassis_mode_rc_override: false },
+      }),
+    })
+    await nextTick()
+    expect(wrapper.find('[data-testid="op-chassis-mode-badge"]').text()).toContain('ROS自动')
+
+    // Hardware RC controller forces manual mode
+    await wrapper.setProps({
+      robot: baseRobot({
+        robot_status: { chassis_mode: 0, chassis_mode_rc_override: true },
+      }),
+    })
+    await nextTick()
+    expect(wrapper.find('[data-testid="op-chassis-mode-badge"]').text()).toContain('手动 (遥控接管)')
+    expect(wrapper.find('[data-testid="op-reserved-alarm-banner"]').text()).toContain('遥控接管')
+
+    // Footer legend is placed outside the map canvas in the bottom footer bar
+    const footerLegend = wrapper.find('[data-testid="op-map-footer-legend"]')
+    expect(footerLegend.exists()).toBe(true)
+    expect(footerLegend.text()).toContain('巡检')
+    expect(footerLegend.text()).toContain('车位')
+  })
 })
