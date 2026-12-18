@@ -330,6 +330,7 @@ export const commandNameLabel = (v?: string): string =>
     SHUTDOWN_VEHICLE: '关闭车辆',
     V1_SHUTDOWN_VEHICLE: '关闭车辆',
     START_PATROL: '开始巡逻',
+    PATROL_START: '开始巡逻',
     V1_PATROL: '开始巡逻',
     PATROL: '巡检任务',
     STOP_PATROL: '停止巡逻',
@@ -350,12 +351,18 @@ export const commandNameLabel = (v?: string): string =>
     EMERGENCY_STOP: '紧急停止',
     ESTOP: '紧急停止',
     RESET_ESTOP: '解除急停',
+    CHASSIS_MODE: '切换底盘模式',
     MANUAL_DRIVE: '手动遥控',
     V1_MANUAL_DRIVE: '手动遥控',
     VOICE_SPEAK: '语音播报',
     V1_VOICE_SPEAK: '语音播报',
     VOICE_STOP: '停止语音',
     V1_VOICE_STOP: '停止语音',
+    PING: '链路心跳检测',
+    START: '启动服务',
+    CLOSE: '关闭连接',
+    GET_STATUS: '查询车辆状态',
+    GET_TELEMETRY: '查询遥测数据',
     FIRE_BLANKET_DEPLOY: '展开防火布',
     FIRE_BLANKET_RETRACT: '收起防火布',
     FIRE_SHIELD_OPEN: '展开防火罩',
@@ -446,6 +453,12 @@ export const detailFieldLabel = (key: string): string =>
     last_seen_at: '最后出现',
     ack_by_name: '确认人员',
     note: '备注',
+    source: '数据来源',
+    payload: '指令参数',
+    after: '上下文详情',
+    correlation_id: '关联追踪号',
+    session_id: '运行段编号',
+    boot_id: '开机批次',
   })[key] || key
 
 export const resourceTypeLabel = (v?: string): string =>
@@ -523,8 +536,10 @@ const CHIP_LABELS: Record<string, string> = {
   TIMED_OUT: '已超时',
   COMPLETED: '已完成',
   BLOCKED: '已拦截',
-  HEALTHY: '通道正常',
-  EMPTY: '暂无数据',
+  ACK_ACCEPTED: '已接收',
+  ACK_REJECTED: '已拒绝',
+  HEALTHY: '正常',
+  EMPTY: '暂无记录',
 }
 
 export function stateChipLabel(value: string): string {

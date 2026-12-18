@@ -472,9 +472,8 @@ onMounted(async () => {
 
 <template>
   <PageHeader
-    eyebrow="操作日志 · 危险操作取证 · 压缩留存中心"
-    title="用户操作日志与压缩归档审计"
-    description="全量记录操作员与管理员的按钮点击、危险操作二次确认/拦截取消、权限变更与故障追溯日志，支持 gzip 压缩归档与 SHA256 完整性校验留存。"
+    title="操作日志"
+    description="记录按钮操作、高危确认、权限变更与压缩归档。"
     ><button
       v-if="exportAllowed"
       class="secondary-button compact"

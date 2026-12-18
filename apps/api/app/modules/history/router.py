@@ -479,21 +479,37 @@ def analytics_overview(
             limit=400,
         )
 
-    # 3) 计算里程、速度、定位有效率、延迟与 boot_id 会话切片
+    # 3) 计算里程、速度、定位有效率、延迟，并按 boot_id + 10 分钟停机空窗自动切分运行段
     total_distance = 0.0
     max_speed = 0.0
     speeds: list[float] = []
     loc_ok = 0
     batteries: list[float] = []
     telemetry_latencies: list[int] = []
-    sessions_map: dict[str, dict[str, Any]] = {}
+    sessions_list: list[dict[str, Any]] = []
+    current_sess: dict[str, Any] | None = None
+    sample_meta: list[tuple[TelemetrySample, str, float | None]] = []
 
     prev_sample: TelemetrySample | None = None
+    trip_idx = 0
     for s in telemetry_rows:
-        bid = s.boot_id or "unknown-boot"
-        sess = sessions_map.get(bid)
-        if sess is None:
-            sess = {
+        bid = s.boot_id or "default"
+        gap_sec = (
+            (s.server_received_at - prev_sample.server_received_at).total_seconds()
+            if prev_sample is not None
+            else 0.0
+        )
+        need_new_trip = (
+            current_sess is None
+            or prev_sample is None
+            or prev_sample.boot_id != s.boot_id
+            or gap_sec > 600.0
+        )
+        if need_new_trip:
+            trip_idx += 1
+            sid = f"{bid[:8]}#{trip_idx}"
+            current_sess = {
+                "session_id": sid,
                 "boot_id": bid,
                 "start_at": s.server_received_at,
                 "end_at": s.server_received_at,
@@ -501,66 +517,136 @@ def analytics_overview(
                 "loc_ok_count": 0,
                 "distance_m": 0.0,
                 "map_version": s.map_version,
+                "min_battery": None,
+                "max_battery": None,
                 "max_smoke": None,
                 "max_top_ir": None,
                 "command_count": 0,
-                "task_count": 0,
-                "alarm_count": 0,
             }
-            sessions_map[bid] = sess
-        sess["end_at"] = s.server_received_at
-        sess["sample_count"] += 1
+            sessions_list.append(current_sess)
+
+        assert current_sess is not None
+        current_sess["end_at"] = s.server_received_at
+        current_sess["sample_count"] += 1
         if s.map_version:
-            sess["map_version"] = s.map_version
+            current_sess["map_version"] = s.map_version
 
         loc_str = str(s.localization_status or "").upper()
         if loc_str in ("OK", "GOOD", "VALID", "VALID_SOURCE"):
             loc_ok += 1
-            sess["loc_ok_count"] += 1
+            current_sess["loc_ok_count"] += 1
 
         if s.battery is not None:
-            batteries.append(float(s.battery))
+            bval = float(s.battery)
+            batteries.append(bval)
+            current_sess["min_battery"] = bval if current_sess["min_battery"] is None else min(current_sess["min_battery"], bval)
+            current_sess["max_battery"] = bval if current_sess["max_battery"] is None else max(current_sess["max_battery"], bval)
 
         lat = _latency_ms(s.source_timestamp, s.server_received_at)
         if lat is not None:
             telemetry_latencies.append(lat)
 
         step_speed: float | None = abs(float(s.linear_speed)) if s.linear_speed is not None else None
-        if prev_sample is not None and prev_sample.boot_id == s.boot_id:
-            dt_sec = (s.server_received_at - prev_sample.server_received_at).total_seconds()
+        if prev_sample is not None and not need_new_trip:
+            dt_sec = gap_sec
             step_dist = math.hypot(float(s.x) - float(prev_sample.x), float(s.y) - float(prev_sample.y))
             # 过滤单步 >10m 的定位跳变毛刺，保留真实行驶位移
             if 0.02 <= step_dist <= 10.0 and 0.0 < dt_sec <= 15.0:
                 total_distance += step_dist
-                sess["distance_m"] += step_dist
+                current_sess["distance_m"] += step_dist
                 if step_speed is None:
                     step_speed = min(step_dist / dt_sec, 5.0)
+            elif step_speed is None and 0.0 < dt_sec <= 15.0 and step_dist < 0.02:
+                step_speed = 0.0
         if step_speed is not None:
             speeds.append(step_speed)
             if step_speed > max_speed:
                 max_speed = step_speed
+        sample_meta.append((s, current_sess["session_id"], step_speed))
         prev_sample = s
 
-    # 传感器统计与归并到会话
+    # 传感器与整车状态体征提取（包含 payload_json 中的电池电压/电流/温度、5G信号、底盘模式、遇障停车、舵轮故障）
     smokes: list[float] = []
     top_irs: list[float] = []
+    voltages: list[float] = []
+    signals: list[float] = []
+    battery_temps: list[float] = []
     sensor_latencies: list[int] = []
+    latest_cellular_rat: str | None = None
+    latest_chassis_mode: str | None = None
+    obstacle_stop_events = 0
+    wheel_fault_events = 0
+    rosbridge_drop_events = 0
+    prev_path_stop = False
+    prev_rosbridge_ok: bool | None = None
+
+    def _find_session_for_ts(ts: datetime) -> dict[str, Any] | None:
+        for sess in sessions_list:
+            if sess["start_at"] - timedelta(seconds=30) <= ts <= sess["end_at"] + timedelta(seconds=30):
+                return sess
+        return None
+
     for ss in sensor_rows:
-        if ss.smoke is not None:
-            smokes.append(float(ss.smoke))
-        if ss.top_ir_max is not None:
-            top_irs.append(float(ss.top_ir_max))
+        payload = ss.payload_json if isinstance(ss.payload_json, dict) else {}
+        rstat = payload.get("robot_status") if isinstance(payload.get("robot_status"), dict) else {}
+        binfo = payload.get("battery_info") if isinstance(payload.get("battery_info"), dict) else {}
+        sstat = payload.get("smog_status") if isinstance(payload.get("smog_status"), dict) else {}
+
+        smoke_val = ss.smoke
+        if smoke_val is None and isinstance(sstat.get("raw_value"), (int, float)):
+            smoke_val = float(sstat["raw_value"])
+        if smoke_val is not None:
+            smokes.append(float(smoke_val))
+
+        ir_val = ss.top_ir_max
+        if ir_val is None and isinstance(rstat.get("thermal_max_temp"), (int, float)):
+            ir_val = float(rstat["thermal_max_temp"])
+        if ir_val is not None:
+            top_irs.append(float(ir_val))
+
+        volt = binfo.get("battery_voltage") if isinstance(binfo.get("battery_voltage"), (int, float)) else rstat.get("battery_voltage")
+        if isinstance(volt, (int, float)):
+            voltages.append(float(volt))
+
+        sig = rstat.get("signal_percent")
+        if isinstance(sig, (int, float)):
+            signals.append(float(sig))
+
+        btemp = binfo.get("battery_temperature")
+        if isinstance(btemp, (int, float)):
+            battery_temps.append(float(btemp))
+
+        if isinstance(rstat.get("cellular_rat"), str) and rstat["cellular_rat"]:
+            latest_cellular_rat = str(rstat["cellular_rat"]).upper()
+        if isinstance(rstat.get("chassis_mode_str"), str) and rstat["chassis_mode_str"]:
+            latest_chassis_mode = str(rstat["chassis_mode_str"])
+
+        cur_stop = bool(rstat.get("path_stop_state"))
+        if cur_stop and not prev_path_stop:
+            obstacle_stop_events += 1
+        prev_path_stop = cur_stop
+
+        wfaults = rstat.get("wheel_faults")
+        if isinstance(wfaults, list) and any(int(v or 0) != 0 for v in wfaults):
+            wheel_fault_events += 1
+
+        if "rosbridge_connected" in rstat:
+            cur_rb = bool(rstat.get("rosbridge_connected"))
+            if prev_rosbridge_ok is True and not cur_rb:
+                rosbridge_drop_events += 1
+            prev_rosbridge_ok = cur_rb
+
         lat = _latency_ms(ss.source_timestamp, ss.server_received_at)
         if lat is not None:
             sensor_latencies.append(lat)
-        sess = sessions_map.get(ss.boot_id or "")
+        sess = _find_session_for_ts(ss.server_received_at)
         if sess is not None:
-            if ss.smoke is not None:
-                sess["max_smoke"] = max(float(ss.smoke), sess["max_smoke"]) if sess["max_smoke"] is not None else float(ss.smoke)
-            if ss.top_ir_max is not None:
-                sess["max_top_ir"] = max(float(ss.top_ir_max), sess["max_top_ir"]) if sess["max_top_ir"] is not None else float(ss.top_ir_max)
+            if smoke_val is not None:
+                sess["max_smoke"] = max(float(smoke_val), sess["max_smoke"]) if sess["max_smoke"] is not None else float(smoke_val)
+            if ir_val is not None:
+                sess["max_top_ir"] = max(float(ir_val), sess["max_top_ir"]) if sess["max_top_ir"] is not None else float(ir_val)
 
-    # 命令统计 + 分类效能
+    # 命令统计 + 分类效能（兼容 ACK_ACCEPTED / ACK_REJECTED / SUCCEEDED 等全生命周期状态）
     cmd_succeeded = 0
     cmd_failed = 0
     cmd_ack_latencies: list[int] = []
@@ -568,9 +654,12 @@ def analytics_overview(
     for c in cmd_list:
         st = str(c.lifecycle_status or "").upper()
         ack_st = str(c.ack_status or "").upper()
-        is_ok = st in ("SUCCEEDED", "ACKNOWLEDGED", "COMPLETED") or ack_st in ("ACCEPTED", "OK", "SUCCEEDED")
-        is_fail = st in ("FAILED", "REJECTED", "EXPIRED", "CANCELLED") or ack_st in ("REJECTED", "FAILED", "ERROR")
-        if is_ok and not is_fail:
+        is_fail = st in ("FAILED", "REJECTED", "ACK_REJECTED", "EXPIRED", "CANCELLED") or ack_st in ("REJECTED", "FAILED", "ERROR")
+        is_ok = (not is_fail) and (
+            st in ("SUCCEEDED", "ACKNOWLEDGED", "ACK_ACCEPTED", "COMPLETED")
+            or ack_st in ("ACCEPTED", "OK", "SUCCEEDED")
+        )
+        if is_ok:
             cmd_succeeded += 1
         elif is_fail:
             cmd_failed += 1
@@ -583,17 +672,16 @@ def analytics_overview(
             {"cmd": c.cmd, "total": 0, "succeeded": 0, "failed": 0, "ack_ms_list": []},
         )
         bucket["total"] += 1
-        if is_ok and not is_fail:
+        if is_ok:
             bucket["succeeded"] += 1
         elif is_fail:
             bucket["failed"] += 1
         if ack_ms is not None:
             bucket["ack_ms_list"].append(ack_ms)
 
-        for sess in sessions_map.values():
-            if sess["start_at"] <= c.issued_at <= sess["end_at"]:
-                sess["command_count"] += 1
-                break
+        sess = _find_session_for_ts(c.issued_at)
+        if sess is not None:
+            sess["command_count"] += 1
 
     command_breakdown = []
     for b in sorted(cmd_breakdown_map.values(), key=lambda x: x["total"], reverse=True)[:12]:
@@ -613,13 +701,26 @@ def analytics_overview(
     task_succeeded = sum(1 for t in task_list if str(t.get("status") or "").upper() == "SUCCEEDED")
     task_failed = sum(1 for t in task_list if str(t.get("status") or "").upper() in ("FAILED", "CANCELLED"))
 
-    # 4) 回传通道治理账本（借鉴 coScene + TDengine + REA Evidence Ledger）
+    # 4) 回传通道状态（安全空值处理，杜绝 max() 空列表异常）
     tel_count = len(telemetry_rows)
     loc_pct = round(loc_ok * 100.0 / tel_count, 1) if tel_count else 0.0
     bat_pct = round(len(batteries) * 100.0 / tel_count, 1) if tel_count else 0.0
     cmd_pct = round(cmd_succeeded * 100.0 / len(cmd_list), 1) if cmd_list else 0.0
     task_pct = round(task_succeeded * 100.0 / len(task_list), 1) if task_list else 0.0
     dangerous_ops = sum(1 for o in op_list if o.get("is_dangerous"))
+
+    sensor_parts: list[str] = []
+    if smokes:
+        sensor_parts.append(f"烟雾峰值 {max(smokes):.1f}")
+    if top_irs:
+        sensor_parts.append(f"红外最高 {max(top_irs):.1f}°C")
+    else:
+        sensor_parts.append("红外测温未上报")
+    if voltages:
+        sensor_parts.append(f"电压 {voltages[-1]:.1f}V")
+    if signals:
+        sensor_parts.append(f"{latest_cellular_rat or '5G'} 信号 {signals[-1]:.0f}%")
+    sensor_summary = " · ".join(sensor_parts) if sensor_rows else "当前时段无传感记录"
 
     channels = [
         {
@@ -631,76 +732,73 @@ def analytics_overview(
             "avg_latency_ms": int(sum(telemetry_latencies) / len(telemetry_latencies)) if telemetry_latencies else None,
             "completeness_pct": loc_pct,
             "status": "HEALTHY" if tel_count > 0 and loc_pct >= 80 else ("DEGRADED" if tel_count > 0 else "EMPTY"),
-            "summary": f"定位有效率 {loc_pct}% · 电量字段覆盖 {bat_pct}% · 里程 {total_distance:.1f} m" if tel_count else "该时间窗内无位姿回传",
+            "summary": f"定位有效 {loc_pct}% · 电量覆盖 {bat_pct}% · 里程 {total_distance:.1f} m" if tel_count else "当前时段无位姿记录",
         },
         {
             "key": "sensors",
-            "name": "烟雾与红外传感",
+            "name": "传感与整车状态",
             "source_table": "sensor_samples",
             "count": len(sensor_rows),
             "latest_at": _safe_iso(sensor_rows[-1].server_received_at) if sensor_rows else None,
             "avg_latency_ms": int(sum(sensor_latencies) / len(sensor_latencies)) if sensor_latencies else None,
-            "completeness_pct": round(len(smokes) * 100.0 / len(sensor_rows), 1) if sensor_rows else 0.0,
+            "completeness_pct": round(len(voltages) * 100.0 / len(sensor_rows), 1) if (sensor_rows and voltages) else (round(len(smokes) * 100.0 / len(sensor_rows), 1) if sensor_rows else 0.0),
             "status": "HEALTHY" if sensor_rows else "EMPTY",
-            "summary": (
-                f"烟雾峰值 {max(smokes):.1f} ppm · 顶红外最高 {max(top_irs):.1f} °C"
-                if smokes or top_irs
-                else "该时间窗内无传感器回传"
-            ),
+            "summary": sensor_summary,
         },
         {
             "key": "commands",
-            "name": "控制指令与车端回执",
+            "name": "控制指令与回执",
             "source_table": "commands",
             "count": len(cmd_list),
             "latest_at": _safe_iso(cmd_list[0].issued_at) if cmd_list else None,
             "avg_latency_ms": int(sum(cmd_ack_latencies) / len(cmd_ack_latencies)) if cmd_ack_latencies else None,
             "completeness_pct": cmd_pct,
             "status": "HEALTHY" if cmd_list and cmd_pct >= 80 else ("DEGRADED" if cmd_list else "EMPTY"),
-            "summary": f"成功 {cmd_succeeded} / 失败 {cmd_failed} · 回执率 {cmd_pct}%" if cmd_list else "该时间窗内无下发指令",
+            "summary": f"接收/成功 {cmd_succeeded} · 拒绝/失败 {cmd_failed}" if cmd_list else "当前时段无指令记录",
         },
         {
             "key": "tasks",
-            "name": "巡检 / 导航 / 返航任务",
+            "name": "任务调度记录",
             "source_table": "tasks",
             "count": len(task_list),
             "latest_at": task_list[0].get("created_at") if task_list else None,
             "avg_latency_ms": None,
             "completeness_pct": task_pct,
             "status": "HEALTHY" if task_list and task_pct >= 70 else ("DEGRADED" if task_list else "EMPTY"),
-            "summary": f"已完成 {task_succeeded} / 异常取消 {task_failed} · 完成率 {task_pct}%" if task_list else "该时间窗内无任务记录",
+            "summary": f"完成 {task_succeeded} · 异常/取消 {task_failed}" if task_list else "当前时段无任务记录（实时控制走指令通道）",
         },
         {
             "key": "alarms",
-            "name": "火情与异常告警",
+            "name": "火情与告警事件",
             "source_table": "fire_events",
             "count": len(alarm_list),
             "latest_at": alarm_list[0].get("last_seen_at") if alarm_list else None,
             "avg_latency_ms": None,
             "completeness_pct": 100.0 if alarm_list else 0.0,
             "status": "HEALTHY" if alarm_list else "EMPTY",
-            "summary": f"共记录 {len(alarm_list)} 条告警事件" if alarm_list else "该时间窗内无火情告警（正常）",
+            "summary": f"共 {len(alarm_list)} 条告警" if alarm_list else "当前时段无告警事件",
         },
         {
             "key": "operations",
-            "name": "用户按钮点击与高危审计",
+            "name": "操作日志",
             "source_table": "audit_logs",
             "count": len(op_list),
             "latest_at": op_list[0].get("created_at") if op_list else None,
             "avg_latency_ms": None,
             "completeness_pct": 100.0 if op_list else 0.0,
             "status": "HEALTHY" if op_list else "EMPTY",
-            "summary": f"操作 {len(op_list)} 次 · 其中高危/危险 {dangerous_ops} 次" if op_list else "该时间窗内无用户操作记录",
+            "summary": f"操作 {len(op_list)} 次 · 高危/危险 {dangerous_ops} 次" if op_list else "当前时段无操作记录",
         },
     ]
 
-    # 5) 作业会话列表（按开始时间倒序）
+    # 5) 运行分段列表（按结束时间倒序）
     sessions = []
-    for sess in sorted(sessions_map.values(), key=lambda x: x["end_at"], reverse=True)[:30]:
+    for sess in sorted(sessions_list, key=lambda x: x["end_at"], reverse=True)[:30]:
         dur = max(0, int((sess["end_at"] - sess["start_at"]).total_seconds()))
         s_cnt = sess["sample_count"]
         sessions.append(
             {
+                "session_id": sess["session_id"],
                 "boot_id": sess["boot_id"],
                 "start_at": _safe_iso(sess["start_at"]),
                 "end_at": _safe_iso(sess["end_at"]),
@@ -708,6 +806,8 @@ def analytics_overview(
                 "sample_count": s_cnt,
                 "distance_m": round(sess["distance_m"], 2),
                 "localization_ok_pct": round(sess["loc_ok_count"] * 100.0 / s_cnt, 1) if s_cnt else 0.0,
+                "min_battery": round(sess["min_battery"], 1) if sess["min_battery"] is not None else None,
+                "max_battery": round(sess["max_battery"], 1) if sess["max_battery"] is not None else None,
                 "map_version": sess["map_version"] or "—",
                 "max_smoke": round(sess["max_smoke"], 2) if sess["max_smoke"] is not None else None,
                 "max_top_ir": round(sess["max_top_ir"], 1) if sess["max_top_ir"] is not None else None,
@@ -811,35 +911,48 @@ def analytics_overview(
     timeline.sort(key=lambda x: str(x.get("occurred_at") or ""), reverse=True)
     timeline = timeline[:120]
 
-    # 7) 升序降采样时序（修复截图 2 的跨天乱序问题）
-    sampled_tel = _downsample(telemetry_rows, 400)
+    # 7) 升序降采样时序（包含推算速度、session_id 与 payload_json 提取的电压/5G信号/电池温度）
+    sampled_tel = _downsample(sample_meta, 400)
     series = [
         {
             "ts": _safe_iso(s.server_received_at),
             "x": round(float(s.x), 3),
             "y": round(float(s.y), 3),
             "theta_deg": round(math.degrees(float(s.theta)), 1),
-            "speed": round(abs(float(s.linear_speed)), 3) if s.linear_speed is not None else None,
+            "speed": round(float(spd), 2) if spd is not None else 0.0,
             "battery": round(float(s.battery), 1) if s.battery is not None else None,
             "localization_status": s.localization_status,
+            "session_id": sid,
             "boot_id": s.boot_id,
             "map_version": s.map_version,
             "latency_ms": _latency_ms(s.source_timestamp, s.server_received_at),
         }
-        for s in sampled_tel
+        for s, sid, spd in sampled_tel
     ]
 
     sampled_sen = _downsample(sensor_rows, 300)
-    sensor_series = [
-        {
-            "ts": _safe_iso(ss.server_received_at),
-            "smoke": round(float(ss.smoke), 2) if ss.smoke is not None else None,
-            "top_ir_max": round(float(ss.top_ir_max), 1) if ss.top_ir_max is not None else None,
-            "bottom_ir": round(float(ss.bottom_ir), 1) if ss.bottom_ir is not None else None,
-            "boot_id": ss.boot_id,
-        }
-        for ss in sampled_sen
-    ]
+    sensor_series = []
+    for ss in sampled_sen:
+        payload = ss.payload_json if isinstance(ss.payload_json, dict) else {}
+        rstat = payload.get("robot_status") if isinstance(payload.get("robot_status"), dict) else {}
+        binfo = payload.get("battery_info") if isinstance(payload.get("battery_info"), dict) else {}
+        volt = binfo.get("battery_voltage") if isinstance(binfo.get("battery_voltage"), (int, float)) else rstat.get("battery_voltage")
+        sig = rstat.get("signal_percent")
+        btemp = binfo.get("battery_temperature")
+        sess = _find_session_for_ts(ss.server_received_at)
+        sensor_series.append(
+            {
+                "ts": _safe_iso(ss.server_received_at),
+                "smoke": round(float(ss.smoke), 2) if ss.smoke is not None else None,
+                "top_ir_max": round(float(ss.top_ir_max), 1) if ss.top_ir_max is not None else None,
+                "bottom_ir": round(float(ss.bottom_ir), 1) if ss.bottom_ir is not None else None,
+                "voltage": round(float(volt), 2) if isinstance(volt, (int, float)) else None,
+                "signal_pct": round(float(sig), 0) if isinstance(sig, (int, float)) else None,
+                "battery_temp": round(float(btemp), 1) if isinstance(btemp, (int, float)) else None,
+                "session_id": sess["session_id"] if sess else "",
+                "boot_id": ss.boot_id,
+            }
+        )
 
     return {
         "window_days": window_days,
@@ -852,6 +965,14 @@ def analytics_overview(
             "localization_ok_pct": loc_pct,
             "latest_battery": round(batteries[-1], 1) if batteries else None,
             "min_battery": round(min(batteries), 1) if batteries else None,
+            "latest_voltage": round(voltages[-1], 1) if voltages else None,
+            "latest_signal_pct": round(signals[-1], 0) if signals else None,
+            "cellular_rat": latest_cellular_rat,
+            "latest_chassis_mode": latest_chassis_mode,
+            "latest_battery_temp": round(battery_temps[-1], 1) if battery_temps else None,
+            "obstacle_stop_events": obstacle_stop_events,
+            "wheel_fault_events": wheel_fault_events,
+            "rosbridge_drop_events": rosbridge_drop_events,
             "max_smoke": round(max(smokes), 2) if smokes else None,
             "max_top_ir": round(max(top_irs), 1) if top_irs else None,
             "telemetry_count": tel_count,
@@ -868,7 +989,7 @@ def analytics_overview(
             "alarm_count": len(alarm_list),
             "operation_count": len(op_list),
             "dangerous_operation_count": dangerous_ops,
-            "session_count": len(sessions_map),
+            "session_count": len(sessions_list),
         },
         "channels": channels,
         "sessions": sessions,

@@ -38,6 +38,14 @@ interface AnalyticsSummary {
   localization_ok_pct: number
   latest_battery: number | null
   min_battery: number | null
+  latest_voltage: number | null
+  latest_signal_pct: number | null
+  cellular_rat: string | null
+  latest_chassis_mode: string | null
+  latest_battery_temp: number | null
+  obstacle_stop_events: number
+  wheel_fault_events: number
+  rosbridge_drop_events: number
   max_smoke: number | null
   max_top_ir: number | null
   telemetry_count: number
@@ -70,6 +78,7 @@ interface ChannelLedgerItem {
 }
 
 interface SessionSlice {
+  session_id: string
   boot_id: string
   start_at: string | null
   end_at: string | null
@@ -77,6 +86,8 @@ interface SessionSlice {
   sample_count: number
   distance_m: number
   localization_ok_pct: number
+  min_battery: number | null
+  max_battery: number | null
   map_version: string
   max_smoke: number | null
   max_top_ir: number | null
@@ -114,6 +125,7 @@ interface TelemetryPoint {
   speed: number | null
   battery: number | null
   localization_status: string
+  session_id: string
   boot_id: string
   map_version: string
   latency_ms: number | null
@@ -124,6 +136,10 @@ interface SensorPoint {
   smoke: number | null
   top_ir_max: number | null
   bottom_ir: number | null
+  voltage: number | null
+  signal_pct: number | null
+  battery_temp: number | null
+  session_id: string
   boot_id: string
 }
 
@@ -146,14 +162,14 @@ const windowDays = ref<number>(7)
 const loading = ref(false)
 const loadError = ref('')
 const overview = ref<AnalyticsOverview | null>(null)
-const selectedBootId = ref<string>('')
-const mainTab = ref<'governance' | 'trajectory' | 'commands' | 'raw'>('governance')
-const chartMetric = ref<'pose_speed' | 'battery_latency' | 'sensors'>('pose_speed')
+const selectedSessionId = ref<string>('')
+const mainTab = ref<'overview' | 'trajectory' | 'commands' | 'raw'>('overview')
+const chartMetric = ref<'pose_speed' | 'power_net' | 'battery_latency' | 'sensors'>('pose_speed')
 const timelineFilter = ref<'ALL' | 'OPERATION' | 'COMMAND' | 'TASK' | 'ALARM'>('ALL')
-const rawTab = ref<'telemetry' | 'commands' | 'tasks'>('telemetry')
+const rawTab = ref<'telemetry' | 'sensors' | 'commands' | 'tasks'>('telemetry')
 const rawRows = ref<Record<string, any>[]>([])
 const rawLoading = ref(false)
-const evidenceDrawer = ref<TimelineItem | null>(null)
+const detailDrawer = ref<TimelineItem | null>(null)
 
 const trajChartEl = ref<HTMLDivElement>()
 const timeChartEl = ref<HTMLDivElement>()
@@ -172,8 +188,8 @@ const WINDOW_OPTIONS = [
 const KIND_LABELS: Record<TimelineItem['kind'], string> = {
   OPERATION: '操作按钮',
   COMMAND: '控制指令',
-  TASK: '任务执行',
-  ALARM: '火情告警',
+  TASK: '任务',
+  ALARM: '告警',
 }
 
 function fmtDateTime(iso?: string | null): string {
@@ -225,14 +241,14 @@ function fmtReason(raw?: string | null): string {
 
 const filteredSeries = computed<TelemetryPoint[]>(() => {
   const list = overview.value?.series || []
-  if (!selectedBootId.value) return list
-  return list.filter((p) => p.boot_id === selectedBootId.value)
+  if (!selectedSessionId.value) return list
+  return list.filter((p) => (p.session_id || p.boot_id) === selectedSessionId.value)
 })
 
 const filteredSensorSeries = computed<SensorPoint[]>(() => {
   const list = overview.value?.sensor_series || []
-  if (!selectedBootId.value) return list
-  return list.filter((p) => p.boot_id === selectedBootId.value)
+  if (!selectedSessionId.value) return list
+  return list.filter((p) => (p.session_id || p.boot_id) === selectedSessionId.value)
 })
 
 const filteredTimeline = computed<TimelineItem[]>(() => {
@@ -274,9 +290,9 @@ function renderTrajectoryCharts(): void {
             return [
               `<b>${param.seriesName}</b>`,
               tStr ? `时间：${tStr}` : '',
-              `坐标：X = ${Number(v[0]).toFixed(2)} m，Y = ${Number(v[1]).toFixed(2)} m`,
-              v[3] !== undefined ? `车头朝向：${Number(v[3]).toFixed(1)}°` : '',
-              v[4] !== undefined ? `瞬时速度：${Number(v[4]).toFixed(2)} m/s` : '',
+              `坐标：X ${Number(v[0]).toFixed(2)} m，Y ${Number(v[1]).toFixed(2)} m`,
+              v[3] !== undefined ? `航向：${Number(v[3]).toFixed(1)}°` : '',
+              v[4] !== undefined ? `速度：${Number(v[4]).toFixed(2)} m/s` : '',
             ]
               .filter(Boolean)
               .join('<br/>')
@@ -286,7 +302,7 @@ function renderTrajectoryCharts(): void {
         grid: { left: 50, right: 24, top: 38, bottom: 42 },
         xAxis: {
           type: 'value',
-          name: '地图 X (m)',
+          name: 'X (m)',
           nameLocation: 'middle',
           nameGap: 24,
           scale: true,
@@ -295,14 +311,14 @@ function renderTrajectoryCharts(): void {
         },
         yAxis: {
           type: 'value',
-          name: '地图 Y (m)',
+          name: 'Y (m)',
           scale: true,
           axisLabel: { color: '#64748b' },
           splitLine: { lineStyle: { color: '#edf2f7' } },
         },
         series: [
           {
-            name: '实际行驶轨迹',
+            name: '行驶轨迹',
             type: 'line',
             showSymbol: false,
             data: coords,
@@ -311,14 +327,14 @@ function renderTrajectoryCharts(): void {
           {
             name: '起点',
             type: 'scatter',
-            symbolSize: 11,
+            symbolSize: 10,
             data: startPt,
             itemStyle: { color: '#10b981' },
           },
           {
-            name: '最新位置',
+            name: '终点',
             type: 'scatter',
-            symbolSize: 12,
+            symbolSize: 11,
             data: endPt,
             itemStyle: { color: '#ef4444' },
           },
@@ -330,8 +346,8 @@ function renderTrajectoryCharts(): void {
 
   if (timeChartEl.value) {
     if (!timeChart) timeChart = init(timeChartEl.value)
-    const isSensors = chartMetric.value === 'sensors'
-    const baseList = isSensors ? spts : pts
+    const useSensorAxis = chartMetric.value === 'sensors' || chartMetric.value === 'power_net'
+    const baseList = useSensorAxis ? spts : pts
     const daysSet = new Set(baseList.map((p) => (p.ts || '').slice(0, 10)))
     const multiDay = daysSet.size > 1
     const labels = baseList.map((p) => fmtShortAxisTime(p.ts, multiDay))
@@ -342,7 +358,7 @@ function renderTrajectoryCharts(): void {
     if (chartMetric.value === 'pose_speed') {
       series = [
         {
-          name: '行驶速度 (m/s)',
+          name: '速度 (m/s)',
           type: 'line',
           showSymbol: false,
           smooth: true,
@@ -373,10 +389,47 @@ function renderTrajectoryCharts(): void {
         { type: 'value', name: '速度 (m/s)', axisLabel: { color: '#64748b' }, splitLine: { lineStyle: { color: '#edf2f7' } } },
         { type: 'value', name: '坐标 (m)', axisLabel: { color: '#64748b' }, splitLine: { show: false } },
       ]
+    } else if (chartMetric.value === 'power_net') {
+      series = [
+        {
+          name: '电池电压 (V)',
+          type: 'line',
+          showSymbol: false,
+          smooth: true,
+          connectNulls: true,
+          data: spts.map((p) => p.voltage),
+          lineStyle: { color: '#059669', width: 2 },
+          areaStyle: { color: 'rgba(5,150,105,.10)' },
+        },
+        {
+          name: '信号强度 (%)',
+          type: 'line',
+          yAxisIndex: 1,
+          showSymbol: false,
+          smooth: true,
+          connectNulls: true,
+          data: spts.map((p) => p.signal_pct),
+          lineStyle: { color: '#146cff', width: 1.8 },
+        },
+        {
+          name: '电池温度 (°C)',
+          type: 'line',
+          yAxisIndex: 1,
+          showSymbol: false,
+          smooth: true,
+          connectNulls: true,
+          data: spts.map((p) => p.battery_temp),
+          lineStyle: { color: '#f59e0b', width: 1.5, type: 'dashed' },
+        },
+      ]
+      yAxes = [
+        { type: 'value', name: '电压 (V)', scale: true, axisLabel: { color: '#64748b' }, splitLine: { lineStyle: { color: '#edf2f7' } } },
+        { type: 'value', name: '信号% / 温度°C', min: 0, max: 100, axisLabel: { color: '#64748b' }, splitLine: { show: false } },
+      ]
     } else if (chartMetric.value === 'battery_latency') {
       series = [
         {
-          name: '电池电量 (%)',
+          name: '电量 (%)',
           type: 'line',
           showSymbol: false,
           smooth: true,
@@ -403,7 +456,7 @@ function renderTrajectoryCharts(): void {
     } else {
       series = [
         {
-          name: '烟雾浓度 (ppm)',
+          name: '烟雾读数',
           type: 'line',
           showSymbol: false,
           smooth: true,
@@ -413,7 +466,7 @@ function renderTrajectoryCharts(): void {
           areaStyle: { color: 'rgba(239,68,68,.10)' },
         },
         {
-          name: '顶部红外最高温 (°C)',
+          name: '顶红外最高温 (°C)',
           type: 'line',
           yAxisIndex: 1,
           showSymbol: false,
@@ -424,7 +477,7 @@ function renderTrajectoryCharts(): void {
         },
       ]
       yAxes = [
-        { type: 'value', name: '烟雾 (ppm)', axisLabel: { color: '#64748b' }, splitLine: { lineStyle: { color: '#edf2f7' } } },
+        { type: 'value', name: '烟雾', axisLabel: { color: '#64748b' }, splitLine: { lineStyle: { color: '#edf2f7' } } },
         { type: 'value', name: '温度 (°C)', axisLabel: { color: '#64748b' }, splitLine: { show: false } },
       ]
     }
@@ -439,7 +492,7 @@ function renderTrajectoryCharts(): void {
           textStyle: { color: '#1e293b', fontSize: 12 },
         },
         legend: { top: 4, left: 'center', textStyle: { color: '#475569', fontSize: 12 } },
-        grid: { left: 52, right: 54, top: 44, bottom: 52 },
+        grid: { left: 52, right: 56, top: 44, bottom: 52 },
         dataZoom: [{ type: 'inside' }, { type: 'slider', height: 18, bottom: 6 }],
         xAxis: {
           type: 'category',
@@ -475,10 +528,10 @@ function renderCommandChart(): void {
       xAxis: { type: 'value', name: '次数', axisLabel: { color: '#64748b' }, splitLine: { lineStyle: { color: '#edf2f7' } } },
       yAxis: { type: 'category', inverse: true, data: names, axisLabel: { color: '#334155', fontSize: 12 } },
       series: [
-        { name: '执行成功', type: 'bar', stack: 'total', data: items.map((i) => i.succeeded), itemStyle: { color: '#10b981' }, barMaxWidth: 20 },
-        { name: '失败/取消', type: 'bar', stack: 'total', data: items.map((i) => i.failed), itemStyle: { color: '#ef4444' }, barMaxWidth: 20 },
+        { name: '已接收/成功', type: 'bar', stack: 'total', data: items.map((i) => i.succeeded), itemStyle: { color: '#10b981' }, barMaxWidth: 20 },
+        { name: '拒绝/失败', type: 'bar', stack: 'total', data: items.map((i) => i.failed), itemStyle: { color: '#ef4444' }, barMaxWidth: 20 },
         {
-          name: '其他/进行中',
+          name: '其他',
           type: 'bar',
           stack: 'total',
           data: items.map((i) => Math.max(0, i.total - i.succeeded - i.failed)),
@@ -507,10 +560,11 @@ async function loadOverview(): Promise<void> {
     if (!selectedRobot.value && overview.value?.robot_vehicle_id) {
       selectedRobot.value = overview.value.robot_vehicle_id
     }
-    selectedBootId.value = ''
+    selectedSessionId.value = ''
     await nextTick()
     if (mainTab.value === 'trajectory') renderTrajectoryCharts()
     if (mainTab.value === 'commands') renderCommandChart()
+    if (mainTab.value === 'raw') await loadRawTable()
   } catch (reason) {
     loadError.value = errorMessage(reason)
   } finally {
@@ -524,8 +578,9 @@ async function loadRawTable(nextTab?: typeof rawTab.value): Promise<void> {
   try {
     const since = new Date(Date.now() - windowDays.value * 86400_000).toISOString()
     if (rawTab.value === 'telemetry') {
-      const list = overview.value?.series || []
-      rawRows.value = [...list].reverse()
+      rawRows.value = [...(overview.value?.series || [])].reverse()
+    } else if (rawTab.value === 'sensors') {
+      rawRows.value = [...(overview.value?.sensor_series || [])].reverse()
     } else if (rawTab.value === 'commands') {
       rawRows.value = (
         await api.get('/history/commands', {
@@ -544,17 +599,17 @@ async function loadRawTable(nextTab?: typeof rawTab.value): Promise<void> {
   }
 }
 
-function toggleSessionFilter(bootId: string): void {
-  selectedBootId.value = selectedBootId.value === bootId ? '' : bootId
-  if (selectedBootId.value) {
+function toggleSessionFilter(sessionId: string): void {
+  selectedSessionId.value = selectedSessionId.value === sessionId ? '' : sessionId
+  if (selectedSessionId.value) {
     mainTab.value = 'trajectory'
   }
 }
 
-function exportAnalyticsCsv(): void {
+function exportCsvReport(): void {
   if (!overview.value) return
   const lines = [
-    ['时间', '类型', '操作/动作名称', '原始编码', '人员/来源', '目标车辆', '状态', '回执耗时(ms)', '说明'].join(','),
+    ['时间', '类型', '名称', '编码', '人员/来源', '车辆', '状态', '回执耗时(ms)', '说明'].join(','),
   ]
   for (const item of overview.value.timeline) {
     const p = fmtTimelineTitle(item)
@@ -575,14 +630,14 @@ function exportAnalyticsCsv(): void {
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
-  a.download = `firebot-data-governance-${selectedRobot.value || 'all'}-${windowDays.value}d.csv`
+  a.download = `firebot-analytics-${selectedRobot.value || 'all'}-${windowDays.value}d.csv`
   document.body.appendChild(a)
   a.click()
   a.remove()
   URL.revokeObjectURL(url)
 }
 
-watch([mainTab, chartMetric, selectedBootId], async () => {
+watch([mainTab, chartMetric, selectedSessionId], async () => {
   await nextTick()
   if (mainTab.value === 'trajectory') {
     trajChart?.dispose()
@@ -615,9 +670,8 @@ onUnmounted(() => {
 
 <template>
   <PageHeader
-    eyebrow="数据治理 · 作业会话切片 · 因果证据账本"
-    title="回传数据梳理与运行分析"
-    description="将车端回传的位姿、传感器、控制指令、任务与人工操作按「作业会话 + 因果证据链」自动梳理，全中文呈现车辆运行质量与故障溯源。"
+    title="数据分析"
+    description="查看车辆行驶轨迹、电池与信号状态、控制指令回执及操作记录。"
   >
     <div class="header-toolbar">
       <select v-model="selectedRobot" class="toolbar-select" aria-label="选择车辆" @change="loadOverview">
@@ -641,97 +695,98 @@ onUnmounted(() => {
         </button>
       </div>
       <button type="button" class="secondary-button compact" :disabled="loading" @click="loadOverview">
-        {{ loading ? '分析中…' : '刷新分析' }}
+        {{ loading ? '加载中…' : '刷新' }}
       </button>
       <button
         v-if="overview"
         type="button"
         class="secondary-button compact"
         data-testid="analytics-export-csv"
-        @click="exportAnalyticsCsv"
+        @click="exportCsvReport"
       >
-        导出中文报告
+        导出 CSV
       </button>
     </div>
   </PageHeader>
 
   <p v-if="loadError" class="inline-notice" data-theme="error">{{ loadError }}</p>
 
-  <!-- 6 张全中文核心指标卡 -->
+  <!-- 核心指标卡 -->
   <section v-if="overview" class="analytics-kpi-grid" data-testid="analytics-kpi-grid">
     <div class="kpi-card">
-      <span>累计有效里程</span>
+      <span>行驶里程</span>
       <strong class="accent">{{ overview.summary.total_distance_m.toFixed(1) }} m</strong>
-      <small>最高速度 {{ overview.summary.max_speed_mps.toFixed(2) }} m/s · 共 {{ overview.summary.session_count }} 次开机作业</small>
+      <small>最高速度 {{ overview.summary.max_speed_mps.toFixed(2) }} m/s · {{ overview.summary.session_count }} 段运行</small>
     </div>
     <div class="kpi-card">
       <span>定位有效率</span>
       <strong :class="overview.summary.localization_ok_pct >= 80 ? 'ok' : 'warn'">
         {{ overview.summary.localization_ok_pct.toFixed(1) }}%
       </strong>
-      <small>已采集位姿样本 {{ overview.summary.telemetry_count }} 帧</small>
+      <small>位姿 {{ overview.summary.telemetry_count }} 帧</small>
     </div>
     <div class="kpi-card">
-      <span>指令响应成功率</span>
+      <span>指令成功率</span>
       <strong :class="overview.summary.command_success_pct >= 80 ? 'ok' : 'warn'">
-        {{ overview.summary.command_total ? `${overview.summary.command_success_pct.toFixed(1)}%` : '暂无指令' }}
+        {{ overview.summary.command_total ? `${overview.summary.command_success_pct.toFixed(1)}%` : '—' }}
       </strong>
       <small>
-        成功 {{ overview.summary.command_succeeded }} / 共 {{ overview.summary.command_total }} 条
-        {{ overview.summary.command_avg_ack_ms !== null ? `· 平均回执 ${overview.summary.command_avg_ack_ms} ms` : '' }}
+        接收 {{ overview.summary.command_succeeded }} / 共 {{ overview.summary.command_total }} 条
+        {{ overview.summary.command_avg_ack_ms !== null ? `· 回执 ${overview.summary.command_avg_ack_ms} ms` : '' }}
       </small>
     </div>
     <div class="kpi-card">
-      <span>任务完成率</span>
-      <strong class="accent">
-        {{ overview.summary.task_total ? `${overview.summary.task_success_pct.toFixed(1)}%` : '暂无任务' }}
-      </strong>
-      <small>完成 {{ overview.summary.task_succeeded }} / 异常取消 {{ overview.summary.task_failed }} / 总 {{ overview.summary.task_total }}</small>
-    </div>
-    <div class="kpi-card">
-      <span>环境传感器极值</span>
-      <strong>
-        {{ overview.summary.max_smoke !== null ? `${overview.summary.max_smoke} ppm` : '未上报' }}
+      <span>电池与网络</span>
+      <strong class="ok">
+        {{ overview.summary.latest_battery !== null ? `${overview.summary.latest_battery}%` : '—' }}
+        <em v-if="overview.summary.latest_voltage !== null" class="kpi-sub-val">{{ overview.summary.latest_voltage }}V</em>
       </strong>
       <small>
-        顶红外最高 {{ overview.summary.max_top_ir !== null ? `${overview.summary.max_top_ir} °C` : '未上报' }} · 告警
-        {{ overview.summary.alarm_count }} 次
+        {{ overview.summary.cellular_rat || '5G' }}
+        {{ overview.summary.latest_signal_pct !== null ? `${overview.summary.latest_signal_pct}%` : '—' }}
+        <template v-if="overview.summary.latest_battery_temp !== null">
+          · 电池 {{ overview.summary.latest_battery_temp }}°C
+        </template>
       </small>
     </div>
     <div class="kpi-card">
-      <span>人工操作与风险</span>
+      <span>底盘与环境</span>
+      <strong>{{ overview.summary.latest_chassis_mode || '—' }}</strong>
+      <small>
+        遇障 {{ overview.summary.obstacle_stop_events }} 次 · 舵轮故障 {{ overview.summary.wheel_fault_events }}
+        · 烟雾峰值 {{ overview.summary.max_smoke !== null ? overview.summary.max_smoke : '—' }}
+      </small>
+    </div>
+    <div class="kpi-card">
+      <span>操作与告警</span>
       <strong>{{ overview.summary.operation_count }} 次</strong>
       <small>
-        其中高危/危险 {{ overview.summary.dangerous_operation_count }} 次 · 电量
-        {{ overview.summary.latest_battery !== null ? `${overview.summary.latest_battery}%` : '未上报' }}
+        高危 {{ overview.summary.dangerous_operation_count }} 次 · 告警 {{ overview.summary.alarm_count }} 次
       </small>
     </div>
   </section>
 
-  <!-- 4 大分析页签 -->
+  <!-- 4 个功能页签 -->
   <nav class="tabs" role="tablist">
-    <button type="button" role="tab" :class="{ active: mainTab === 'governance' }" @click="mainTab = 'governance'">
-      数据回传梳理与因果时间线
+    <button type="button" role="tab" :class="{ active: mainTab === 'overview' }" @click="mainTab = 'overview'">
+      运行概览
     </button>
     <button type="button" role="tab" :class="{ active: mainTab === 'trajectory' }" @click="mainTab = 'trajectory'">
-      轨迹与多维时序曲线
+      轨迹与曲线
     </button>
     <button type="button" role="tab" :class="{ active: mainTab === 'commands' }" @click="mainTab = 'commands'">
-      指令与任务效能分析
+      指令统计
     </button>
     <button type="button" role="tab" :class="{ active: mainTab === 'raw' }" @click="mainTab = 'raw'">
-      全中文明细回放
+      明细数据
     </button>
   </nav>
 
-  <!-- 页签 1：数据回传梳理 + 作业会话切片 + 因果证据时间线 -->
-  <section v-if="overview && mainTab === 'governance'" class="governance-layout" data-testid="analytics-governance">
+  <!-- 页签 1：运行概览 -->
+  <section v-if="overview && mainTab === 'overview'" class="governance-layout" data-testid="analytics-governance">
     <div class="panel block-panel">
       <header class="block-head">
-        <div>
-          <h3>车端六大回传通道健康账本</h3>
-          <p>按数据类型自动归类校验完整性、延迟与最新回传时间，一眼判断「哪些数据正常、哪些缺失」。</p>
-        </div>
+        <h3>数据采集通道</h3>
       </header>
       <div class="channel-grid">
         <article v-for="ch in overview.channels" :key="ch.key" class="channel-card" :data-status="ch.status">
@@ -740,9 +795,9 @@ onUnmounted(() => {
             <StateChip :value="ch.status" />
           </div>
           <div class="channel-metrics">
-            <span><b>{{ ch.count }}</b> 条记录</span>
-            <span v-if="ch.avg_latency_ms !== null">平均延迟 <b>{{ ch.avg_latency_ms }} ms</b></span>
-            <span>有效率 <b>{{ ch.completeness_pct }}%</b></span>
+            <span><b>{{ ch.count }}</b> 条</span>
+            <span v-if="ch.avg_latency_ms !== null">延迟 <b>{{ ch.avg_latency_ms }} ms</b></span>
+            <span>有效 <b>{{ ch.completeness_pct }}%</b></span>
           </div>
           <p class="channel-summary">{{ ch.summary }}</p>
           <footer class="channel-foot">
@@ -754,47 +809,46 @@ onUnmounted(() => {
     </div>
 
     <div class="governance-split">
-      <!-- 左侧：作业会话切片 -->
+      <!-- 左侧：运行分段 -->
       <div class="panel block-panel">
         <header class="block-head">
           <div>
-            <h3>作业会话切片（按开机批次自动归档）</h3>
-            <p>借鉴刻行时空会话切片模式：点击任意一次开机作业，可一键跳转查看该次出车的独立轨迹与曲线。</p>
+            <h3>运行分段</h3>
+            <p>按开机批次与停机间隔自动切分，点击查看对应轨迹。</p>
           </div>
         </header>
-        <div v-if="!overview.sessions.length" class="empty-tip">当前时间范围内暂无车端遥测作业会话</div>
+        <div v-if="!overview.sessions.length" class="empty-tip">当前时段无运行记录</div>
         <div v-else class="session-list">
           <button
             v-for="s in overview.sessions"
-            :key="s.boot_id"
+            :key="s.session_id || s.boot_id"
             type="button"
             class="session-row"
-            :class="{ active: selectedBootId === s.boot_id }"
-            @click="toggleSessionFilter(s.boot_id)"
+            :class="{ active: selectedSessionId === (s.session_id || s.boot_id) }"
+            @click="toggleSessionFilter(s.session_id || s.boot_id)"
           >
             <div class="session-head">
               <strong>{{ fmtDateTime(s.start_at) }}</strong>
               <span class="session-dur">{{ fmtDuration(s.duration_sec) }}</span>
-              <code class="mini-code">批次 {{ s.boot_id.slice(0, 8) }}</code>
+              <code class="mini-code">{{ s.session_id || s.boot_id.slice(0, 8) }}</code>
             </div>
             <div class="session-meta">
               <span>里程 <b>{{ s.distance_m }} m</b></span>
-              <span>定位有效 <b>{{ s.localization_ok_pct }}%</b></span>
-              <span>样本 {{ s.sample_count }} 帧</span>
+              <span>定位 <b>{{ s.localization_ok_pct }}%</b></span>
+              <span v-if="s.min_battery !== null && s.max_battery !== null">
+                电量 <b>{{ s.max_battery }}% → {{ s.min_battery }}%</b>
+              </span>
+              <span>{{ s.sample_count }} 帧</span>
               <span>指令 {{ s.command_count }} 条</span>
-              <span>地图 {{ s.map_version }}</span>
             </div>
           </button>
         </div>
       </div>
 
-      <!-- 右侧：人-指令-任务-告警统一因果证据时间线 -->
+      <!-- 右侧：事件时间线 -->
       <div class="panel block-panel">
         <header class="block-head">
-          <div>
-            <h3>人 · 指令 · 任务 · 告警 统一因果时间线</h3>
-            <p>先看中文动作名称，原始英文编码缩小放旁边；点击「查看证据」可核查完整结构化字段与原始报文。</p>
-          </div>
+          <h3>事件时间线</h3>
           <div class="mini-filter-pills">
             <button
               v-for="ft in [
@@ -814,7 +868,7 @@ onUnmounted(() => {
             </button>
           </div>
         </header>
-        <div v-if="!filteredTimeline.length" class="empty-tip">当前筛选条件下暂无事件记录</div>
+        <div v-if="!filteredTimeline.length" class="empty-tip">当前筛选条件下无记录</div>
         <div v-else class="timeline-list">
           <article v-for="(item, idx) in filteredTimeline" :key="`${item.occurred_at}-${idx}`" class="timeline-row">
             <div class="tl-left">
@@ -832,42 +886,36 @@ onUnmounted(() => {
                 <StateChip :value="item.status" />
               </div>
               <div class="tl-sub">
-                <span>操作/来源：{{ item.actor }}</span>
-                <span v-if="item.vehicle_id">车辆：{{ item.vehicle_id }}</span>
-                <span v-if="item.latency_ms !== null">回执耗时：{{ item.latency_ms }} ms</span>
-                <span v-if="item.reason" class="tl-reason">说明：{{ fmtReason(item.reason) }}</span>
+                <span>{{ item.actor }}</span>
+                <span v-if="item.vehicle_id">{{ item.vehicle_id }}</span>
+                <span v-if="item.latency_ms !== null">回执 {{ item.latency_ms }} ms</span>
+                <span v-if="item.reason" class="tl-reason">{{ fmtReason(item.reason) }}</span>
               </div>
             </div>
-            <button type="button" class="evidence-btn" @click="evidenceDrawer = item">查看证据</button>
+            <button type="button" class="evidence-btn" @click="detailDrawer = item">详情</button>
           </article>
         </div>
       </div>
     </div>
   </section>
 
-  <!-- 页签 2：2D 真实轨迹 + 多维时序曲线 -->
+  <!-- 页签 2：轨迹与曲线 -->
   <section v-if="overview && mainTab === 'trajectory'" class="trajectory-layout" data-testid="analytics-trajectory">
-    <div v-if="selectedBootId" class="session-banner">
-      <span>当前已聚焦作业批次：<code>{{ selectedBootId }}</code>（仅显示该次开机行驶数据）</span>
-      <button type="button" class="secondary-button compact" @click="selectedBootId = ''">查看全部时间段</button>
+    <div v-if="selectedSessionId" class="session-banner">
+      <span>当前运行段：<code>{{ selectedSessionId }}</code></span>
+      <button type="button" class="secondary-button compact" @click="selectedSessionId = ''">显示全部</button>
     </div>
     <div class="chart-two-col">
       <div class="panel block-panel">
         <header class="block-head">
-          <div>
-            <h3>二维行驶轨迹分布（X-Y 平面）</h3>
-            <p>直观还原车辆实际走过的园区路径（绿点为起点，红点为最新位置）。</p>
-          </div>
+          <h3>二维轨迹（X-Y）</h3>
         </header>
         <div ref="trajChartEl" class="chart-box"></div>
       </div>
 
       <div class="panel block-panel">
         <header class="block-head">
-          <div>
-            <h3>时序指标趋势分析</h3>
-            <p>严格按接收时间升序排列，支持鼠标滚轮与底部滑块缩放排查。</p>
-          </div>
+          <h3>时序曲线</h3>
           <div class="mini-filter-pills">
             <button
               type="button"
@@ -880,10 +928,18 @@ onUnmounted(() => {
             <button
               type="button"
               class="mini-pill"
+              :class="{ active: chartMetric === 'power_net' }"
+              @click="chartMetric = 'power_net'"
+            >
+              电压与 5G
+            </button>
+            <button
+              type="button"
+              class="mini-pill"
               :class="{ active: chartMetric === 'battery_latency' }"
               @click="chartMetric = 'battery_latency'"
             >
-              电量与链路延迟
+              电量与延迟
             </button>
             <button
               type="button"
@@ -891,7 +947,7 @@ onUnmounted(() => {
               :class="{ active: chartMetric === 'sensors' }"
               @click="chartMetric = 'sensors'"
             >
-              烟雾与红外温度
+              烟雾与温度
             </button>
           </div>
         </header>
@@ -900,25 +956,22 @@ onUnmounted(() => {
     </div>
   </section>
 
-  <!-- 页签 3：指令与任务效能分析 -->
+  <!-- 页签 3：指令统计 -->
   <section v-if="overview && mainTab === 'commands'" class="commands-layout" data-testid="analytics-commands">
     <div class="panel block-panel">
       <header class="block-head">
-        <div>
-          <h3>各类控制指令执行效能统计</h3>
-          <p>按中文指令归类展示执行成功、失败与平均回执延迟，快速定位高频异常指令。</p>
-        </div>
+        <h3>指令执行分布</h3>
       </header>
-      <div v-if="!overview.command_breakdown.length" class="empty-tip">当前时间范围内暂无下发指令统计</div>
+      <div v-if="!overview.command_breakdown.length" class="empty-tip">当前时段无指令记录</div>
       <div v-else class="cmd-analysis-split">
         <div ref="cmdChartEl" class="chart-box compact-chart"></div>
         <table class="summary-table">
           <thead>
             <tr>
-              <th>控制指令</th>
-              <th>总次数</th>
-              <th>成功</th>
-              <th>失败/取消</th>
+              <th>指令</th>
+              <th>总数</th>
+              <th>接收/成功</th>
+              <th>拒绝/失败</th>
               <th>成功率</th>
               <th>平均回执</th>
             </tr>
@@ -942,19 +995,19 @@ onUnmounted(() => {
 
     <div class="panel data-panel">
       <header class="block-head pad-head">
-        <h3>近期控制指令与车端回执台账</h3>
+        <h3>指令回执记录</h3>
       </header>
       <DataTable
         :rows="rawRows"
         :loading="rawLoading"
-        empty="当前时间窗内无控制指令记录"
+        empty="当前时段无控制指令"
         :columns="[
           { key: 'issued_at', label: '下发时间' },
           { key: 'cmd', label: '控制指令' },
-          { key: 'issued_by_name', label: '下发人员' },
-          { key: 'lifecycle_status', label: '指令状态' },
+          { key: 'issued_by_name', label: '操作人' },
+          { key: 'lifecycle_status', label: '状态' },
           { key: 'ack_status', label: '车端回执' },
-          { key: 'ack_latency_ms', label: '回执耗时' },
+          { key: 'ack_latency_ms', label: '耗时' },
           { key: 'ack_reason', label: '说明' },
         ]"
       >
@@ -976,52 +1029,64 @@ onUnmounted(() => {
     </div>
   </section>
 
-  <!-- 页签 4：全中文明细回放 -->
+  <!-- 页签 4：明细数据 -->
   <section v-if="overview && mainTab === 'raw'" class="panel data-panel" data-testid="analytics-raw">
     <div class="tabs sub-tabs">
       <button type="button" :class="{ active: rawTab === 'telemetry' }" @click="loadRawTable('telemetry')">
-        位姿与遥测明细
+        位姿遥测
+      </button>
+      <button type="button" :class="{ active: rawTab === 'sensors' }" @click="loadRawTable('sensors')">
+        传感与底盘
       </button>
       <button type="button" :class="{ active: rawTab === 'commands' }" @click="loadRawTable('commands')">
-        指令下发与回执
+        控制指令
       </button>
       <button type="button" :class="{ active: rawTab === 'tasks' }" @click="loadRawTable('tasks')">
-        任务执行记录
+        任务记录
       </button>
     </div>
     <DataTable
       :rows="rawRows"
       :loading="rawLoading"
-      empty="当前时间范围内暂无明细数据"
+      empty="当前时段无明细数据"
       :columns="
         rawTab === 'telemetry'
           ? [
-              { key: 'ts', label: '服务端接收时间' },
-              { key: 'x', label: 'X 坐标 (m)' },
-              { key: 'y', label: 'Y 坐标 (m)' },
-              { key: 'theta_deg', label: '车头航向 (°)' },
-              { key: 'speed', label: '线速度 (m/s)' },
-              { key: 'battery', label: '电池电量' },
-              { key: 'localization_status', label: '定位质量' },
-              { key: 'latency_ms', label: '回传延迟' },
+              { key: 'ts', label: '接收时间' },
+              { key: 'x', label: 'X (m)' },
+              { key: 'y', label: 'Y (m)' },
+              { key: 'theta_deg', label: '航向 (°)' },
+              { key: 'speed', label: '速度 (m/s)' },
+              { key: 'battery', label: '电量' },
+              { key: 'localization_status', label: '定位' },
+              { key: 'latency_ms', label: '延迟' },
             ]
-          : rawTab === 'commands'
+          : rawTab === 'sensors'
             ? [
-                { key: 'issued_at', label: '下发时间' },
-                { key: 'cmd', label: '控制指令' },
-                { key: 'issued_by_name', label: '下发人员' },
-                { key: 'lifecycle_status', label: '指令状态' },
-                { key: 'ack_status', label: '车端回执' },
-                { key: 'ack_reason', label: '原因说明' },
+                { key: 'ts', label: '接收时间' },
+                { key: 'voltage', label: '电压 (V)' },
+                { key: 'signal_pct', label: '信号' },
+                { key: 'battery_temp', label: '电池温度' },
+                { key: 'smoke', label: '烟雾' },
+                { key: 'top_ir_max', label: '红外最高温' },
               ]
-            : [
-                { key: 'created_at', label: '创建时间' },
-                { key: 'task_code', label: '任务编号' },
-                { key: 'type', label: '任务类型' },
-                { key: 'status', label: '当前状态' },
-                { key: 'progress', label: '执行进度' },
-                { key: 'created_by_name', label: '创建人' },
-              ]
+            : rawTab === 'commands'
+              ? [
+                  { key: 'issued_at', label: '下发时间' },
+                  { key: 'cmd', label: '控制指令' },
+                  { key: 'issued_by_name', label: '操作人' },
+                  { key: 'lifecycle_status', label: '状态' },
+                  { key: 'ack_status', label: '车端回执' },
+                  { key: 'ack_reason', label: '说明' },
+                ]
+              : [
+                  { key: 'created_at', label: '创建时间' },
+                  { key: 'task_code', label: '任务编号' },
+                  { key: 'type', label: '类型' },
+                  { key: 'status', label: '状态' },
+                  { key: 'progress', label: '进度' },
+                  { key: 'created_by_name', label: '创建人' },
+                ]
       "
     >
       <template #ts="{ value }">{{ fmtDateTime(String(value || '')) }}</template>
@@ -1029,7 +1094,12 @@ onUnmounted(() => {
       <template #created_at="{ value }">{{ fmtDateTime(String(value || '')) }}</template>
       <template #theta_deg="{ value }">{{ value !== null && value !== undefined ? `${value}°` : '—' }}</template>
       <template #speed="{ value }">{{ value !== null && value !== undefined ? `${Number(value).toFixed(2)}` : '0.00' }}</template>
-      <template #battery="{ value }">{{ value !== null && value !== undefined ? `${value}%` : '未上报' }}</template>
+      <template #battery="{ value }">{{ value !== null && value !== undefined ? `${value}%` : '—' }}</template>
+      <template #voltage="{ value }">{{ value !== null && value !== undefined ? `${value} V` : '—' }}</template>
+      <template #signal_pct="{ value }">{{ value !== null && value !== undefined ? `${value}%` : '—' }}</template>
+      <template #battery_temp="{ value }">{{ value !== null && value !== undefined ? `${value}°C` : '—' }}</template>
+      <template #smoke="{ value }">{{ value !== null && value !== undefined ? value : '—' }}</template>
+      <template #top_ir_max="{ value }">{{ value !== null && value !== undefined ? `${value}°C` : '—' }}</template>
       <template #localization_status="{ value }">{{ localizationLabel(String(value || '')) }}</template>
       <template #latency_ms="{ value }">{{ value !== null && value !== undefined ? `${value} ms` : '—' }}</template>
       <template #cmd="{ value }">
@@ -1050,30 +1120,30 @@ onUnmounted(() => {
     </DataTable>
   </section>
 
-  <!-- 因果证据详情抽屉 -->
-  <div v-if="evidenceDrawer" class="drawer-shade" @click.self="evidenceDrawer = null">
+  <!-- 记录详情抽屉 -->
+  <div v-if="detailDrawer" class="drawer-shade" @click.self="detailDrawer = null">
     <div class="drawer-card" data-testid="analytics-evidence-drawer">
-      <button type="button" class="modal-close" aria-label="关闭" @click="evidenceDrawer = null">×</button>
-      <h2>事件证据详情</h2>
+      <button type="button" class="modal-close" aria-label="关闭" @click="detailDrawer = null">×</button>
+      <h2>记录详情</h2>
       <div class="evidence-headline">
-        <span class="kind-badge" :data-kind="evidenceDrawer.kind">{{ KIND_LABELS[evidenceDrawer.kind] }}</span>
-        <strong>{{ fmtTimelineTitle(evidenceDrawer).title }}</strong>
-        <code class="mini-code">{{ fmtTimelineTitle(evidenceDrawer).code }}</code>
+        <span class="kind-badge" :data-kind="detailDrawer.kind">{{ KIND_LABELS[detailDrawer.kind] }}</span>
+        <strong>{{ fmtTimelineTitle(detailDrawer).title }}</strong>
+        <code class="mini-code">{{ fmtTimelineTitle(detailDrawer).code }}</code>
       </div>
       <dl class="detail-grid">
         <dt>发生时间</dt>
-        <dd>{{ fmtDateTime(evidenceDrawer.occurred_at) }}</dd>
-        <dt>操作人员 / 来源</dt>
-        <dd>{{ evidenceDrawer.actor || '—' }}</dd>
+        <dd>{{ fmtDateTime(detailDrawer.occurred_at) }}</dd>
+        <dt>操作人 / 来源</dt>
+        <dd>{{ detailDrawer.actor || '—' }}</dd>
         <dt>目标车辆</dt>
-        <dd>{{ evidenceDrawer.vehicle_id || '—' }}</dd>
-        <dt>执行状态</dt>
-        <dd>{{ stateChipLabel(evidenceDrawer.status) }}</dd>
-        <dt v-if="evidenceDrawer.latency_ms !== null">回执耗时</dt>
-        <dd v-if="evidenceDrawer.latency_ms !== null">{{ evidenceDrawer.latency_ms }} ms</dd>
-        <dt v-if="evidenceDrawer.reason">原因说明</dt>
-        <dd v-if="evidenceDrawer.reason">{{ fmtReason(evidenceDrawer.reason) }}</dd>
-        <template v-for="(val, key) in evidenceDrawer.evidence" :key="key">
+        <dd>{{ detailDrawer.vehicle_id || '—' }}</dd>
+        <dt>状态</dt>
+        <dd>{{ stateChipLabel(detailDrawer.status) }}</dd>
+        <dt v-if="detailDrawer.latency_ms !== null">回执耗时</dt>
+        <dd v-if="detailDrawer.latency_ms !== null">{{ detailDrawer.latency_ms }} ms</dd>
+        <dt v-if="detailDrawer.reason">说明</dt>
+        <dd v-if="detailDrawer.reason">{{ fmtReason(detailDrawer.reason) }}</dd>
+        <template v-for="(val, key) in detailDrawer.evidence" :key="key">
           <dt>{{ detailFieldLabel(String(key)) }}</dt>
           <dd :class="{ 'evidence-json': typeof val === 'object' && val !== null }">
             {{ val === null || val === undefined || val === '' ? '—' : typeof val === 'object' ? JSON.stringify(val, null, 2) : val }}
@@ -1141,10 +1211,19 @@ onUnmounted(() => {
   color: #5f6f89;
 }
 .kpi-card strong {
-  font-size: 21px;
+  font-size: 20px;
   font-weight: 700;
   color: #1f3254;
   font-variant-numeric: tabular-nums;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.kpi-sub-val {
+  font-style: normal;
+  font-size: 13px;
+  font-weight: 600;
+  color: #475569;
 }
 .kpi-card strong.accent {
   color: #146cff;
@@ -1171,7 +1250,7 @@ onUnmounted(() => {
 }
 .block-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
@@ -1331,7 +1410,7 @@ onUnmounted(() => {
 }
 .timeline-row {
   display: grid;
-  grid-template-columns: 152px 1fr auto;
+  grid-template-columns: 150px 1fr auto;
   gap: 10px;
   align-items: center;
   border: 1px solid #e2e8f0;

@@ -4,14 +4,14 @@
 
 /* --- wider than 1600: single-row topbar (default) --- */
 
-/* <1600px: two-tier topbar (primary row + telemetry row) */
-@media (max-width: 1599px) {
+/* <1760px: two-tier topbar (primary row + telemetry row) */
+@media (max-width: 1760px) {
   :root {
-    --yd-topbar-height: 92px;
+    --yd-topbar-height: 86px;
   }
   .status-area {
     display: grid;
-    grid-template-rows: 40px 28px;
+    grid-template-rows: 36px 26px;
     row-gap: 2px;
     align-content: center;
   }
@@ -19,12 +19,12 @@
     min-width: 0;
   }
   .status-telemetry-row .status-cell {
-    height: 26px;
-    padding: 0 14px;
+    height: 24px;
+    padding: 0 10px;
     font-size: 12px;
   }
   .status-cell {
-    padding: 0 16px;
+    padding: 0 11px;
   }
 }
 

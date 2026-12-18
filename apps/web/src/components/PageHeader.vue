@@ -1,13 +1,13 @@
 <script setup lang="ts">
-defineProps<{ eyebrow: string; title: string; description: string }>()
+defineProps<{ eyebrow?: string; title: string; description?: string }>()
 </script>
 
 <template>
   <div class="page-title-row">
     <div>
-      <span class="eyebrow">{{ eyebrow }}</span>
+      <span v-if="eyebrow" class="eyebrow">{{ eyebrow }}</span>
       <h1>{{ title }}</h1>
-      <p>{{ description }}</p>
+      <p v-if="description">{{ description }}</p>
     </div>
     <div><slot /></div>
   </div>

@@ -207,8 +207,9 @@
   border-bottom: 1px solid var(--yd-border);
   display: flex;
   align-items: center;
-  padding: 0 24px;
-  gap: 24px;
+  padding: 0 18px;
+  gap: 14px;
+  overflow: hidden;
 }
 .status-area {
   flex: 1 1 auto;
@@ -216,27 +217,34 @@
   display: flex;
   align-items: center;
   gap: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.status-area::-webkit-scrollbar {
+  display: none;
 }
 .status-primary,
 .status-telemetry-row {
   display: flex;
   align-items: center;
   gap: 0;
+  flex: 0 0 auto;
 }
 .status-telemetry-row .status-cell {
-  padding: 0 14px;
+  padding: 0 10px;
 }
 .status-telemetry-row .status-cell span {
   color: var(--yd-text-3);
 }
 .status-cell {
   height: 34px;
-  padding: 0 20px;
+  padding: 0 12px;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   border-right: 1px solid var(--yd-border-soft);
-  font-size: 13px;
+  font-size: 12.5px;
   color: var(--yd-text-2);
   white-space: nowrap;
 }
@@ -297,7 +305,7 @@
 .user-side {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 10px;
   font-size: 13px;
   color: var(--yd-text-2);
   flex: 0 0 auto;
