@@ -34,6 +34,7 @@ from app.core.dependencies import (
 )
 from app.core.errors import PlatformError
 from app.db.models import (
+    Enterprise,
     Permission,
     RefreshSession,
     Robot,
@@ -46,7 +47,15 @@ from app.db.models import (
     user_roles,
 )
 
-ROLE_CODES = ("super_admin", "administrator", "dispatcher", "operator", "viewer", "auditor")
+ROLE_CODES = (
+    "super_admin",
+    "administrator",
+    "enterprise_admin",
+    "dispatcher",
+    "operator",
+    "viewer",
+    "auditor",
+)
 RECOVERY_PERMISSIONS = frozenset({"user.manage", "role.manage", "permission.assign", "scope.manage"})
 VALID_OVERRIDE_EFFECTS = frozenset({"ALLOW", "DENY"})
 VALID_SCOPE_MODES = frozenset({"ASSIGNED", "GLOBAL"})
@@ -156,10 +165,48 @@ def assert_actor_can_manage_target_state(
     target_scope_mode: str,
     target_site_ids: set[str],
     target_robot_ids: set[str],
+    target_enterprise_id: str | None = None,
     label: str = "目标账号",
 ) -> None:
     """Verify actor has authority over a target state (checked for BOTH old and proposed states)."""
     actor_is_global_super = "super_admin" in actor_roles and actor_ctx.scope_mode == "GLOBAL"
+    actor_ent_id = getattr(actor_ctx, "enterprise_id", None)
+
+    # Enterprise-level isolation: an enterprise admin can ONLY manage users inside their own enterprise
+    # and can NEVER grant platform roles (super_admin/administrator) or out-of-enterprise robots.
+    if actor_ent_id:
+        if target_enterprise_id != actor_ent_id:
+            raise PlatformError(
+                "ENTERPRISE_SCOPE_FORBIDDEN",
+                f"企业管理员仅可管理本企业账号，无权操作{label}",
+                status_code=403,
+            )
+        if target_roles & {"super_admin", "administrator"}:
+            raise PlatformError(
+                "ROLE_GRANT_FORBIDDEN",
+                "企业管理员无权管理平台级管理员角色",
+                status_code=403,
+            )
+        if target_scope_mode == "GLOBAL":
+            raise PlatformError(
+                "SCOPE_ESCALATION_FORBIDDEN",
+                "企业账号不允许设置为 GLOBAL 全局范围",
+                status_code=403,
+            )
+        ent_robots = getattr(actor_ctx, "enterprise_robot_ids", set())
+        if not (target_robot_ids <= ent_robots):
+            raise PlatformError(
+                "TARGET_SCOPE_OUT_OF_BOUNDS",
+                f"{label}的车辆范围超出本企业已分配车辆",
+                status_code=403,
+            )
+        if not (target_perms <= actor_ctx.permissions):
+            raise PlatformError(
+                "PERMISSION_CEILING_EXCEEDED",
+                f"{label}的有效权限超出操作者授权上限",
+                status_code=403,
+            )
+        return
 
     if "super_admin" in target_roles and not actor_is_global_super:
         raise PlatformError(
@@ -203,13 +250,17 @@ def assert_can_manage_existing_user(db: Session, auth: AuthContext, target: User
         target_scope_mode=target_scope_mode,
         target_site_ids=target_sites,
         target_robot_ids=target_robots,
+        target_enterprise_id=getattr(target, "enterprise_id", None),
         label="目标账号当前授权",
     )
     return actor_ctx
 
 
 def is_user_visible_to_admin(db: Session, actor_ctx: AuthContext, target: User) -> bool:
-    """Filter GET /admin/users so scoped admins never see GLOBAL or out-of-scope users."""
+    """Filter GET /admin/users so scoped/enterprise admins never see out-of-scope users."""
+    actor_ent_id = getattr(actor_ctx, "enterprise_id", None)
+    if actor_ent_id:
+        return getattr(target, "enterprise_id", None) == actor_ent_id
     if actor_ctx.scope_mode == "GLOBAL":
         return True
     target_scope_mode, target_sites, target_robots = load_user_scopes(db, target)
@@ -223,10 +274,16 @@ def user_authorization_view(db: Session, user: User) -> dict[str, Any]:
     overrides_map = load_permission_overrides(db, user.id)
     effective_perms = sorted(load_permissions(db, user.id))
     scope_mode, site_ids, robot_ids = load_user_scopes(db, user)
+    ent_id = getattr(user, "enterprise_id", None)
+    ent = db.get(Enterprise, ent_id) if ent_id else None
     return {
         "id": user.id,
         "username": user.username,
+        "email": getattr(user, "email", None),
         "display_name": user.display_name,
+        "enterprise_id": ent.id if ent else None,
+        "enterprise_code": ent.code if ent else None,
+        "enterprise_name": ent.name if ent else None,
         "employee_code": user.employee_code,
         "department_label": user.department_label,
         "contact": user.contact,
@@ -406,9 +463,26 @@ def apply_user_authorization(
             status_code=403,
         )
 
-    # Direct cross-site vehicle scope (robot whose site is not in wanted_sites) requires GLOBAL super_admin
+    # Direct cross-site vehicle scope requires GLOBAL super_admin, EXCEPT enterprise admins
+    # delegating vehicles that already belong to their own enterprise.
     actor_is_global_super = "super_admin" in actor_roles and actor_ctx.scope_mode == "GLOBAL"
-    if scope_changed and wanted_robots and not actor_is_global_super:
+    actor_ent_id = getattr(actor_ctx, "enterprise_id", None)
+    target_ent_id = getattr(target, "enterprise_id", None)
+    if target_ent_id:
+        # Enterprise accounts are always ASSIGNED by robot_ids (never site-wide or GLOBAL).
+        if scope_mode == "GLOBAL":
+            raise PlatformError("SCOPE_ESCALATION_FORBIDDEN", "企业账号不能设置为 GLOBAL 范围", status_code=403)
+        wanted_sites = set()
+        from app.core.dependencies import load_enterprise_robot_ids
+
+        target_ent_robots = load_enterprise_robot_ids(db, target_ent_id)
+        if not (wanted_robots <= target_ent_robots):
+            raise PlatformError(
+                "TARGET_SCOPE_OUT_OF_BOUNDS",
+                "所选车辆超出目标账号所属企业已分配的车辆范围",
+                status_code=403,
+            )
+    elif scope_changed and wanted_robots and not actor_is_global_super:
         robot_sites = _robot_site_map(db, wanted_robots)
         for rid in wanted_robots:
             if robot_sites.get(rid) not in actor_ctx.site_ids:
@@ -428,6 +502,7 @@ def apply_user_authorization(
         target_scope_mode=old_scope_mode,
         target_site_ids=old_sites,
         target_robot_ids=old_robots,
+        target_enterprise_id=target_ent_id,
         label="目标账号当前授权",
     )
     assert_actor_can_manage_target_state(
@@ -439,6 +514,7 @@ def apply_user_authorization(
         target_scope_mode=scope_mode,
         target_site_ids=wanted_sites,
         target_robot_ids=wanted_robots,
+        target_enterprise_id=target_ent_id,
         label="目标账号拟议授权",
     )
 

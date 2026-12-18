@@ -28,6 +28,7 @@ from app.modules.auth.router import router as auth_router
 from app.modules.commands.router import router as commands_router
 from app.modules.commands.vehicle_agent_router import router as vehicle_agent_router
 from app.modules.enrollment.router import router as enrollment_router
+from app.modules.enterprises.router import router as enterprises_router
 from app.modules.history.router import router as history_router
 from app.modules.maps.router import router as maps_router
 from app.modules.media.router import router as media_router
@@ -158,6 +159,7 @@ for router in (
     alarms_router,
     history_router,
     admin_router,
+    enterprises_router,
     media_router,
     operations_router,
     reports_router,

@@ -56,6 +56,11 @@ const routes: RouteRecordRaw[] = [
     meta: { pagePermission: 'page.users', permission: 'user.manage' },
   },
   {
+    path: '/enterprises',
+    component: () => import('@/views/EnterprisesView.vue'),
+    meta: { pagePermission: 'page.enterprises', permission: 'enterprise.manage' },
+  },
+  {
     path: '/audit',
     component: () => import('@/views/AuditView.vue'),
     meta: { pagePermission: 'page.audit', permission: 'audit.read' },

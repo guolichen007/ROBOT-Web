@@ -121,7 +121,18 @@ def map_visible(db, auth: AuthContext, map_row: Map) -> bool:
     direct = allowed_direct_robot_ids(auth)
     if map_row.robot_id and map_row.robot_id in direct:
         return True
-    return map_row.site_id in sites
+    if map_row.site_id in sites:
+        return True
+    # Enterprise-scoped users hold direct vehicle IDs without site-wide vehicle grants;
+    # allow reading maps bound to their authorized vehicles or those vehicles' sites.
+    if direct and getattr(auth, "enterprise_id", None):
+        robot_rows = db.execute(
+            select(Robot.site_id, Robot.current_map_id).where(Robot.id.in_(direct))
+        ).all()
+        for r_site, r_map in robot_rows:
+            if r_map == map_row.id or (r_site and r_site == map_row.site_id):
+                return True
+    return False
 
 
 def slot_site_id(db, slot_id: str | None) -> str | None:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Header, Request
@@ -32,10 +33,12 @@ from app.modules.admin.authz_service import (
 from app.db.models import (
     AppSetting,
     AuditLog,
+    Enterprise,
     Permission,
     RefreshSession,
     Role,
     User,
+    UserVehicleScope,
     user_roles,
 )
 
@@ -53,10 +56,44 @@ router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 # 权限 / 状态 / 密码变化 → token_version+1、撤销刷新会话、释放手控租约。
 # ---------------------------------------------------------------------------
 
-ROLE_CODES = ("super_admin", "administrator", "dispatcher", "operator", "viewer", "auditor")
+ROLE_CODES = (
+    "super_admin",
+    "administrator",
+    "enterprise_admin",
+    "dispatcher",
+    "operator",
+    "viewer",
+    "auditor",
+)
 ADMIN_ROLES = {"super_admin", "administrator"}
-USERNAME_PATTERN = r"^[A-Za-z0-9_.-]{3,64}$"
+USERNAME_PATTERN = r"^[A-Za-z0-9_.@+-]{3,64}$"
+EMAIL_REGEX = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
 USER_STATUSES = {"ACTIVE", "DISABLED"}
+
+
+def normalize_and_validate_email(email: str | None, enterprise: Enterprise | None = None) -> str | None:
+    if email is None or not str(email).strip():
+        if enterprise and (enterprise.email_domains_json or []):
+            raise PlatformError(
+                "EMAIL_REQUIRED",
+                f"企业「{enterprise.name}」已启用企业邮箱白名单，必须填写企业邮箱",
+                status_code=422,
+            )
+        return None
+    normalized = str(email).strip().lower()
+    if len(normalized) > 128 or not EMAIL_REGEX.match(normalized):
+        raise PlatformError("INVALID_EMAIL", "企业邮箱格式不正确", status_code=422)
+    if enterprise and (enterprise.email_domains_json or []):
+        allowed = {str(d).strip().lower().lstrip("@") for d in enterprise.email_domains_json if str(d).strip()}
+        domain = normalized.rsplit("@", 1)[-1]
+        if allowed and domain not in allowed:
+            raise PlatformError(
+                "EMAIL_DOMAIN_NOT_ALLOWED",
+                f"邮箱域名 @{domain} 不在企业「{enterprise.name}」允许列表内（允许：{', '.join(sorted(allowed))}）",
+                status_code=422,
+                details={"domain": domain, "allowed_domains": sorted(allowed)},
+            )
+    return normalized
 
 
 def _validate_password(value: str) -> str:
@@ -76,10 +113,15 @@ def _validate_password(value: str) -> str:
 
 
 class UserInput(BaseModel):
-    username: str = Field(pattern=USERNAME_PATTERN)
+    username: str | None = Field(default=None, pattern=USERNAME_PATTERN)
+    email: str | None = Field(default=None, max_length=128)
     display_name: str = Field(min_length=1, max_length=128)
     password: str = Field(min_length=8, max_length=256)
     role_codes: list[str] = Field(default_factory=lambda: ["viewer"], min_length=1, max_length=6)
+    enterprise_id: str | None = Field(default=None, max_length=36)
+    robot_ids: list[str] = Field(default_factory=list)
+    department_label: str | None = Field(default=None, max_length=128)
+    contact: str | None = Field(default=None, max_length=128)
 
     @field_validator("password")
     @classmethod
@@ -108,6 +150,7 @@ class UserAuthorizationInput(BaseModel):
 
 class UserProfileInput(BaseModel):
     display_name: str = Field(min_length=1, max_length=128)
+    email: str | None = Field(default=None, max_length=128)
     employee_code: str | None = Field(default=None, max_length=64)
     department_label: str | None = Field(default=None, max_length=128)
     contact: str | None = Field(default=None, max_length=128)
@@ -157,6 +200,12 @@ def assert_can_grant(db: Session, auth: AuthContext, role_codes: set[str]) -> No
             "ROLE_UNKNOWN", "包含未知角色", status_code=400, details={"roles": sorted(unknown)}
         )
     actor = _actor_roles(db, auth)
+    if getattr(auth, "enterprise_id", None) and (role_codes & {"super_admin", "administrator"}):
+        raise PlatformError(
+            "ROLE_GRANT_FORBIDDEN",
+            "企业管理员无权授予平台管理员角色",
+            status_code=403,
+        )
     if "super_admin" in role_codes and "super_admin" not in actor:
         raise PlatformError(
             "ROLE_GRANT_FORBIDDEN",
@@ -211,13 +260,21 @@ def users(
     q: str | None = None,
     status: str | None = None,
     role: str | None = None,
+    enterprise_id: str | None = None,
 ) -> list[dict]:
     query = select(User).order_by(User.username)
     if q:
         like = f"%{q.strip()}%"
-        query = query.where(User.username.ilike(like) | User.display_name.ilike(like))
+        query = query.where(
+            User.username.ilike(like) | User.display_name.ilike(like) | User.email.ilike(like)
+        )
     if status:
         query = query.where(User.status == status)
+    if enterprise_id and not getattr(auth, "enterprise_id", None):
+        if enterprise_id == "__PLATFORM__":
+            query = query.where(User.enterprise_id.is_(None))
+        else:
+            query = query.where(User.enterprise_id == enterprise_id)
     rows = [
         public_user(db, x)
         for x in db.scalars(query).all()
@@ -288,14 +345,75 @@ def create_user(
             "ROLE_GRANT_FORBIDDEN", "缺少角色管理权限，只能创建只读用户", status_code=403
         )
     assert_can_grant(db, auth, role_codes)
-    if db.scalar(select(User).where(func.lower(User.username) == payload.username.lower())):
+
+    # 确定目标企业（企业管理员强制锁定本企业；平台管理员可显式指定企业）
+    actor_ent_id = getattr(auth, "enterprise_id", None)
+    target_ent_id = actor_ent_id if actor_ent_id else (payload.enterprise_id or None)
+    target_ent: Enterprise | None = None
+    if target_ent_id:
+        target_ent = db.get(Enterprise, target_ent_id)
+        if not target_ent:
+            raise PlatformError("ENTERPRISE_NOT_FOUND", "指定企业不存在", status_code=404)
+        if target_ent.status != "ACTIVE":
+            raise PlatformError("ENTERPRISE_SUSPENDED", "该企业已停用，无法新建账号", status_code=409)
+        if role_codes & {"super_admin", "administrator"}:
+            raise PlatformError("ROLE_GRANT_FORBIDDEN", "企业账号不能授予平台管理员角色", status_code=403)
+        current_users = int(
+            db.scalar(select(func.count(User.id)).where(User.enterprise_id == target_ent.id)) or 0
+        )
+        if current_users >= int(target_ent.max_users or 0):
+            raise PlatformError(
+                "ENTERPRISE_USER_QUOTA_EXCEEDED",
+                f"企业「{target_ent.name}」已达到最大账号配额（{target_ent.max_users} 人）",
+                status_code=409,
+            )
+
+    normalized_email = normalize_and_validate_email(payload.email, target_ent)
+    raw_username = (payload.username or "").strip()
+    if not raw_username:
+        if not normalized_email:
+            raise PlatformError("USERNAME_REQUIRED", "请填写登录账号或企业邮箱", status_code=422)
+        raw_username = normalized_email[:64]
+
+    if db.scalar(select(User).where(func.lower(User.username) == raw_username.lower())):
         raise PlatformError("USERNAME_EXISTS", "用户名已存在", status_code=409)
+    if normalized_email and db.scalar(select(User).where(func.lower(User.email) == normalized_email)):
+        raise PlatformError("EMAIL_EXISTS", "该企业邮箱已被其他账号使用", status_code=409)
+
+    wanted_robots = {r.strip() for r in payload.robot_ids if r and r.strip()}
+    if wanted_robots:
+        from app.core.dependencies import load_enterprise_robot_ids
+        from app.db.models import Robot
+
+        existing_rids = set(db.scalars(select(Robot.id).where(Robot.id.in_(wanted_robots))).all())
+        if wanted_robots - existing_rids:
+            raise PlatformError("ROBOT_NOT_FOUND", "包含不存在的车辆 ID", status_code=422)
+        if target_ent:
+            ent_rids = load_enterprise_robot_ids(db, target_ent.id)
+            if not (wanted_robots <= ent_rids):
+                raise PlatformError(
+                    "TARGET_SCOPE_OUT_OF_BOUNDS",
+                    "所选车辆超出该企业已分配的车辆范围",
+                    status_code=403,
+                )
+        elif auth.scope_mode != "GLOBAL":
+            from app.core.scope import scoped_robot_ids
+
+            allowed_rids = scoped_robot_ids(db, auth) or set()
+            if not (wanted_robots <= allowed_rids):
+                raise PlatformError("TARGET_SCOPE_OUT_OF_BOUNDS", "所选车辆超出操作者权限范围", status_code=403)
+
     row = User(
-        username=payload.username,
+        username=raw_username,
+        email=normalized_email,
+        enterprise_id=target_ent.id if target_ent else None,
         display_name=payload.display_name,
+        department_label=payload.department_label,
+        contact=payload.contact,
         password_hash=hash_password(payload.password),
         must_change_password=True,
         status="ACTIVE",
+        scope_mode="ASSIGNED",
         token_version=0,
     )
     db.add(row)
@@ -303,6 +421,9 @@ def create_user(
     roles = db.scalars(select(Role).where(Role.code.in_(role_codes))).all()
     for role_row in roles:
         db.execute(insert(user_roles).values(user_id=row.id, role_id=role_row.id))
+    for rid in sorted(wanted_robots):
+        db.add(UserVehicleScope(user_id=row.id, robot_id=rid))
+    db.flush()
     response = public_user(db, row)
     write_audit(
         db,
@@ -312,8 +433,11 @@ def create_user(
         resource_id=row.id,
         after={
             "username": row.username,
+            "email": row.email,
+            "enterprise_id": row.enterprise_id,
             "display_name": row.display_name,
             "roles": sorted(role_codes),
+            "robot_ids": sorted(wanted_robots),
         },
         **request_meta(request),
     )
@@ -340,8 +464,28 @@ def update_user_profile(
 ) -> dict:
     user = _get_user(db, user_id)
     _assert_can_manage_target(db, auth, user)
-    before = {"display_name": user.display_name}
+    target_ent = db.get(Enterprise, user.enterprise_id) if user.enterprise_id else None
+    before = {
+        "display_name": user.display_name,
+        "email": user.email,
+        "employee_code": user.employee_code,
+        "department_label": user.department_label,
+        "contact": user.contact,
+    }
     user.display_name = payload.display_name
+    if payload.email is not None:
+        normalized_email = normalize_and_validate_email(payload.email, target_ent)
+        if normalized_email and db.scalar(
+            select(User).where(func.lower(User.email) == normalized_email, User.id != user.id)
+        ):
+            raise PlatformError("EMAIL_EXISTS", "该企业邮箱已被其他账号使用", status_code=409)
+        user.email = normalized_email
+    if payload.employee_code is not None:
+        user.employee_code = payload.employee_code or None
+    if payload.department_label is not None:
+        user.department_label = payload.department_label or None
+    if payload.contact is not None:
+        user.contact = payload.contact or None
     write_audit(
         db,
         action="USER_PROFILE_UPDATE",
@@ -349,7 +493,13 @@ def update_user_profile(
         user_id=auth.user.id,
         resource_id=user.id,
         before=before,
-        after={"display_name": user.display_name},
+        after={
+            "display_name": user.display_name,
+            "email": user.email,
+            "employee_code": user.employee_code,
+            "department_label": user.department_label,
+            "contact": user.contact,
+        },
         **request_meta(request),
     )
     db.commit()
@@ -561,6 +711,7 @@ PERMISSION_GROUPS: list[dict] = [
             "page.history",
             "page.audit",
             "page.users",
+            "page.enterprises",
             "page.settings",
         ],
     },
@@ -638,6 +789,7 @@ PERMISSION_GROUPS: list[dict] = [
             "role.manage",
             "permission.assign",
             "scope.manage",
+            "enterprise.manage",
             "audit.read",
             "settings.manage",
         ],
@@ -696,6 +848,7 @@ def permission_catalog(
     for rcode, pcode in rp_rows:
         role_perm_map.setdefault(rcode, []).append(pcode)
 
+    actor_ent_id = getattr(auth, "enterprise_id", None)
     roles_out = [
         {
             "code": r.code,
@@ -703,15 +856,19 @@ def permission_catalog(
             "permissions": sorted(role_perm_map.get(r.code, [])),
         }
         for r in role_rows
+        if (not actor_ent_id or r.code not in {"super_admin", "administrator"})
     ]
 
     site_query = select(Site).where(Site.active.is_(True)).order_by(Site.code)
     allowed_sites = allowed_site_ids(db, auth)
-    if allowed_sites is not None:
-        site_query = site_query.where(Site.id.in_(allowed_sites or {""}))
-    sites_out = [
-        {"id": s.id, "code": s.code, "name": s.name} for s in db.scalars(site_query).all()
-    ]
+    if actor_ent_id:
+        sites_out = []
+    else:
+        if allowed_sites is not None:
+            site_query = site_query.where(Site.id.in_(allowed_sites or {""}))
+        sites_out = [
+            {"id": s.id, "code": s.code, "name": s.name} for s in db.scalars(site_query).all()
+        ]
 
     robot_query = select(Robot).order_by(Robot.vehicle_id)
     allowed_robots = scoped_robot_ids(db, auth)
@@ -728,6 +885,25 @@ def permission_catalog(
         for r in db.scalars(robot_query).all()
     ]
 
+    ent_info = None
+    if actor_ent_id:
+        ent = db.get(Enterprise, actor_ent_id)
+        if ent:
+            cur_users = int(
+                db.scalar(select(func.count(User.id)).where(User.enterprise_id == ent.id)) or 0
+            )
+            ent_info = {
+                "id": ent.id,
+                "code": ent.code,
+                "name": ent.name,
+                "status": ent.status,
+                "email_domains": list(ent.email_domains_json or []),
+                "max_robots": ent.max_robots,
+                "current_robots": len(auth.enterprise_robot_ids),
+                "max_users": ent.max_users,
+                "current_users": cur_users,
+            }
+
     return {
         "groups": groups,
         "roles": roles_out,
@@ -735,6 +911,7 @@ def permission_catalog(
         "robots": robots_out,
         "actor_scope_mode": auth.scope_mode,
         "actor_permissions": sorted(auth.permissions),
+        "enterprise": ent_info,
     }
 
 

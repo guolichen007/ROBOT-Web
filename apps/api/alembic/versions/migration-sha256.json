@@ -15,5 +15,6 @@
   "20261203_0014_scene_patrol_plans.py": "fd7854f09aae0ac0243540453fbc8f7e279159a52ed341837141f7e6857a0635",
   "20261209_0015_r002_authz_and_mapping_sessions.py": "8d8bf48475a26613c51f0db23bced96f9aaa88b094816c5ba8fc6f651ec0649b",
   "20261209_0016_media_read_sessions.py": "f785afdbe67a4f0432bccb136d4368b82ead7852a811fd77dd8b7fee8d2a00f2",
-  "20261217_0017_bigint_seq_columns.py": "86bf5aa401cabc2785ea284f4fa8de254b12b3d4853c7d3bda2eedf36c08c7cb"
+  "20261217_0017_bigint_seq_columns.py": "86bf5aa401cabc2785ea284f4fa8de254b12b3d4853c7d3bda2eedf36c08c7cb",
+  "20261218_0018_enterprise_multi_tenant.py": "e8f3db3a5282429771ce352a89acb9f2f4caeb3a876583d14d852404826701ce"
 }

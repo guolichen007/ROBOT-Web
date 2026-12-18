@@ -3,6 +3,7 @@ export type OnlineState = 'ONLINE' | 'STALE' | 'OFFLINE'
 export interface UserProfile {
   id: string
   username: string
+  email?: string | null
   display_name: string
   must_change_password: boolean
   roles: string[]
@@ -10,6 +11,10 @@ export interface UserProfile {
   scope_mode?: 'GLOBAL' | 'ASSIGNED'
   site_ids?: string[]
   robot_ids?: string[]
+  enterprise_id?: string | null
+  enterprise_code?: string | null
+  enterprise_name?: string | null
+  enterprise_email_domains?: string[]
   authz_revision?: number
 }
 

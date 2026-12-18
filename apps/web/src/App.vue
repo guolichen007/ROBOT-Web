@@ -107,6 +107,7 @@ const nav: NavItem[] = [
     label: '系统设置',
     icon: SettingIcon,
     children: [
+      { label: '企业管理', path: '/enterprises', pagePermission: 'page.enterprises', permission: 'enterprise.manage' },
       { label: '人员与权限', path: '/users', pagePermission: 'page.users', permission: 'user.manage' },
       { label: '系统状态', path: '/settings', pagePermission: 'page.settings', permission: 'settings.manage' },
     ],
@@ -589,6 +590,9 @@ function onUserMenuClick(data: { value?: unknown }): void {
             <button class="user-trigger" type="button">
               <span class="avatar">{{ userInitial }}</span>
               <b>{{ auth.user?.display_name || auth.user?.username }}</b>
+              <span v-if="auth.user?.enterprise_name" class="user-role-tag">{{
+                auth.user.enterprise_name
+              }}</span>
               <span v-if="isOperatorCockpitActive" class="user-role-tag">{{
                 isSinglePageOperator ? '操作员' : '管理员预览'
               }}</span>

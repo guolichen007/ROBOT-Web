@@ -79,7 +79,7 @@ async function submit(): Promise<void> {
           </div>
         </div>
         <div class="yd-field">
-          <label for="login-username">账号</label>
+          <label for="login-username">账号 / 企业邮箱</label>
           <div class="yd-input-shell">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <circle cx="12" cy="8" r="4" />
@@ -90,7 +90,7 @@ async function submit(): Promise<void> {
               v-model="username"
               name="username"
               autocomplete="username"
-              placeholder="请输入账号"
+              placeholder="请输入账号或企业邮箱"
               required
             />
           </div>

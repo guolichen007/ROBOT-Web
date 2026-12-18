@@ -15,6 +15,7 @@ from app.core.metrics import ws_connection_total, ws_resync_total
 from app.core.scope import allowed_site_ids
 from app.db.models import (
     Command,
+    Enterprise,
     ManualControlSession,
     Map,
     MapVersion,
@@ -248,6 +249,10 @@ def session_identity_valid(user_id: str, token_version: int) -> tuple[bool, WsSc
             or user.must_change_password
         ):
             return False, None
+        if getattr(user, "enterprise_id", None):
+            ent = db.get(Enterprise, user.enterprise_id)
+            if not ent or ent.status != "ACTIVE":
+                return False, None
         ctx = build_auth_context(db, user)
         if "robot.read" not in ctx.permissions and "alarm.read" not in ctx.permissions:
             return False, None
@@ -261,8 +266,9 @@ def session_identity_valid(user_id: str, token_version: int) -> tuple[bool, WsSc
         r2v = {rid: all_r2v[rid] for rid in visible_robots if rid in all_r2v}
         sites = allowed_site_ids(db, ctx) or set()
         direct_robots = allowed_direct_robot_ids(ctx)
-        slot_ids = (
-            set(
+        slot_ids = set()
+        if sites:
+            slot_ids = set(
                 db.scalars(
                     select(ParkingSlot.id)
                     .join(MapVersion, MapVersion.id == ParkingSlot.map_version_id)
@@ -270,9 +276,22 @@ def session_identity_valid(user_id: str, token_version: int) -> tuple[bool, WsSc
                     .where(Map.site_id.in_(sites))
                 ).all()
             )
-            if sites
-            else set()
-        )
+        elif direct_robots and ctx.enterprise_id:
+            r_maps = set(
+                m
+                for m in db.scalars(
+                    select(Robot.current_map_id).where(Robot.id.in_(direct_robots))
+                ).all()
+                if m
+            )
+            if r_maps:
+                slot_ids = set(
+                    db.scalars(
+                        select(ParkingSlot.id)
+                        .join(MapVersion, MapVersion.id == ParkingSlot.map_version_id)
+                        .where(MapVersion.map_id.in_(r_maps))
+                    ).all()
+                )
         scope = WsScope(
             set(r2v.keys()),
             slot_ids,

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import DataTable from '@/components/DataTable.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StateChip from '@/components/StateChip.vue'
@@ -42,6 +42,18 @@ interface CatalogRobot {
   online_state: string
 }
 
+interface CatalogEnterprise {
+  id: string
+  code: string
+  name: string
+  status: string
+  email_domains: string[]
+  max_robots: number
+  current_robots: number
+  max_users: number
+  current_users: number
+}
+
 interface PermissionCatalog {
   groups: PermissionGroup[]
   roles: RoleTemplate[]
@@ -49,13 +61,19 @@ interface PermissionCatalog {
   robots: CatalogRobot[]
   actor_scope_mode: 'GLOBAL' | 'ASSIGNED'
   actor_permissions: string[]
+  enterprise?: CatalogEnterprise | null
 }
 
 interface UserRow {
   id: string
   username: string
+  email?: string | null
+  enterprise_id?: string | null
+  enterprise_code?: string | null
+  enterprise_name?: string | null
   display_name: string
   department_label?: string | null
+  contact?: string | null
   status: string
   roles: string[]
   template_permissions?: string[]
@@ -71,12 +89,14 @@ interface UserRow {
 }
 
 const auth = useAuthStore()
+const route = useRoute()
 const router = useRouter()
-const filters = reactive({ q: '', status: '', role: '' })
+const filters = reactive({ q: '', status: '', role: '', enterprise_id: '' })
 const { rows, loading, error, load } = useAsyncList<UserRow>(
   async () => (await api.get('/admin/users', { params: cleanParams(filters) })).data,
 )
 const catalog = ref<PermissionCatalog | null>(null)
+const enterprises = ref<Array<{ id: string; code: string; name: string; email_domains: string[]; robots: Array<{ id: string; vehicle_id: string; name: string }> }>>([])
 const notice = ref('')
 const noticeTheme = ref<'ok' | 'error'>('ok')
 const busy = ref(false)
@@ -85,9 +105,13 @@ const mode = ref<Mode>('')
 const target = ref<UserRow | null>(null)
 const form = reactive({
   username: '',
+  email: '',
+  enterprise_id: '',
   display_name: '',
+  department_label: '',
+  contact: '',
   password: '',
-  role_codes: ['viewer'] as string[],
+  role_codes: ['operator'] as string[],
   selected_permissions: new Set<string>(),
   scope_mode: 'ASSIGNED' as 'GLOBAL' | 'ASSIGNED',
   site_ids: [] as string[],
@@ -97,15 +121,36 @@ const form = reactive({
 })
 let createKey = ''
 
+const isEnterpriseActor = computed(() => Boolean(auth.user?.enterprise_id || catalog.value?.enterprise))
 const isSuper = computed(() => Boolean(auth.user?.roles.includes('super_admin')))
-const isGlobalSuper = computed(() => isSuper.value && catalog.value?.actor_scope_mode === 'GLOBAL')
+const isGlobalSuper = computed(() => isSuper.value && !isEnterpriseActor.value && catalog.value?.actor_scope_mode === 'GLOBAL')
 const canAssignRoles = computed(() => auth.can('role.manage'))
 const canAssignAuthz = computed(
   () => auth.can('user.manage') && (auth.can('role.manage') || auth.can('permission.assign') || auth.can('scope.manage')),
 )
-const grantableRoles = computed(() =>
-  Object.keys(ROLE_LABELS).filter((code) => code !== 'super_admin' || isGlobalSuper.value || isSuper.value),
-)
+const grantableRoles = computed(() => {
+  if (isEnterpriseActor.value) {
+    return Object.keys(ROLE_LABELS).filter((code) => !['super_admin', 'administrator'].includes(code))
+  }
+  return Object.keys(ROLE_LABELS).filter((code) => code !== 'super_admin' || isGlobalSuper.value || isSuper.value)
+})
+
+const createAvailableRobots = computed(() => {
+  if (isEnterpriseActor.value) return catalog.value?.robots ?? []
+  if (form.enterprise_id) {
+    const ent = enterprises.value.find((e) => e.id === form.enterprise_id)
+    return ent ? ent.robots : []
+  }
+  return catalog.value?.robots ?? []
+})
+
+const activeEmailDomains = computed<string[]>(() => {
+  if (isEnterpriseActor.value) return catalog.value?.enterprise?.email_domains ?? auth.user?.enterprise_email_domains ?? []
+  if (form.enterprise_id) {
+    return enterprises.value.find((e) => e.id === form.enterprise_id)?.email_domains ?? []
+  }
+  return []
+})
 
 const roleTemplatesMap = computed(() => {
   const m = new Map<string, Set<string>>()
@@ -158,23 +203,34 @@ async function loadCatalog(): Promise<void> {
   } catch {
     catalog.value = null
   }
+  if (!auth.user?.enterprise_id && auth.can('enterprise.manage')) {
+    try {
+      enterprises.value = (await api.get('/enterprises')).data
+    } catch {
+      enterprises.value = []
+    }
+  }
 }
 
 function open(next: Mode, row?: UserRow): void {
   mode.value = next
   target.value = row || null
   form.username = ''
+  form.email = row?.email || ''
+  form.enterprise_id = row?.enterprise_id || (isEnterpriseActor.value ? auth.user?.enterprise_id || '' : '')
   form.display_name = row?.display_name || ''
+  form.department_label = row?.department_label || ''
+  form.contact = row?.contact || ''
   form.password = ''
   form.reason = ''
   form.vehicle_search = ''
-  form.role_codes = row ? [...row.roles] : ['viewer']
+  form.role_codes = row ? [...row.roles] : [isEnterpriseActor.value ? 'operator' : 'viewer']
   form.scope_mode = row?.scope_mode === 'GLOBAL' ? 'GLOBAL' : 'ASSIGNED'
   form.site_ids = row?.site_ids ? [...row.site_ids] : []
   form.robot_ids = row?.robot_ids ? [...row.robot_ids] : []
   form.selected_permissions = new Set(row?.effective_permissions ?? [])
   if (next === 'create') createKey = newUuid()
-  if (next === 'authz' && !catalog.value) void loadCatalog()
+  if ((next === 'authz' || next === 'create') && !catalog.value) void loadCatalog()
 }
 
 function close(): void {
@@ -240,11 +296,15 @@ function pageCountOf(row: UserRow): number {
 }
 
 function scopeSummary(row: UserRow): string {
-  if (row.scope_mode === 'GLOBAL') return '全局（全部场地与车辆）'
+  if (row.scope_mode === 'GLOBAL') return '全局'
   const s = row.site_ids?.length ?? 0
   const r = row.robot_ids?.length ?? 0
+  if (row.enterprise_id) {
+    if (row.roles.includes('enterprise_admin')) return `本企业全部车辆 (${r} 台)`
+    return r ? `指定 ${r} 台车` : '未分配车辆'
+  }
   if (!s && !r) return '未分配范围'
-  return `${s} 个场地 / ${r} 台指定车`
+  return `${s} 个场地 / ${r} 台车`
 }
 
 async function submit(): Promise<void> {
@@ -253,19 +313,29 @@ async function submit(): Promise<void> {
   try {
     if (mode.value === 'create') {
       if (!form.role_codes.length) throw new Error('至少选择一个角色')
-      await api.post(
+      const { data } = await api.post(
         '/admin/users',
         {
-          username: form.username,
-          display_name: form.display_name,
+          username: form.username.trim() || null,
+          email: form.email.trim() || null,
+          enterprise_id: isEnterpriseActor.value ? undefined : form.enterprise_id || null,
+          display_name: form.display_name.trim(),
+          department_label: form.department_label.trim() || null,
+          contact: form.contact.trim() || null,
           password: form.password,
           role_codes: form.role_codes,
+          robot_ids: form.role_codes.includes('enterprise_admin') ? [] : form.robot_ids,
         },
         { headers: { 'Idempotency-Key': createKey } },
       )
-      say(`账号 ${form.username} 已创建；首次登录必须修改初始密码`)
+      say(`账号 ${data.email || data.username} 已创建；首次登录必须修改初始密码`)
     } else if (mode.value === 'edit' && target.value) {
-      await api.patch(`/admin/users/${target.value.id}`, { display_name: form.display_name })
+      await api.patch(`/admin/users/${target.value.id}`, {
+        display_name: form.display_name.trim(),
+        email: form.email.trim() || null,
+        department_label: form.department_label.trim() || null,
+        contact: form.contact.trim() || null,
+      })
       say('资料已保存')
     } else if (mode.value === 'roles' && target.value) {
       if (!form.role_codes.length) throw new Error('至少选择一个角色')
@@ -309,22 +379,47 @@ async function submit(): Promise<void> {
 }
 
 onMounted(async () => {
+  if (typeof route.query.enterprise_id === 'string' && route.query.enterprise_id) {
+    filters.enterprise_id = route.query.enterprise_id
+  }
   await Promise.all([load(), loadCatalog()])
 })
 </script>
 
 <template>
   <PageHeader
-    eyebrow="人员与权限配置中心"
-    title="人员与权限配置"
-    description="支持按角色模板快速套用，并逐页、逐功能、逐场地/车辆精细分配权限；变更后目标账号旧会话即时失效并写入审计。"
+    title="人员与权限"
+    description="管理账号、企业邮箱、角色模板、页面权限与车辆访问范围。"
     ><button class="primary-button compact" type="button" data-testid="user-create" @click="open('create')">
-      新增账号
+      {{ isEnterpriseActor ? '新增企业用户' : '新增账号' }}
     </button></PageHeader
   >
+
+  <section v-if="catalog?.enterprise" class="ent-context-bar" data-testid="enterprise-user-context">
+    <div>
+      <strong>{{ catalog.enterprise.name }}</strong>
+      <code class="mini-code">{{ catalog.enterprise.code }}</code>
+    </div>
+    <div class="ent-context-metrics">
+      <span>已分配车辆：<b>{{ catalog.enterprise.current_robots }} / {{ catalog.enterprise.max_robots }} 台</b></span>
+      <span>企业账号：<b>{{ catalog.enterprise.current_users }} / {{ catalog.enterprise.max_users }} 人</b></span>
+      <span v-if="catalog.enterprise.email_domains.length">
+        允许邮箱：<b>{{ catalog.enterprise.email_domains.map((d) => `@${d}`).join('、') }}</b>
+      </span>
+    </div>
+  </section>
+
   <p v-if="notice" class="inline-notice" :data-theme="noticeTheme" role="status">{{ notice }}</p>
   <form class="filter-bar" @submit.prevent="load">
-    <label>关键字<input v-model="filters.q" placeholder="账号 / 显示名称" /></label>
+    <label>关键字<input v-model="filters.q" placeholder="账号 / 企业邮箱 / 姓名" /></label>
+    <label v-if="!isEnterpriseActor && enterprises.length">
+      所属企业
+      <select v-model="filters.enterprise_id">
+        <option value="">全部</option>
+        <option value="__PLATFORM__">平台账号</option>
+        <option v-for="e in enterprises" :key="e.id" :value="e.id">{{ e.name }}</option>
+      </select>
+    </label>
     <label
       >状态<select v-model="filters.status">
         <option value="">全部</option>
@@ -335,7 +430,7 @@ onMounted(async () => {
     <label
       >角色<select v-model="filters.role">
         <option value="">全部</option>
-        <option v-for="(label, code) in ROLE_LABELS" :key="code" :value="code">{{ label }}</option>
+        <option v-for="code in grantableRoles" :key="code" :value="code">{{ roleLabel(code) }}</option>
       </select></label
     >
     <div class="filter-actions"><button class="secondary-button compact" type="submit">查询</button></div>
@@ -347,17 +442,30 @@ onMounted(async () => {
       :error="error"
       empty="没有符合条件的账号"
       :columns="[
-        { key: 'username', label: '账号' },
-        { key: 'display_name', label: '显示名称' },
-        { key: 'roles', label: '角色模板' },
-        { key: 'perm_summary', label: '页面 / 权限数' },
-        { key: 'scope_summary', label: '数据范围（场地/车辆）' },
+        { key: 'username', label: '账号 / 企业邮箱' },
+        { key: 'display_name', label: '姓名' },
+        ...(!isEnterpriseActor ? [{ key: 'enterprise_name', label: '所属企业' }] : []),
+        { key: 'roles', label: '角色' },
+        { key: 'perm_summary', label: '页面 / 权限' },
+        { key: 'scope_summary', label: '车辆与数据范围' },
         { key: 'status', label: '状态' },
         { key: 'last_login_at', label: '最后登录' },
         { key: 'actions', label: '操作' },
       ]"
       @retry="load"
     >
+      <template #username="{ row }">
+        <div class="user-id-cell">
+          <strong>{{ (row as UserRow).username }}</strong>
+          <small v-if="(row as UserRow).email && (row as UserRow).email !== (row as UserRow).username" class="email-sub">
+            {{ (row as UserRow).email }}
+          </small>
+        </div>
+      </template>
+      <template #enterprise_name="{ row }">
+        <span v-if="(row as UserRow).enterprise_name" class="ent-tag">{{ (row as UserRow).enterprise_name }}</span>
+        <span v-else class="muted-cell">平台</span>
+      </template>
       <template #roles="{ row }">{{ (row.roles as string[]).map(roleLabel).join('、') || '—' }}</template>
       <template #perm_summary="{ row }">
         <span class="perm-pill"
@@ -493,21 +601,21 @@ onMounted(async () => {
 
         <section class="authz-section">
           <div class="authz-section-head">
-            <strong>3. 多场地 / 多车辆数据访问范围（支持 50+ 台车分片管理）</strong>
+            <strong>3. {{ isEnterpriseActor || target.enterprise_id ? '可见车辆范围（仅限本企业已分配车辆）' : '场地与车辆数据范围' }}</strong>
           </div>
-          <div class="scope-mode-row">
+          <div v-if="!isEnterpriseActor && !target.enterprise_id" class="scope-mode-row">
             <label>
               <input v-model="form.scope_mode" type="radio" value="ASSIGNED" />
-              指定场地 / 指定车辆（客户场地操作员推荐）
+              指定场地 / 指定车辆
             </label>
             <label v-if="isGlobalSuper">
               <input v-model="form.scope_mode" type="radio" value="GLOBAL" />
-              全局范围 GLOBAL（总部管理员）
+              全局范围 GLOBAL（平台管理员）
             </label>
           </div>
           <div v-if="form.scope_mode === 'ASSIGNED'" class="scope-pickers">
-            <div class="scope-box">
-              <h5>授权场地（勾选后自动包含该场地全部车辆）</h5>
+            <div v-if="!isEnterpriseActor && !target.enterprise_id && (catalog?.sites?.length ?? 0) > 0" class="scope-box">
+              <h5>授权场地（勾选后包含该场地车辆）</h5>
               <div class="scope-list">
                 <label v-for="s in catalog?.sites ?? []" :key="s.id" class="scope-check">
                   <input type="checkbox" :checked="form.site_ids.includes(s.id)" @change="toggleSite(s.id)" />
@@ -517,7 +625,7 @@ onMounted(async () => {
             </div>
             <div class="scope-box">
               <div class="scope-box-head">
-                <h5>额外指定车辆（跨车精准授权）</h5>
+                <h5>{{ isEnterpriseActor || target.enterprise_id ? '勾选该用户可操作的企业车辆' : '指定车辆' }}</h5>
                 <input v-model="form.vehicle_search" placeholder="筛选车号…" class="scope-search" />
               </div>
               <div class="scope-list">
@@ -525,6 +633,7 @@ onMounted(async () => {
                   <input type="checkbox" :checked="form.robot_ids.includes(r.id)" @change="toggleRobot(r.id)" />
                   <span>{{ r.vehicle_id }} · {{ r.name }}</span>
                 </label>
+                <p v-if="!filteredCatalogRobots.length" class="form-hint">当前无可选车辆</p>
               </div>
             </div>
           </div>
@@ -532,23 +641,47 @@ onMounted(async () => {
 
         <label class="authz-reason">
           变更原因（写入操作审计）
-          <input v-model="form.reason" maxlength="500" placeholder="例如：为客户现场操作员开放告警中心查看权限" />
+          <input v-model="form.reason" maxlength="500" placeholder="例如：分配现场巡检车辆权限" />
         </label>
       </template>
 
       <template v-else-if="mode === 'create'">
-        <h2>新增账号</h2>
-        <label
-          >账号<input
+        <h2>{{ isEnterpriseActor ? '新增企业用户' : '新增账号' }}</h2>
+        <label v-if="!isEnterpriseActor && enterprises.length">
+          归属企业（留空为平台账号）
+          <select v-model="form.enterprise_id" @change="form.robot_ids = []">
+            <option value="">平台账号（不归属企业）</option>
+            <option v-for="e in enterprises" :key="e.id" :value="e.id">{{ e.name }}（{{ e.code }}）</option>
+          </select>
+        </label>
+        <label>
+          企业邮箱{{ activeEmailDomains.length ? '（必填）' : '（选填，可用于登录）' }}
+          <input
+            v-model="form.email"
+            name="email"
+            type="email"
+            maxlength="128"
+            :required="activeEmailDomains.length > 0"
+            :placeholder="activeEmailDomains.length ? `name@${activeEmailDomains[0]}` : 'name@company.com'"
+            autocomplete="off"
+          />
+          <span v-if="activeEmailDomains.length" class="form-hint">
+            仅允许域名：{{ activeEmailDomains.map((d) => `@${d}`).join('、') }}
+          </span>
+        </label>
+        <label>
+          登录账号{{ form.email ? '（选填，留空默认使用企业邮箱）' : '' }}
+          <input
             v-model="form.username"
             name="username"
-            required
-            pattern="[A-Za-z0-9_.\-]{3,64}"
+            :required="!form.email"
+            pattern="[A-Za-z0-9_.@+\-]{3,64}"
             autocomplete="off"
-          /><span class="form-hint">3–64 位字母、数字、下划线、点或短横线</span></label
-        >
+            placeholder="3–64 位字符"
+          />
+        </label>
         <label
-          >显示名称<input v-model="form.display_name" name="display_name" required maxlength="128"
+          >姓名<input v-model="form.display_name" name="display_name" required maxlength="128"
         /></label>
         <label
           >初始密码<input
@@ -562,12 +695,33 @@ onMounted(async () => {
             >至少 8 位，含大写、小写、数字、符号中的三类；首次登录强制修改</span
           ></label
         >
+        <div v-if="createAvailableRobots.length && !form.role_codes.includes('enterprise_admin')" class="create-robots-box">
+          <strong>初始分配车辆（已选 {{ form.robot_ids.length }} 台）</strong>
+          <div class="scope-list">
+            <label v-for="r in createAvailableRobots" :key="r.id" class="scope-check">
+              <input type="checkbox" :checked="form.robot_ids.includes(r.id)" @change="toggleRobot(r.id)" />
+              <span>{{ r.vehicle_id }} · {{ r.name }}</span>
+            </label>
+          </div>
+        </div>
       </template>
       <template v-else-if="mode === 'edit'">
         <h2>编辑资料 · {{ target?.username }}</h2>
         <label
-          >显示名称<input v-model="form.display_name" name="display_name" required maxlength="128"
+          >姓名<input v-model="form.display_name" name="display_name" required maxlength="128"
         /></label>
+        <label>
+          企业邮箱
+          <input v-model="form.email" name="email" type="email" maxlength="128" placeholder="name@company.com" />
+        </label>
+        <label>
+          部门
+          <input v-model="form.department_label" maxlength="128" placeholder="选填" />
+        </label>
+        <label>
+          联系方式
+          <input v-model="form.contact" maxlength="128" placeholder="选填" />
+        </label>
       </template>
       <template v-else-if="mode === 'reset'">
         <h2>重置密码 · {{ target?.username }}</h2>
@@ -637,6 +791,72 @@ onMounted(async () => {
   color: #146cff;
   font-size: 12px;
   font-weight: 600;
+}
+.ent-context-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 9px;
+  font-size: 13px;
+  color: #1e3a8a;
+}
+.ent-context-bar > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ent-context-metrics {
+  gap: 16px !important;
+  font-size: 12.5px;
+  color: #334155;
+}
+.mini-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: #475569;
+  background: #fff;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+  padding: 0 5px;
+}
+.user-id-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.email-sub {
+  font-size: 11.5px;
+  color: #64748b;
+}
+.ent-tag {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 12px;
+  font-weight: 600;
+}
+.muted-cell {
+  color: #94a3b8;
+  font-size: 12px;
+}
+.create-robots-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #f8fafc;
+  font-size: 12.5px;
 }
 .override-badge {
   display: inline-block;

@@ -80,6 +80,15 @@ class User(Base):
     scope_mode: Mapped[str] = mapped_column(
         String(16), default="ASSIGNED", server_default="ASSIGNED"
     )
+    # Multi-tenant enterprise support (0018): corporate email login + tenant binding.
+    # enterprise_id=None indicates platform-level account; non-null binds user strictly to that enterprise.
+    email: Mapped[str | None] = mapped_column(String(128), unique=True, index=True, nullable=True)
+    enterprise_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("enterprises.id", ondelete="SET NULL", use_alter=True, name="fk_users_enterprise_id"),
+        index=True,
+        nullable=True,
+    )
     employee_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
     department_label: Mapped[str | None] = mapped_column(String(128), nullable=True)
     contact: Mapped[str | None] = mapped_column(String(128), nullable=True)
@@ -143,6 +152,50 @@ class UserVehicleScope(Base):
         String(36), ForeignKey("robots.id", ondelete="CASCADE"), primary_key=True
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Enterprise(Base):
+    """Multi-tenant customer organization (0018): isolated fleet quota, email domains, and sub-users."""
+
+    __tablename__ = "enterprises"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_str)
+    code: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    name: Mapped[str] = mapped_column(String(128))
+    status: Mapped[str] = mapped_column(String(16), default="ACTIVE", server_default="ACTIVE")
+    email_domains_json: Mapped[list[str]] = mapped_column(JsonType, default=list)
+    contact_name: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    contact_email: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    contact_phone: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    max_robots: Mapped[int] = mapped_column(Integer, default=10, server_default="10")
+    max_users: Mapped[int] = mapped_column(Integer, default=50, server_default="50")
+    notes: Mapped[str] = mapped_column(Text, default="", server_default="")
+    created_by: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+    __table_args__ = (
+        CheckConstraint("status IN ('ACTIVE', 'SUSPENDED')", name="ck_enterprises_status"),
+        CheckConstraint("max_robots >= 0 AND max_users >= 0", name="ck_enterprises_quotas"),
+    )
+
+
+class EnterpriseRobot(Base):
+    """Exclusive robot allocation to an enterprise (one robot belongs to at most one enterprise at a time)."""
+
+    __tablename__ = "enterprise_robots"
+    enterprise_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("enterprises.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    robot_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("robots.id", ondelete="CASCADE"), primary_key=True, unique=True
+    )
+    assigned_by: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    assigned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class Role(Base):

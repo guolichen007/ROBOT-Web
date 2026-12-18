@@ -13,6 +13,8 @@ from sqlalchemy.orm import Session
 from app.core.errors import PlatformError
 from app.core.security import decode_access_token
 from app.db.models import (
+    Enterprise,
+    EnterpriseRobot,
     Permission,
     Role,
     User,
@@ -35,6 +37,9 @@ class AuthContext:
     site_ids: set[str] = field(default_factory=set)
     robot_ids: set[str] = field(default_factory=set)
     authz_revision: int = 0
+    enterprise_id: str | None = None
+    enterprise_name: str | None = None
+    enterprise_robot_ids: set[str] = field(default_factory=set)
 
 
 def load_role_permissions(db: Session, user_id: str) -> set[str]:
@@ -66,7 +71,52 @@ def load_permissions(db: Session, user_id: str) -> set[str]:
     return (base | allow) - deny
 
 
+def load_enterprise_robot_ids(db: Session, enterprise_id: str | None) -> set[str]:
+    if not enterprise_id:
+        return set()
+    return set(
+        db.scalars(
+            select(EnterpriseRobot.robot_id).where(EnterpriseRobot.enterprise_id == enterprise_id)
+        ).all()
+    )
+
+
+def assert_user_enterprise_active(db: Session, user: User) -> Enterprise | None:
+    ent_id = getattr(user, "enterprise_id", None)
+    if not ent_id:
+        return None
+    ent = db.get(Enterprise, ent_id)
+    if not ent or ent.status != "ACTIVE":
+        raise PlatformError(
+            "ENTERPRISE_SUSPENDED",
+            "所属企业已停用，请联系平台管理员",
+            status_code=status.HTTP_403_FORBIDDEN,
+        )
+    return ent
+
+
 def load_user_scopes(db: Session, user: User) -> tuple[str, set[str], set[str]]:
+    ent_id = getattr(user, "enterprise_id", None)
+    if ent_id:
+        # Enterprise-bound accounts are strictly ASSIGNED and hard-bounded by enterprise_robots.
+        ent_robots = load_enterprise_robot_ids(db, ent_id)
+        roles = set(
+            db.scalars(
+                select(Role.code)
+                .join(user_roles, user_roles.c.role_id == Role.id)
+                .where(user_roles.c.user_id == user.id)
+            ).all()
+        )
+        if "enterprise_admin" in roles:
+            # Enterprise admin dynamically sees the full fleet allocated to their enterprise.
+            return "ASSIGNED", set(), ent_robots
+        explicit_robots = set(
+            db.scalars(
+                select(UserVehicleScope.robot_id).where(UserVehicleScope.user_id == user.id)
+            ).all()
+        )
+        return "ASSIGNED", set(), explicit_robots & ent_robots
+
     mode = str(getattr(user, "scope_mode", None) or "ASSIGNED")
     if mode not in ("ASSIGNED", "GLOBAL"):
         mode = "ASSIGNED"
@@ -85,6 +135,9 @@ def build_auth_context(db: Session, user: User) -> AuthContext:
     """Authoritatively construct AuthContext from DB state (never from client payload)."""
     perms = load_permissions(db, user.id)
     mode, site_ids, robot_ids = load_user_scopes(db, user)
+    ent_id = getattr(user, "enterprise_id", None)
+    ent = db.get(Enterprise, ent_id) if ent_id else None
+    ent_robots = load_enterprise_robot_ids(db, ent_id) if ent_id else set()
     return AuthContext(
         user=user,
         permissions=perms,
@@ -92,6 +145,9 @@ def build_auth_context(db: Session, user: User) -> AuthContext:
         site_ids=site_ids,
         robot_ids=robot_ids,
         authz_revision=int(user.token_version or 0),
+        enterprise_id=ent_id,
+        enterprise_name=ent.name if ent else None,
+        enterprise_robot_ids=ent_robots,
     )
 
 
@@ -107,6 +163,7 @@ def recheck_authz_in_tx(db: Session, auth: AuthContext, required_permission: str
     fresh = db.scalar(stmt)
     if not fresh or fresh.status != "ACTIVE":
         raise PlatformError("AUTH_REQUIRED", "用户不可用", status_code=status.HTTP_401_UNAUTHORIZED)
+    assert_user_enterprise_active(db, fresh)
     if int(fresh.token_version or 0) != int(auth.authz_revision):
         raise PlatformError(
             "AUTH_REQUIRED",
@@ -138,6 +195,7 @@ def get_auth_context(
     user = db.get(User, str(payload["sub"]))
     if not user or user.status != "ACTIVE":
         raise PlatformError("AUTH_REQUIRED", "用户不可用", status_code=401)
+    assert_user_enterprise_active(db, user)
     # WEB-R1-MIN + R002 B1：权限/状态/密码变化后 token_version 递增，旧访问令牌立即失效。
     if int(payload.get("tv", 0)) != int(user.token_version or 0):
         raise PlatformError("AUTH_REQUIRED", "账号权限已变更，请重新登录", status_code=401)

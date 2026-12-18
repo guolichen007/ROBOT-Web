@@ -231,6 +231,15 @@ def audit_scope_filters(db, auth: AuthContext) -> list:
     visible = scoped_robot_ids(db, auth)
     if visible is None:
         return []
+    ent_id = getattr(auth, "enterprise_id", None)
+    if ent_id and "user.manage" in auth.permissions:
+        ent_user_ids = set(
+            db.scalars(select(User.id).where(User.enterprise_id == ent_id)).all()
+        )
+        return [
+            AuditLog.robot_id.in_(visible or {""})
+            | AuditLog.user_id.in_(ent_user_ids or {auth.user.id})
+        ]
     return [AuditLog.robot_id.in_(visible or {""}) | (AuditLog.user_id == auth.user.id)]
 
 

@@ -3,6 +3,7 @@ import { api } from '@/lib/api'
 export const ROLE_LABELS: Record<string, string> = {
   super_admin: '超级管理员',
   administrator: '管理员',
+  enterprise_admin: '企业管理员',
   dispatcher: '调度员',
   operator: '操作员',
   viewer: '只读用户',
