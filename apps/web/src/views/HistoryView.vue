@@ -1,135 +1,1514 @@
 <script setup lang="ts">
-import { LineChart } from 'echarts/charts'
-import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components'
+import { BarChart, LineChart, ScatterChart } from 'echarts/charts'
+import { DataZoomComponent, GridComponent, LegendComponent, TooltipComponent } from 'echarts/components'
 import { init, use, type ECharts } from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
-import { nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import DataTable from '@/components/DataTable.vue'
 import PageHeader from '@/components/PageHeader.vue'
-import { api } from '@/lib/api'
-import { stateChipLabel, taskTypeLabel } from '@/lib/ui-labels'
+import StateChip from '@/components/StateChip.vue'
+import { api, errorMessage } from '@/lib/api'
+import {
+  alarmTypeLabel,
+  commandNameLabel,
+  detailFieldLabel,
+  formatAuditActionParts,
+  localizationLabel,
+  reasonCodeLabel,
+  stateChipLabel,
+  taskTypeLabel,
+} from '@/lib/ui-labels'
 import { useMonitorStore } from '@/stores/monitor'
 
-const monitor = useMonitorStore()
-const telemetry = ref<any[]>([]),
-  tab = ref<'telemetry' | 'commands' | 'tasks'>('telemetry'),
-  rows = ref<any[]>([])
-const chartEl = ref<HTMLDivElement>()
-use([LineChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer])
-let chart: ECharts | null = null
-const resizeChart = (): void => chart?.resize()
-async function changeTab(name: typeof tab.value): Promise<void> {
-  tab.value = name
-  if (name === 'telemetry') rows.value = telemetry.value
-  else rows.value = (await api.get(`/history/${name}`, { params: { limit: 300 } })).data
+use([
+  LineChart,
+  BarChart,
+  ScatterChart,
+  GridComponent,
+  LegendComponent,
+  TooltipComponent,
+  DataZoomComponent,
+  CanvasRenderer,
+])
+
+interface AnalyticsSummary {
+  total_distance_m: number
+  max_speed_mps: number
+  avg_speed_mps: number
+  localization_ok_pct: number
+  latest_battery: number | null
+  min_battery: number | null
+  max_smoke: number | null
+  max_top_ir: number | null
+  telemetry_count: number
+  sensor_count: number
+  command_total: number
+  command_succeeded: number
+  command_failed: number
+  command_success_pct: number
+  command_avg_ack_ms: number | null
+  task_total: number
+  task_succeeded: number
+  task_failed: number
+  task_success_pct: number
+  alarm_count: number
+  operation_count: number
+  dangerous_operation_count: number
+  session_count: number
 }
-onMounted(async () => {
-  if (!monitor.robot) await monitor.loadSnapshot()
-  const robotId = monitor.robot?.vehicle_id
-  telemetry.value = robotId
-    ? (await api.get('/history/telemetry', { params: { robot_id: robotId, limit: 600 } })).data
-    : []
-  rows.value = telemetry.value
-  await nextTick()
-  chart = init(chartEl.value!)
-  chart.setOption({
-    backgroundColor: 'transparent',
-    grid: { left: 42, right: 18, top: 28, bottom: 32 },
-    tooltip: {
-      trigger: 'axis',
-      backgroundColor: '#fff',
-      borderColor: '#dee6f2',
-      textStyle: { color: '#1f3254' },
-    },
-    legend: { textStyle: { color: '#5f6f89' } },
-    xAxis: {
-      type: 'category',
-      data: telemetry.value.map((item) => new Date(item.server_received_at).toLocaleTimeString()),
-      axisLabel: { color: '#5f6f89' },
-      axisLine: { lineStyle: { color: '#cbd6e4' } },
-    },
-    yAxis: { type: 'value', axisLabel: { color: '#5f6f89' }, splitLine: { lineStyle: { color: '#edf1f6' } } },
-    series: [
-      {
-        name: 'X / m',
-        type: 'line',
-        showSymbol: false,
-        smooth: true,
-        data: telemetry.value.map((item) => item.x),
-        lineStyle: { color: '#146cff' },
-        areaStyle: { color: 'rgba(20,108,255,.10)' },
-      },
-      {
-        name: 'Y / m',
-        type: 'line',
-        showSymbol: false,
-        smooth: true,
-        data: telemetry.value.map((item) => item.y),
-        lineStyle: { color: '#16a465' },
-      },
-    ],
-  })
-  window.addEventListener('resize', resizeChart)
+
+interface ChannelLedgerItem {
+  key: string
+  name: string
+  source_table: string
+  count: number
+  latest_at: string | null
+  avg_latency_ms: number | null
+  completeness_pct: number
+  status: 'HEALTHY' | 'DEGRADED' | 'EMPTY'
+  summary: string
+}
+
+interface SessionSlice {
+  boot_id: string
+  start_at: string | null
+  end_at: string | null
+  duration_sec: number
+  sample_count: number
+  distance_m: number
+  localization_ok_pct: number
+  map_version: string
+  max_smoke: number | null
+  max_top_ir: number | null
+  command_count: number
+}
+
+interface CommandBreakdownItem {
+  cmd: string
+  total: number
+  succeeded: number
+  failed: number
+  success_pct: number
+  avg_ack_ms: number | null
+}
+
+interface TimelineItem {
+  occurred_at: string | null
+  kind: 'OPERATION' | 'COMMAND' | 'TASK' | 'ALARM'
+  code: string
+  button_label: string
+  status: string
+  risk_level: string
+  actor: string
+  vehicle_id: string
+  latency_ms: number | null
+  reason: string
+  evidence: Record<string, any>
+}
+
+interface TelemetryPoint {
+  ts: string
+  x: number
+  y: number
+  theta_deg: number
+  speed: number | null
+  battery: number | null
+  localization_status: string
+  boot_id: string
+  map_version: string
+  latency_ms: number | null
+}
+
+interface SensorPoint {
+  ts: string
+  smoke: number | null
+  top_ir_max: number | null
+  bottom_ir: number | null
+  boot_id: string
+}
+
+interface AnalyticsOverview {
+  window_days: number
+  robot_vehicle_id: string | null
+  generated_at: string
+  summary: AnalyticsSummary
+  channels: ChannelLedgerItem[]
+  sessions: SessionSlice[]
+  command_breakdown: CommandBreakdownItem[]
+  timeline: TimelineItem[]
+  series: TelemetryPoint[]
+  sensor_series: SensorPoint[]
+}
+
+const monitor = useMonitorStore()
+const selectedRobot = ref('')
+const windowDays = ref<number>(7)
+const loading = ref(false)
+const loadError = ref('')
+const overview = ref<AnalyticsOverview | null>(null)
+const selectedBootId = ref<string>('')
+const mainTab = ref<'governance' | 'trajectory' | 'commands' | 'raw'>('governance')
+const chartMetric = ref<'pose_speed' | 'battery_latency' | 'sensors'>('pose_speed')
+const timelineFilter = ref<'ALL' | 'OPERATION' | 'COMMAND' | 'TASK' | 'ALARM'>('ALL')
+const rawTab = ref<'telemetry' | 'commands' | 'tasks'>('telemetry')
+const rawRows = ref<Record<string, any>[]>([])
+const rawLoading = ref(false)
+const evidenceDrawer = ref<TimelineItem | null>(null)
+
+const trajChartEl = ref<HTMLDivElement>()
+const timeChartEl = ref<HTMLDivElement>()
+const cmdChartEl = ref<HTMLDivElement>()
+let trajChart: ECharts | null = null
+let timeChart: ECharts | null = null
+let cmdChart: ECharts | null = null
+
+const WINDOW_OPTIONS = [
+  { label: '近 24 小时', days: 1 },
+  { label: '近 3 天', days: 3 },
+  { label: '近 7 天', days: 7 },
+  { label: '近 30 天', days: 30 },
+]
+
+const KIND_LABELS: Record<TimelineItem['kind'], string> = {
+  OPERATION: '操作按钮',
+  COMMAND: '控制指令',
+  TASK: '任务执行',
+  ALARM: '火情告警',
+}
+
+function fmtDateTime(iso?: string | null): string {
+  if (!iso) return '—'
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return String(iso)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+}
+
+function fmtShortAxisTime(iso: string, multiDay: boolean): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+  return multiDay ? `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hm}` : hm
+}
+
+function fmtDuration(sec: number): string {
+  if (!sec || sec < 1) return '< 1 秒'
+  if (sec < 60) return `${sec} 秒`
+  const m = Math.floor(sec / 60)
+  const s = sec % 60
+  if (m < 60) return `${m} 分 ${s} 秒`
+  const h = Math.floor(m / 60)
+  return `${h} 时 ${m % 60} 分`
+}
+
+function fmtTimelineTitle(item: TimelineItem): { title: string; code: string } {
+  if (item.kind === 'OPERATION') {
+    return formatAuditActionParts(item.code, item.button_label)
+  }
+  if (item.kind === 'COMMAND') {
+    return { title: commandNameLabel(item.code), code: item.code }
+  }
+  if (item.kind === 'TASK') {
+    const label = taskTypeLabel(item.code)
+    return { title: item.button_label ? `${label}（${item.button_label}）` : label, code: item.code }
+  }
+  const ftype = alarmTypeLabel(item.code)
+  return { title: item.button_label ? `${ftype}告警 · ${item.button_label}` : `${ftype}告警`, code: item.code }
+}
+
+function fmtReason(raw?: string | null): string {
+  if (!raw) return ''
+  const zh = reasonCodeLabel(raw)
+  return zh || raw
+}
+
+const filteredSeries = computed<TelemetryPoint[]>(() => {
+  const list = overview.value?.series || []
+  if (!selectedBootId.value) return list
+  return list.filter((p) => p.boot_id === selectedBootId.value)
 })
+
+const filteredSensorSeries = computed<SensorPoint[]>(() => {
+  const list = overview.value?.sensor_series || []
+  if (!selectedBootId.value) return list
+  return list.filter((p) => p.boot_id === selectedBootId.value)
+})
+
+const filteredTimeline = computed<TimelineItem[]>(() => {
+  const list = overview.value?.timeline || []
+  if (timelineFilter.value === 'ALL') return list
+  return list.filter((item) => item.kind === timelineFilter.value)
+})
+
+function disposeCharts(): void {
+  trajChart?.dispose()
+  trajChart = null
+  timeChart?.dispose()
+  timeChart = null
+  cmdChart?.dispose()
+  cmdChart = null
+}
+
+function renderTrajectoryCharts(): void {
+  const pts = filteredSeries.value
+  const spts = filteredSensorSeries.value
+
+  if (trajChartEl.value) {
+    if (!trajChart) trajChart = init(trajChartEl.value)
+    const coords = pts.map((p) => [p.x, p.y, p.ts, p.theta_deg, p.speed ?? 0])
+    const startPt = coords.length ? [coords[0]] : []
+    const endPt = coords.length > 1 ? [coords[coords.length - 1]] : []
+    trajChart.setOption(
+      {
+        backgroundColor: 'transparent',
+        tooltip: {
+          trigger: 'item',
+          backgroundColor: '#fff',
+          borderColor: '#d8e3f0',
+          textStyle: { color: '#1e293b', fontSize: 12 },
+          formatter: (param: any) => {
+            const v = param.value || []
+            if (!Array.isArray(v) || v.length < 2) return ''
+            const tStr = v[2] ? fmtDateTime(String(v[2])) : ''
+            return [
+              `<b>${param.seriesName}</b>`,
+              tStr ? `时间：${tStr}` : '',
+              `坐标：X = ${Number(v[0]).toFixed(2)} m，Y = ${Number(v[1]).toFixed(2)} m`,
+              v[3] !== undefined ? `车头朝向：${Number(v[3]).toFixed(1)}°` : '',
+              v[4] !== undefined ? `瞬时速度：${Number(v[4]).toFixed(2)} m/s` : '',
+            ]
+              .filter(Boolean)
+              .join('<br/>')
+          },
+        },
+        legend: { top: 4, left: 'center', textStyle: { color: '#475569', fontSize: 12 } },
+        grid: { left: 50, right: 24, top: 38, bottom: 42 },
+        xAxis: {
+          type: 'value',
+          name: '地图 X (m)',
+          nameLocation: 'middle',
+          nameGap: 24,
+          scale: true,
+          axisLabel: { color: '#64748b' },
+          splitLine: { lineStyle: { color: '#edf2f7' } },
+        },
+        yAxis: {
+          type: 'value',
+          name: '地图 Y (m)',
+          scale: true,
+          axisLabel: { color: '#64748b' },
+          splitLine: { lineStyle: { color: '#edf2f7' } },
+        },
+        series: [
+          {
+            name: '实际行驶轨迹',
+            type: 'line',
+            showSymbol: false,
+            data: coords,
+            lineStyle: { color: '#146cff', width: 2.5 },
+          },
+          {
+            name: '起点',
+            type: 'scatter',
+            symbolSize: 11,
+            data: startPt,
+            itemStyle: { color: '#10b981' },
+          },
+          {
+            name: '最新位置',
+            type: 'scatter',
+            symbolSize: 12,
+            data: endPt,
+            itemStyle: { color: '#ef4444' },
+          },
+        ],
+      },
+      true,
+    )
+  }
+
+  if (timeChartEl.value) {
+    if (!timeChart) timeChart = init(timeChartEl.value)
+    const isSensors = chartMetric.value === 'sensors'
+    const baseList = isSensors ? spts : pts
+    const daysSet = new Set(baseList.map((p) => (p.ts || '').slice(0, 10)))
+    const multiDay = daysSet.size > 1
+    const labels = baseList.map((p) => fmtShortAxisTime(p.ts, multiDay))
+
+    let series: any[] = []
+    let yAxes: any[] = [{ type: 'value', axisLabel: { color: '#64748b' }, splitLine: { lineStyle: { color: '#edf2f7' } } }]
+
+    if (chartMetric.value === 'pose_speed') {
+      series = [
+        {
+          name: '行驶速度 (m/s)',
+          type: 'line',
+          showSymbol: false,
+          smooth: true,
+          data: pts.map((p) => p.speed ?? 0),
+          lineStyle: { color: '#146cff', width: 2 },
+          areaStyle: { color: 'rgba(20,108,255,.10)' },
+        },
+        {
+          name: 'X 坐标 (m)',
+          type: 'line',
+          yAxisIndex: 1,
+          showSymbol: false,
+          smooth: true,
+          data: pts.map((p) => p.x),
+          lineStyle: { color: '#16a34a', width: 1.5, type: 'dashed' },
+        },
+        {
+          name: 'Y 坐标 (m)',
+          type: 'line',
+          yAxisIndex: 1,
+          showSymbol: false,
+          smooth: true,
+          data: pts.map((p) => p.y),
+          lineStyle: { color: '#f59e0b', width: 1.5, type: 'dashed' },
+        },
+      ]
+      yAxes = [
+        { type: 'value', name: '速度 (m/s)', axisLabel: { color: '#64748b' }, splitLine: { lineStyle: { color: '#edf2f7' } } },
+        { type: 'value', name: '坐标 (m)', axisLabel: { color: '#64748b' }, splitLine: { show: false } },
+      ]
+    } else if (chartMetric.value === 'battery_latency') {
+      series = [
+        {
+          name: '电池电量 (%)',
+          type: 'line',
+          showSymbol: false,
+          smooth: true,
+          connectNulls: true,
+          data: pts.map((p) => p.battery),
+          lineStyle: { color: '#059669', width: 2 },
+          areaStyle: { color: 'rgba(5,150,105,.12)' },
+        },
+        {
+          name: '回传延迟 (ms)',
+          type: 'line',
+          yAxisIndex: 1,
+          showSymbol: false,
+          smooth: true,
+          connectNulls: true,
+          data: pts.map((p) => p.latency_ms),
+          lineStyle: { color: '#6366f1', width: 1.6 },
+        },
+      ]
+      yAxes = [
+        { type: 'value', name: '电量 (%)', min: 0, max: 100, axisLabel: { color: '#64748b' }, splitLine: { lineStyle: { color: '#edf2f7' } } },
+        { type: 'value', name: '延迟 (ms)', axisLabel: { color: '#64748b' }, splitLine: { show: false } },
+      ]
+    } else {
+      series = [
+        {
+          name: '烟雾浓度 (ppm)',
+          type: 'line',
+          showSymbol: false,
+          smooth: true,
+          connectNulls: true,
+          data: spts.map((p) => p.smoke),
+          lineStyle: { color: '#ef4444', width: 2 },
+          areaStyle: { color: 'rgba(239,68,68,.10)' },
+        },
+        {
+          name: '顶部红外最高温 (°C)',
+          type: 'line',
+          yAxisIndex: 1,
+          showSymbol: false,
+          smooth: true,
+          connectNulls: true,
+          data: spts.map((p) => p.top_ir_max),
+          lineStyle: { color: '#f97316', width: 2 },
+        },
+      ]
+      yAxes = [
+        { type: 'value', name: '烟雾 (ppm)', axisLabel: { color: '#64748b' }, splitLine: { lineStyle: { color: '#edf2f7' } } },
+        { type: 'value', name: '温度 (°C)', axisLabel: { color: '#64748b' }, splitLine: { show: false } },
+      ]
+    }
+
+    timeChart.setOption(
+      {
+        backgroundColor: 'transparent',
+        tooltip: {
+          trigger: 'axis',
+          backgroundColor: '#fff',
+          borderColor: '#d8e3f0',
+          textStyle: { color: '#1e293b', fontSize: 12 },
+        },
+        legend: { top: 4, left: 'center', textStyle: { color: '#475569', fontSize: 12 } },
+        grid: { left: 52, right: 54, top: 44, bottom: 52 },
+        dataZoom: [{ type: 'inside' }, { type: 'slider', height: 18, bottom: 6 }],
+        xAxis: {
+          type: 'category',
+          data: labels,
+          axisLabel: { color: '#64748b', hideOverlap: true },
+          axisLine: { lineStyle: { color: '#cbd5e1' } },
+        },
+        yAxis: yAxes,
+        series,
+      },
+      true,
+    )
+  }
+}
+
+function renderCommandChart(): void {
+  if (!cmdChartEl.value) return
+  if (!cmdChart) cmdChart = init(cmdChartEl.value)
+  const items = overview.value?.command_breakdown || []
+  const names = items.map((i) => commandNameLabel(i.cmd))
+  cmdChart.setOption(
+    {
+      backgroundColor: 'transparent',
+      tooltip: {
+        trigger: 'axis',
+        axisPointer: { type: 'shadow' },
+        backgroundColor: '#fff',
+        borderColor: '#d8e3f0',
+        textStyle: { color: '#1e293b', fontSize: 12 },
+      },
+      legend: { top: 4, left: 'center', textStyle: { color: '#475569', fontSize: 12 } },
+      grid: { left: 110, right: 26, top: 38, bottom: 26 },
+      xAxis: { type: 'value', name: '次数', axisLabel: { color: '#64748b' }, splitLine: { lineStyle: { color: '#edf2f7' } } },
+      yAxis: { type: 'category', inverse: true, data: names, axisLabel: { color: '#334155', fontSize: 12 } },
+      series: [
+        { name: '执行成功', type: 'bar', stack: 'total', data: items.map((i) => i.succeeded), itemStyle: { color: '#10b981' }, barMaxWidth: 20 },
+        { name: '失败/取消', type: 'bar', stack: 'total', data: items.map((i) => i.failed), itemStyle: { color: '#ef4444' }, barMaxWidth: 20 },
+        {
+          name: '其他/进行中',
+          type: 'bar',
+          stack: 'total',
+          data: items.map((i) => Math.max(0, i.total - i.succeeded - i.failed)),
+          itemStyle: { color: '#94a3b8' },
+          barMaxWidth: 20,
+        },
+      ],
+    },
+    true,
+  )
+}
+
+const resizeAll = (): void => {
+  trajChart?.resize()
+  timeChart?.resize()
+  cmdChart?.resize()
+}
+
+async function loadOverview(): Promise<void> {
+  loading.value = true
+  loadError.value = ''
+  try {
+    const params: Record<string, any> = { days: windowDays.value }
+    if (selectedRobot.value) params.robot_id = selectedRobot.value
+    overview.value = (await api.get('/history/analytics/overview', { params })).data
+    if (!selectedRobot.value && overview.value?.robot_vehicle_id) {
+      selectedRobot.value = overview.value.robot_vehicle_id
+    }
+    selectedBootId.value = ''
+    await nextTick()
+    if (mainTab.value === 'trajectory') renderTrajectoryCharts()
+    if (mainTab.value === 'commands') renderCommandChart()
+  } catch (reason) {
+    loadError.value = errorMessage(reason)
+  } finally {
+    loading.value = false
+  }
+}
+
+async function loadRawTable(nextTab?: typeof rawTab.value): Promise<void> {
+  if (nextTab) rawTab.value = nextTab
+  rawLoading.value = true
+  try {
+    const since = new Date(Date.now() - windowDays.value * 86400_000).toISOString()
+    if (rawTab.value === 'telemetry') {
+      const list = overview.value?.series || []
+      rawRows.value = [...list].reverse()
+    } else if (rawTab.value === 'commands') {
+      rawRows.value = (
+        await api.get('/history/commands', {
+          params: { robot_id: selectedRobot.value || undefined, start: since, limit: 300 },
+        })
+      ).data
+    } else {
+      rawRows.value = (
+        await api.get('/history/tasks', {
+          params: { robot_id: selectedRobot.value || undefined, start: since, limit: 300 },
+        })
+      ).data
+    }
+  } finally {
+    rawLoading.value = false
+  }
+}
+
+function toggleSessionFilter(bootId: string): void {
+  selectedBootId.value = selectedBootId.value === bootId ? '' : bootId
+  if (selectedBootId.value) {
+    mainTab.value = 'trajectory'
+  }
+}
+
+function exportAnalyticsCsv(): void {
+  if (!overview.value) return
+  const lines = [
+    ['时间', '类型', '操作/动作名称', '原始编码', '人员/来源', '目标车辆', '状态', '回执耗时(ms)', '说明'].join(','),
+  ]
+  for (const item of overview.value.timeline) {
+    const p = fmtTimelineTitle(item)
+    const cells = [
+      fmtDateTime(item.occurred_at),
+      KIND_LABELS[item.kind],
+      p.title,
+      p.code,
+      item.actor || '—',
+      item.vehicle_id || '—',
+      stateChipLabel(item.status),
+      item.latency_ms ?? '',
+      fmtReason(item.reason),
+    ].map((c) => `"${String(c).replace(/"/g, '""')}"`)
+    lines.push(cells.join(','))
+  }
+  const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `firebot-data-governance-${selectedRobot.value || 'all'}-${windowDays.value}d.csv`
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  URL.revokeObjectURL(url)
+}
+
+watch([mainTab, chartMetric, selectedBootId], async () => {
+  await nextTick()
+  if (mainTab.value === 'trajectory') {
+    trajChart?.dispose()
+    trajChart = null
+    timeChart?.dispose()
+    timeChart = null
+    renderTrajectoryCharts()
+  } else if (mainTab.value === 'commands') {
+    cmdChart?.dispose()
+    cmdChart = null
+    renderCommandChart()
+    await loadRawTable('commands')
+  } else if (mainTab.value === 'raw') {
+    await loadRawTable()
+  }
+})
+
+onMounted(async () => {
+  if (!monitor.snapshot.robots.length) await monitor.loadSnapshot().catch(() => undefined)
+  selectedRobot.value = monitor.robot?.vehicle_id || monitor.snapshot.robots[0]?.vehicle_id || ''
+  await loadOverview()
+  window.addEventListener('resize', resizeAll)
+})
+
 onUnmounted(() => {
-  window.removeEventListener('resize', resizeChart)
-  chart?.dispose()
+  window.removeEventListener('resize', resizeAll)
+  disposeCharts()
 })
 </script>
 
 <template>
   <PageHeader
-    eyebrow="历史回放"
-    title="历史与回放"
-    description="遥测默认 1 Hz 降采样，同时保存源时间与服务端接收时间。"
-  />
-  <section class="panel history-chart"><div ref="chartEl"></div></section>
-  <section class="panel data-panel">
-    <div class="tabs">
+    eyebrow="数据治理 · 作业会话切片 · 因果证据账本"
+    title="回传数据梳理与运行分析"
+    description="将车端回传的位姿、传感器、控制指令、任务与人工操作按「作业会话 + 因果证据链」自动梳理，全中文呈现车辆运行质量与故障溯源。"
+  >
+    <div class="header-toolbar">
+      <select v-model="selectedRobot" class="toolbar-select" aria-label="选择车辆" @change="loadOverview">
+        <option v-for="r in monitor.snapshot.robots" :key="r.vehicle_id" :value="r.vehicle_id">
+          {{ r.vehicle_id }}
+        </option>
+      </select>
+      <div class="window-pills">
+        <button
+          v-for="opt in WINDOW_OPTIONS"
+          :key="opt.days"
+          type="button"
+          class="window-pill"
+          :class="{ active: windowDays === opt.days }"
+          @click="
+            windowDays = opt.days;
+            loadOverview()
+          "
+        >
+          {{ opt.label }}
+        </button>
+      </div>
+      <button type="button" class="secondary-button compact" :disabled="loading" @click="loadOverview">
+        {{ loading ? '分析中…' : '刷新分析' }}
+      </button>
       <button
-        v-for="item in [
-          ['telemetry', '遥测'],
-          ['commands', '命令'],
-          ['tasks', '任务'],
-        ]"
-        :key="item[0]"
-        :class="{ active: tab === item[0] }"
-        @click="changeTab(item[0] as 'telemetry' | 'commands' | 'tasks')"
+        v-if="overview"
+        type="button"
+        class="secondary-button compact"
+        data-testid="analytics-export-csv"
+        @click="exportAnalyticsCsv"
       >
-        {{ item[1] }}
+        导出中文报告
+      </button>
+    </div>
+  </PageHeader>
+
+  <p v-if="loadError" class="inline-notice" data-theme="error">{{ loadError }}</p>
+
+  <!-- 6 张全中文核心指标卡 -->
+  <section v-if="overview" class="analytics-kpi-grid" data-testid="analytics-kpi-grid">
+    <div class="kpi-card">
+      <span>累计有效里程</span>
+      <strong class="accent">{{ overview.summary.total_distance_m.toFixed(1) }} m</strong>
+      <small>最高速度 {{ overview.summary.max_speed_mps.toFixed(2) }} m/s · 共 {{ overview.summary.session_count }} 次开机作业</small>
+    </div>
+    <div class="kpi-card">
+      <span>定位有效率</span>
+      <strong :class="overview.summary.localization_ok_pct >= 80 ? 'ok' : 'warn'">
+        {{ overview.summary.localization_ok_pct.toFixed(1) }}%
+      </strong>
+      <small>已采集位姿样本 {{ overview.summary.telemetry_count }} 帧</small>
+    </div>
+    <div class="kpi-card">
+      <span>指令响应成功率</span>
+      <strong :class="overview.summary.command_success_pct >= 80 ? 'ok' : 'warn'">
+        {{ overview.summary.command_total ? `${overview.summary.command_success_pct.toFixed(1)}%` : '暂无指令' }}
+      </strong>
+      <small>
+        成功 {{ overview.summary.command_succeeded }} / 共 {{ overview.summary.command_total }} 条
+        {{ overview.summary.command_avg_ack_ms !== null ? `· 平均回执 ${overview.summary.command_avg_ack_ms} ms` : '' }}
+      </small>
+    </div>
+    <div class="kpi-card">
+      <span>任务完成率</span>
+      <strong class="accent">
+        {{ overview.summary.task_total ? `${overview.summary.task_success_pct.toFixed(1)}%` : '暂无任务' }}
+      </strong>
+      <small>完成 {{ overview.summary.task_succeeded }} / 异常取消 {{ overview.summary.task_failed }} / 总 {{ overview.summary.task_total }}</small>
+    </div>
+    <div class="kpi-card">
+      <span>环境传感器极值</span>
+      <strong>
+        {{ overview.summary.max_smoke !== null ? `${overview.summary.max_smoke} ppm` : '未上报' }}
+      </strong>
+      <small>
+        顶红外最高 {{ overview.summary.max_top_ir !== null ? `${overview.summary.max_top_ir} °C` : '未上报' }} · 告警
+        {{ overview.summary.alarm_count }} 次
+      </small>
+    </div>
+    <div class="kpi-card">
+      <span>人工操作与风险</span>
+      <strong>{{ overview.summary.operation_count }} 次</strong>
+      <small>
+        其中高危/危险 {{ overview.summary.dangerous_operation_count }} 次 · 电量
+        {{ overview.summary.latest_battery !== null ? `${overview.summary.latest_battery}%` : '未上报' }}
+      </small>
+    </div>
+  </section>
+
+  <!-- 4 大分析页签 -->
+  <nav class="tabs" role="tablist">
+    <button type="button" role="tab" :class="{ active: mainTab === 'governance' }" @click="mainTab = 'governance'">
+      数据回传梳理与因果时间线
+    </button>
+    <button type="button" role="tab" :class="{ active: mainTab === 'trajectory' }" @click="mainTab = 'trajectory'">
+      轨迹与多维时序曲线
+    </button>
+    <button type="button" role="tab" :class="{ active: mainTab === 'commands' }" @click="mainTab = 'commands'">
+      指令与任务效能分析
+    </button>
+    <button type="button" role="tab" :class="{ active: mainTab === 'raw' }" @click="mainTab = 'raw'">
+      全中文明细回放
+    </button>
+  </nav>
+
+  <!-- 页签 1：数据回传梳理 + 作业会话切片 + 因果证据时间线 -->
+  <section v-if="overview && mainTab === 'governance'" class="governance-layout" data-testid="analytics-governance">
+    <div class="panel block-panel">
+      <header class="block-head">
+        <div>
+          <h3>车端六大回传通道健康账本</h3>
+          <p>按数据类型自动归类校验完整性、延迟与最新回传时间，一眼判断「哪些数据正常、哪些缺失」。</p>
+        </div>
+      </header>
+      <div class="channel-grid">
+        <article v-for="ch in overview.channels" :key="ch.key" class="channel-card" :data-status="ch.status">
+          <div class="channel-top">
+            <strong>{{ ch.name }}</strong>
+            <StateChip :value="ch.status" />
+          </div>
+          <div class="channel-metrics">
+            <span><b>{{ ch.count }}</b> 条记录</span>
+            <span v-if="ch.avg_latency_ms !== null">平均延迟 <b>{{ ch.avg_latency_ms }} ms</b></span>
+            <span>有效率 <b>{{ ch.completeness_pct }}%</b></span>
+          </div>
+          <p class="channel-summary">{{ ch.summary }}</p>
+          <footer class="channel-foot">
+            <span>最新：{{ fmtDateTime(ch.latest_at) }}</span>
+            <code class="mini-code">{{ ch.source_table }}</code>
+          </footer>
+        </article>
+      </div>
+    </div>
+
+    <div class="governance-split">
+      <!-- 左侧：作业会话切片 -->
+      <div class="panel block-panel">
+        <header class="block-head">
+          <div>
+            <h3>作业会话切片（按开机批次自动归档）</h3>
+            <p>借鉴刻行时空会话切片模式：点击任意一次开机作业，可一键跳转查看该次出车的独立轨迹与曲线。</p>
+          </div>
+        </header>
+        <div v-if="!overview.sessions.length" class="empty-tip">当前时间范围内暂无车端遥测作业会话</div>
+        <div v-else class="session-list">
+          <button
+            v-for="s in overview.sessions"
+            :key="s.boot_id"
+            type="button"
+            class="session-row"
+            :class="{ active: selectedBootId === s.boot_id }"
+            @click="toggleSessionFilter(s.boot_id)"
+          >
+            <div class="session-head">
+              <strong>{{ fmtDateTime(s.start_at) }}</strong>
+              <span class="session-dur">{{ fmtDuration(s.duration_sec) }}</span>
+              <code class="mini-code">批次 {{ s.boot_id.slice(0, 8) }}</code>
+            </div>
+            <div class="session-meta">
+              <span>里程 <b>{{ s.distance_m }} m</b></span>
+              <span>定位有效 <b>{{ s.localization_ok_pct }}%</b></span>
+              <span>样本 {{ s.sample_count }} 帧</span>
+              <span>指令 {{ s.command_count }} 条</span>
+              <span>地图 {{ s.map_version }}</span>
+            </div>
+          </button>
+        </div>
+      </div>
+
+      <!-- 右侧：人-指令-任务-告警统一因果证据时间线 -->
+      <div class="panel block-panel">
+        <header class="block-head">
+          <div>
+            <h3>人 · 指令 · 任务 · 告警 统一因果时间线</h3>
+            <p>先看中文动作名称，原始英文编码缩小放旁边；点击「查看证据」可核查完整结构化字段与原始报文。</p>
+          </div>
+          <div class="mini-filter-pills">
+            <button
+              v-for="ft in [
+                ['ALL', '全部'],
+                ['OPERATION', '按钮操作'],
+                ['COMMAND', '控制指令'],
+                ['TASK', '任务'],
+                ['ALARM', '告警'],
+              ]"
+              :key="ft[0]"
+              type="button"
+              class="mini-pill"
+              :class="{ active: timelineFilter === ft[0] }"
+              @click="timelineFilter = ft[0] as typeof timelineFilter"
+            >
+              {{ ft[1] }}
+            </button>
+          </div>
+        </header>
+        <div v-if="!filteredTimeline.length" class="empty-tip">当前筛选条件下暂无事件记录</div>
+        <div v-else class="timeline-list">
+          <article v-for="(item, idx) in filteredTimeline" :key="`${item.occurred_at}-${idx}`" class="timeline-row">
+            <div class="tl-left">
+              <span class="kind-badge" :data-kind="item.kind">{{ KIND_LABELS[item.kind] }}</span>
+              <time class="tl-time">{{ fmtDateTime(item.occurred_at) }}</time>
+            </div>
+            <div class="tl-body">
+              <div class="tl-title-line">
+                <strong class="tl-title">{{ fmtTimelineTitle(item).title }}</strong>
+                <code
+                  v-if="fmtTimelineTitle(item).code && fmtTimelineTitle(item).code !== fmtTimelineTitle(item).title"
+                  class="mini-code"
+                  >{{ fmtTimelineTitle(item).code }}</code
+                >
+                <StateChip :value="item.status" />
+              </div>
+              <div class="tl-sub">
+                <span>操作/来源：{{ item.actor }}</span>
+                <span v-if="item.vehicle_id">车辆：{{ item.vehicle_id }}</span>
+                <span v-if="item.latency_ms !== null">回执耗时：{{ item.latency_ms }} ms</span>
+                <span v-if="item.reason" class="tl-reason">说明：{{ fmtReason(item.reason) }}</span>
+              </div>
+            </div>
+            <button type="button" class="evidence-btn" @click="evidenceDrawer = item">查看证据</button>
+          </article>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 页签 2：2D 真实轨迹 + 多维时序曲线 -->
+  <section v-if="overview && mainTab === 'trajectory'" class="trajectory-layout" data-testid="analytics-trajectory">
+    <div v-if="selectedBootId" class="session-banner">
+      <span>当前已聚焦作业批次：<code>{{ selectedBootId }}</code>（仅显示该次开机行驶数据）</span>
+      <button type="button" class="secondary-button compact" @click="selectedBootId = ''">查看全部时间段</button>
+    </div>
+    <div class="chart-two-col">
+      <div class="panel block-panel">
+        <header class="block-head">
+          <div>
+            <h3>二维行驶轨迹分布（X-Y 平面）</h3>
+            <p>直观还原车辆实际走过的园区路径（绿点为起点，红点为最新位置）。</p>
+          </div>
+        </header>
+        <div ref="trajChartEl" class="chart-box"></div>
+      </div>
+
+      <div class="panel block-panel">
+        <header class="block-head">
+          <div>
+            <h3>时序指标趋势分析</h3>
+            <p>严格按接收时间升序排列，支持鼠标滚轮与底部滑块缩放排查。</p>
+          </div>
+          <div class="mini-filter-pills">
+            <button
+              type="button"
+              class="mini-pill"
+              :class="{ active: chartMetric === 'pose_speed' }"
+              @click="chartMetric = 'pose_speed'"
+            >
+              速度与坐标
+            </button>
+            <button
+              type="button"
+              class="mini-pill"
+              :class="{ active: chartMetric === 'battery_latency' }"
+              @click="chartMetric = 'battery_latency'"
+            >
+              电量与链路延迟
+            </button>
+            <button
+              type="button"
+              class="mini-pill"
+              :class="{ active: chartMetric === 'sensors' }"
+              @click="chartMetric = 'sensors'"
+            >
+              烟雾与红外温度
+            </button>
+          </div>
+        </header>
+        <div ref="timeChartEl" class="chart-box"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 页签 3：指令与任务效能分析 -->
+  <section v-if="overview && mainTab === 'commands'" class="commands-layout" data-testid="analytics-commands">
+    <div class="panel block-panel">
+      <header class="block-head">
+        <div>
+          <h3>各类控制指令执行效能统计</h3>
+          <p>按中文指令归类展示执行成功、失败与平均回执延迟，快速定位高频异常指令。</p>
+        </div>
+      </header>
+      <div v-if="!overview.command_breakdown.length" class="empty-tip">当前时间范围内暂无下发指令统计</div>
+      <div v-else class="cmd-analysis-split">
+        <div ref="cmdChartEl" class="chart-box compact-chart"></div>
+        <table class="summary-table">
+          <thead>
+            <tr>
+              <th>控制指令</th>
+              <th>总次数</th>
+              <th>成功</th>
+              <th>失败/取消</th>
+              <th>成功率</th>
+              <th>平均回执</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="c in overview.command_breakdown" :key="c.cmd">
+              <td>
+                <strong>{{ commandNameLabel(c.cmd) }}</strong>
+                <code class="mini-code ml-1">{{ c.cmd }}</code>
+              </td>
+              <td>{{ c.total }}</td>
+              <td class="text-ok">{{ c.succeeded }}</td>
+              <td class="text-danger">{{ c.failed }}</td>
+              <td><b>{{ c.success_pct }}%</b></td>
+              <td>{{ c.avg_ack_ms !== null ? `${c.avg_ack_ms} ms` : '—' }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="panel data-panel">
+      <header class="block-head pad-head">
+        <h3>近期控制指令与车端回执台账</h3>
+      </header>
+      <DataTable
+        :rows="rawRows"
+        :loading="rawLoading"
+        empty="当前时间窗内无控制指令记录"
+        :columns="[
+          { key: 'issued_at', label: '下发时间' },
+          { key: 'cmd', label: '控制指令' },
+          { key: 'issued_by_name', label: '下发人员' },
+          { key: 'lifecycle_status', label: '指令状态' },
+          { key: 'ack_status', label: '车端回执' },
+          { key: 'ack_latency_ms', label: '回执耗时' },
+          { key: 'ack_reason', label: '说明' },
+        ]"
+      >
+        <template #issued_at="{ value }">{{ fmtDateTime(String(value || '')) }}</template>
+        <template #cmd="{ value }">
+          <span class="inline-action">
+            <strong>{{ commandNameLabel(String(value || '')) }}</strong>
+            <code class="mini-code">{{ value }}</code>
+          </span>
+        </template>
+        <template #lifecycle_status="{ value }"><StateChip :value="String(value || '')" /></template>
+        <template #ack_status="{ value }">
+          <StateChip v-if="value" :value="String(value)" />
+          <span v-else class="muted-text">等待回执</span>
+        </template>
+        <template #ack_latency_ms="{ value }">{{ value !== null && value !== undefined ? `${value} ms` : '—' }}</template>
+        <template #ack_reason="{ value }">{{ fmtReason(String(value || '')) || '—' }}</template>
+      </DataTable>
+    </div>
+  </section>
+
+  <!-- 页签 4：全中文明细回放 -->
+  <section v-if="overview && mainTab === 'raw'" class="panel data-panel" data-testid="analytics-raw">
+    <div class="tabs sub-tabs">
+      <button type="button" :class="{ active: rawTab === 'telemetry' }" @click="loadRawTable('telemetry')">
+        位姿与遥测明细
+      </button>
+      <button type="button" :class="{ active: rawTab === 'commands' }" @click="loadRawTable('commands')">
+        指令下发与回执
+      </button>
+      <button type="button" :class="{ active: rawTab === 'tasks' }" @click="loadRawTable('tasks')">
+        任务执行记录
       </button>
     </div>
     <DataTable
-      :rows="rows"
+      :rows="rawRows"
+      :loading="rawLoading"
+      empty="当前时间范围内暂无明细数据"
       :columns="
-        tab === 'telemetry'
+        rawTab === 'telemetry'
           ? [
-              { key: 'server_received_at', label: '接收时间' },
-              { key: 'x', label: 'X' },
-              { key: 'y', label: 'Y' },
-              { key: 'theta', label: '航向' },
-              { key: 'battery', label: '电量' },
-              { key: 'map_version', label: '地图版本' },
+              { key: 'ts', label: '服务端接收时间' },
+              { key: 'x', label: 'X 坐标 (m)' },
+              { key: 'y', label: 'Y 坐标 (m)' },
+              { key: 'theta_deg', label: '车头航向 (°)' },
+              { key: 'speed', label: '线速度 (m/s)' },
+              { key: 'battery', label: '电池电量' },
+              { key: 'localization_status', label: '定位质量' },
+              { key: 'latency_ms', label: '回传延迟' },
             ]
-          : tab === 'commands'
+          : rawTab === 'commands'
             ? [
-                { key: 'command_id', label: '命令 ID' },
-                { key: 'cmd', label: '命令' },
-                { key: 'lifecycle_status', label: '状态' },
-                { key: 'ack_status', label: 'ACK' },
-                { key: 'issued_at', label: '发出时间' },
+                { key: 'issued_at', label: '下发时间' },
+                { key: 'cmd', label: '控制指令' },
+                { key: 'issued_by_name', label: '下发人员' },
+                { key: 'lifecycle_status', label: '指令状态' },
+                { key: 'ack_status', label: '车端回执' },
+                { key: 'ack_reason', label: '原因说明' },
               ]
             : [
-                { key: 'task_code', label: '任务编号' },
-                { key: 'type', label: '类型' },
-                { key: 'status', label: '状态' },
-                { key: 'progress', label: '进度' },
                 { key: 'created_at', label: '创建时间' },
+                { key: 'task_code', label: '任务编号' },
+                { key: 'type', label: '任务类型' },
+                { key: 'status', label: '当前状态' },
+                { key: 'progress', label: '执行进度' },
+                { key: 'created_by_name', label: '创建人' },
               ]
       "
     >
-      <template #type="{ value }">{{ tab === 'tasks' ? taskTypeLabel(String(value)) : value }}</template>
-      <template #status="{ value }">{{ tab === 'tasks' ? stateChipLabel(String(value)) : value }}</template>
+      <template #ts="{ value }">{{ fmtDateTime(String(value || '')) }}</template>
+      <template #issued_at="{ value }">{{ fmtDateTime(String(value || '')) }}</template>
+      <template #created_at="{ value }">{{ fmtDateTime(String(value || '')) }}</template>
+      <template #theta_deg="{ value }">{{ value !== null && value !== undefined ? `${value}°` : '—' }}</template>
+      <template #speed="{ value }">{{ value !== null && value !== undefined ? `${Number(value).toFixed(2)}` : '0.00' }}</template>
+      <template #battery="{ value }">{{ value !== null && value !== undefined ? `${value}%` : '未上报' }}</template>
+      <template #localization_status="{ value }">{{ localizationLabel(String(value || '')) }}</template>
+      <template #latency_ms="{ value }">{{ value !== null && value !== undefined ? `${value} ms` : '—' }}</template>
+      <template #cmd="{ value }">
+        <span class="inline-action">
+          <strong>{{ commandNameLabel(String(value || '')) }}</strong>
+          <code class="mini-code">{{ value }}</code>
+        </span>
+      </template>
+      <template #lifecycle_status="{ value }"><StateChip :value="String(value || '')" /></template>
+      <template #ack_status="{ value }">
+        <StateChip v-if="value" :value="String(value)" />
+        <span v-else class="muted-text">等待回执</span>
+      </template>
+      <template #ack_reason="{ value }">{{ fmtReason(String(value || '')) || '—' }}</template>
+      <template #type="{ value }">{{ taskTypeLabel(String(value || '')) }}</template>
+      <template #status="{ value }"><StateChip :value="String(value || '')" /></template>
+      <template #progress="{ value }">{{ `${Math.round(Number(value || 0) <= 1 ? Number(value || 0) * 100 : Number(value || 0))}%` }}</template>
     </DataTable>
   </section>
+
+  <!-- 因果证据详情抽屉 -->
+  <div v-if="evidenceDrawer" class="drawer-shade" @click.self="evidenceDrawer = null">
+    <div class="drawer-card" data-testid="analytics-evidence-drawer">
+      <button type="button" class="modal-close" aria-label="关闭" @click="evidenceDrawer = null">×</button>
+      <h2>事件证据详情</h2>
+      <div class="evidence-headline">
+        <span class="kind-badge" :data-kind="evidenceDrawer.kind">{{ KIND_LABELS[evidenceDrawer.kind] }}</span>
+        <strong>{{ fmtTimelineTitle(evidenceDrawer).title }}</strong>
+        <code class="mini-code">{{ fmtTimelineTitle(evidenceDrawer).code }}</code>
+      </div>
+      <dl class="detail-grid">
+        <dt>发生时间</dt>
+        <dd>{{ fmtDateTime(evidenceDrawer.occurred_at) }}</dd>
+        <dt>操作人员 / 来源</dt>
+        <dd>{{ evidenceDrawer.actor || '—' }}</dd>
+        <dt>目标车辆</dt>
+        <dd>{{ evidenceDrawer.vehicle_id || '—' }}</dd>
+        <dt>执行状态</dt>
+        <dd>{{ stateChipLabel(evidenceDrawer.status) }}</dd>
+        <dt v-if="evidenceDrawer.latency_ms !== null">回执耗时</dt>
+        <dd v-if="evidenceDrawer.latency_ms !== null">{{ evidenceDrawer.latency_ms }} ms</dd>
+        <dt v-if="evidenceDrawer.reason">原因说明</dt>
+        <dd v-if="evidenceDrawer.reason">{{ fmtReason(evidenceDrawer.reason) }}</dd>
+        <template v-for="(val, key) in evidenceDrawer.evidence" :key="key">
+          <dt>{{ detailFieldLabel(String(key)) }}</dt>
+          <dd :class="{ 'evidence-json': typeof val === 'object' && val !== null }">
+            {{ val === null || val === undefined || val === '' ? '—' : typeof val === 'object' ? JSON.stringify(val, null, 2) : val }}
+          </dd>
+        </template>
+      </dl>
+    </div>
+  </div>
 </template>
+
+<style scoped>
+.header-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.toolbar-select {
+  height: 32px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  padding: 0 10px;
+  font-size: 13px;
+  background: #fff;
+  color: #1e293b;
+}
+.window-pills {
+  display: inline-flex;
+  background: #f1f5f9;
+  border-radius: 8px;
+  padding: 2px;
+  gap: 2px;
+}
+.window-pill {
+  border: none;
+  background: transparent;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #475569;
+  cursor: pointer;
+}
+.window-pill.active {
+  background: #146cff;
+  color: #fff;
+}
+.analytics-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.kpi-card {
+  background: #fff;
+  border: 1px solid #dee6f2;
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.kpi-card span {
+  font-size: 12px;
+  color: #5f6f89;
+}
+.kpi-card strong {
+  font-size: 21px;
+  font-weight: 700;
+  color: #1f3254;
+  font-variant-numeric: tabular-nums;
+}
+.kpi-card strong.accent {
+  color: #146cff;
+}
+.kpi-card strong.ok {
+  color: #059669;
+}
+.kpi-card strong.warn {
+  color: #d97706;
+}
+.kpi-card small {
+  font-size: 11px;
+  color: #64748b;
+}
+.governance-layout,
+.trajectory-layout,
+.commands-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.block-panel {
+  padding: 14px 16px;
+}
+.block-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.block-head.pad-head {
+  padding: 14px 16px 0;
+  margin-bottom: 8px;
+}
+.block-head h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: #1e293b;
+}
+.block-head p {
+  margin: 3px 0 0;
+  font-size: 12px;
+  color: #64748b;
+}
+.channel-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 10px;
+}
+.channel-card {
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 11px 13px;
+  background: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.channel-card[data-status='HEALTHY'] {
+  border-left: 3px solid #10b981;
+}
+.channel-card[data-status='DEGRADED'] {
+  border-left: 3px solid #f59e0b;
+}
+.channel-card[data-status='EMPTY'] {
+  border-left: 3px solid #cbd5e1;
+}
+.channel-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.channel-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 12px;
+  color: #334155;
+}
+.channel-summary {
+  margin: 0;
+  font-size: 12px;
+  color: #475569;
+}
+.channel-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: #64748b;
+}
+.governance-split {
+  display: grid;
+  grid-template-columns: minmax(320px, 0.95fr) minmax(420px, 1.45fr);
+  gap: 14px;
+}
+@media (max-width: 1100px) {
+  .governance-split,
+  .chart-two-col,
+  .cmd-analysis-split {
+    grid-template-columns: 1fr !important;
+  }
+}
+.session-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 460px;
+  overflow-y: auto;
+}
+.session-row {
+  text-align: left;
+  border: 1px solid #e2e8f0;
+  background: #fff;
+  border-radius: 9px;
+  padding: 10px 12px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.session-row:hover {
+  border-color: #93c5fd;
+  background: #f8fbff;
+}
+.session-row.active {
+  border-color: #146cff;
+  background: #eff6ff;
+}
+.session-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: #1e293b;
+}
+.session-dur {
+  font-size: 11px;
+  font-weight: 600;
+  color: #146cff;
+  background: #dbeafe;
+  border-radius: 999px;
+  padding: 1px 8px;
+}
+.session-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 11.5px;
+  color: #475569;
+}
+.mini-filter-pills {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.mini-pill {
+  border: 1px solid #cbd5e1;
+  background: #fff;
+  color: #475569;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.mini-pill.active {
+  background: #146cff;
+  border-color: #146cff;
+  color: #fff;
+}
+.timeline-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 460px;
+  overflow-y: auto;
+}
+.timeline-row {
+  display: grid;
+  grid-template-columns: 152px 1fr auto;
+  gap: 10px;
+  align-items: center;
+  border: 1px solid #e2e8f0;
+  border-radius: 9px;
+  padding: 9px 11px;
+  background: #fff;
+}
+.tl-left {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.tl-time {
+  font-size: 11px;
+  color: #64748b;
+  font-variant-numeric: tabular-nums;
+}
+.kind-badge {
+  display: inline-block;
+  width: fit-content;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+}
+.kind-badge[data-kind='OPERATION'] {
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+.kind-badge[data-kind='COMMAND'] {
+  background: #f0fdf4;
+  color: #15803d;
+}
+.kind-badge[data-kind='TASK'] {
+  background: #fefce8;
+  color: #a16207;
+}
+.kind-badge[data-kind='ALARM'] {
+  background: #fef2f2;
+  color: #b91c1c;
+}
+.tl-title-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tl-title {
+  font-size: 13px;
+  color: #0f172a;
+}
+.tl-sub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: #64748b;
+}
+.tl-reason {
+  color: #b45309;
+}
+.evidence-btn {
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 4px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.evidence-btn:hover {
+  border-color: #146cff;
+  color: #146cff;
+}
+.mini-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  color: #64748b;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  border-radius: 4px;
+  padding: 0 5px;
+}
+.ml-1 {
+  margin-left: 6px;
+}
+.chart-two-col {
+  display: grid;
+  grid-template-columns: 1fr 1.2fr;
+  gap: 14px;
+}
+.chart-box {
+  width: 100%;
+  height: 360px;
+}
+.chart-box.compact-chart {
+  height: 290px;
+}
+.session-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1e40af;
+  border-radius: 9px;
+  padding: 8px 14px;
+  font-size: 12.5px;
+}
+.cmd-analysis-split {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  gap: 14px;
+  align-items: start;
+}
+.summary-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+.summary-table th,
+.summary-table td {
+  padding: 8px 10px;
+  text-align: left;
+  border-bottom: 1px solid #edf2f7;
+}
+.summary-table th {
+  background: #f8fafc;
+  color: #475569;
+  font-weight: 700;
+}
+.text-ok {
+  color: #059669;
+  font-weight: 600;
+}
+.text-danger {
+  color: #dc2626;
+  font-weight: 600;
+}
+.inline-action {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.muted-text {
+  color: #94a3b8;
+  font-size: 12px;
+}
+.sub-tabs {
+  padding: 10px 14px 0;
+}
+.empty-tip {
+  padding: 28px;
+  text-align: center;
+  color: #64748b;
+  font-size: 13px;
+}
+.evidence-headline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-size: 14px;
+}
+.evidence-json {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  white-space: pre-wrap;
+  word-break: break-all;
+  background: #f8fafc;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid #e2e8f0;
+}
+</style>

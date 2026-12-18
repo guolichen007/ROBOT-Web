@@ -37,8 +37,9 @@ let sessionEpoch = 0
 let disposed = false
 // 有界自动重连（R2-15）：仅「用户已建立过会话 + 流仍 active + 短暂断开」时允许，
 // 次数/退避有界，epoch 防旧连接污染；用户从未点击播放绝不拉视频。
-const MAX_RECONNECT_ATTEMPTS = 3
+const MAX_RECONNECT_ATTEMPTS = 6
 const RECONNECT_BASE_DELAY_MS = 1000
+const RECONNECT_MAX_DELAY_MS = 10_000
 let hadLiveSession = false
 let reconnectAttempts = 0
 let reconnectTimer: number | undefined
@@ -47,15 +48,21 @@ let reconnectTimer: number | undefined
 // - WebRTC connected / ontrack 只代表传输就绪，**首个真实解码帧**到达前保持 CONNECTING（“等待首帧”）；
 // - 以浏览器真实解码帧（requestVideoFrameCallback；不支持时 currentTime 推进）为准，
 //   连续 STALL_MS 无新帧 → stalled（隐藏「实时」、显示“画面中断”），新帧到达即恢复；
+// - 连续 STALL_RECONNECT_MS（12s）持续卡死且曾有有效画面 → 触发有界自动重连，避免 5G 切换后永久黑屏；
 // - 每次 watchFrames 取得新 watchToken 并取消旧 rVFC 回调与定时器（ontrack 与 connectionstatechange
 //   都会调用，必须幂等），回调同时校验会话 epoch，旧会话/切车/销毁后的帧不得改写当前状态。
 const STALL_MS = 3000
+const STALL_RECONNECT_MS = 12_000
 const FIRST_FRAME_TIMEOUT_MS = 10_000
 const stalled = ref(false)
 const firstFrameAt = ref<number | null>(null)
+const liveStatsText = ref('')
 let lastFrameAt = 0
 let lastMediaTime = -1
 let stallTimer: number | undefined
+let stallTickCount = 0
+let prevBytesReceived = 0
+let prevStatsTs = 0
 let watchToken = 0
 let watchedVideo: HTMLVideoElement | null = null
 let frameHandle: number | undefined
@@ -80,12 +87,57 @@ function onFrame(epoch: number): void {
   if (stalled.value) stalled.value = false
 }
 
+async function sampleWebRtcStats(epoch: number): Promise<void> {
+  const pc = peer
+  if (!pc || epoch !== sessionEpoch || disposed || typeof pc.getStats !== 'function') return
+  try {
+    const report = await pc.getStats()
+    if (epoch !== sessionEpoch || disposed) return
+    let bytes = 0
+    let ts = 0
+    let fps: number | null = null
+    let lost = 0
+    let recv = 0
+    let rttMs: number | null = null
+    report.forEach((stat: Record<string, any>) => {
+      if (stat.type === 'inbound-rtp' && stat.kind === 'video') {
+        bytes = Number(stat.bytesReceived || 0)
+        ts = Number(stat.timestamp || 0)
+        if (typeof stat.framesPerSecond === 'number') fps = Math.round(stat.framesPerSecond)
+        lost = Number(stat.packetsLost || 0)
+        recv = Number(stat.packetsReceived || 0)
+      } else if (stat.type === 'candidate-pair' && stat.state === 'succeeded' && typeof stat.currentRoundTripTime === 'number') {
+        rttMs = Math.round(stat.currentRoundTripTime * 1000)
+      }
+    })
+    const parts: string[] = []
+    if (prevStatsTs > 0 && ts > prevStatsTs && bytes >= prevBytesReceived) {
+      const kbps = ((bytes - prevBytesReceived) * 8) / (ts - prevStatsTs)
+      parts.push(kbps >= 1000 ? `${(kbps / 1000).toFixed(1)} Mbps` : `${Math.round(kbps)} kbps`)
+    }
+    if (ts > 0) {
+      prevBytesReceived = bytes
+      prevStatsTs = ts
+    }
+    if (fps !== null) parts.push(`${fps} fps`)
+    if (recv + lost > 0) {
+      const lossPct = ((lost * 100) / (recv + lost)).toFixed(1)
+      if (lost > 0) parts.push(`丢包 ${lossPct}%`)
+    }
+    if (rttMs !== null) parts.push(`${rttMs}ms`)
+    liveStatsText.value = parts.join(' · ')
+  } catch {
+    /* ignore transient stats errors */
+  }
+}
+
 function watchFrames(el: HTMLVideoElement, epoch: number): void {
   if (watchedVideo === el && stallTimer !== undefined && watchEpoch === epoch) return // 同会话幂等
   stopFrameWatch()
   const token = ++watchToken
   watchedVideo = el
   watchEpoch = epoch
+  stallTickCount = 0
   const fv = el as FrameVideo
   const hasRvfc = typeof fv.requestVideoFrameCallback === 'function'
   if (hasRvfc) {
@@ -100,12 +152,26 @@ function watchFrames(el: HTMLVideoElement, epoch: number): void {
   watchStartedAt = lastFrameAt
   stallTimer = window.setInterval(() => {
     if (token !== watchToken || epoch !== sessionEpoch) return
+    stallTickCount += 1
     if (!hasRvfc && el.currentTime !== lastMediaTime) {
       if (lastMediaTime >= 0) onFrame(epoch)
       lastMediaTime = el.currentTime
     }
     if (firstFrameAt.value !== null && state.value === 'LIVE') {
-      if (performance.now() - lastFrameAt > STALL_MS) stalled.value = true
+      const silentMs = performance.now() - lastFrameAt
+      if (silentMs > STALL_MS) stalled.value = true
+      if (silentMs > STALL_RECONNECT_MS && hadLiveSession && props.stream?.stream_id) {
+        const sid = props.stream.stream_id
+        stopFrameWatch()
+        peer?.close()
+        peer = null
+        if (video.value) video.value.srcObject = null
+        state.value = 'CONNECTING'
+        detail.value = '画面长时间中断，正在自动重连…'
+        scheduleReconnect(epoch, sid)
+        return
+      }
+      if (stallTickCount % 4 === 0) void sampleWebRtcStats(epoch)
     } else if (performance.now() - watchStartedAt > FIRST_FRAME_TIMEOUT_MS) {
       // 传输已建立但始终没有可解码画面：不得停留在“连接中”，按失败处理
       onNoFirstFrame(epoch)
@@ -145,6 +211,9 @@ function stopFrameWatch(): void {
   stallTimer = undefined
   stalled.value = false
   firstFrameAt.value = null
+  liveStatsText.value = ''
+  prevBytesReceived = 0
+  prevStatsTs = 0
   lastMediaTime = -1
 }
 
@@ -230,7 +299,7 @@ function scheduleReconnect(epoch: number, streamId: string): void {
     }
     return
   }
-  const delay = RECONNECT_BASE_DELAY_MS * 2 ** reconnectAttempts
+  const delay = Math.min(RECONNECT_MAX_DELAY_MS, RECONNECT_BASE_DELAY_MS * 2 ** reconnectAttempts)
   reconnectAttempts += 1
   reconnectTimer = window.setTimeout(() => {
     reconnectTimer = undefined
@@ -429,7 +498,8 @@ onUnmounted(() => {
         :data-level="connectionLevel"
         :title="`stream ${stream?.stream_id} · ${stream?.camera_type} · WebRTC/WHEP`"
       >
-        {{ CONNECTION_LABEL[connectionLevel] }} · 最后帧 {{ lastFrameText }}
+        {{ CONNECTION_LABEL[connectionLevel]
+        }}{{ liveStatsText ? ` · ${liveStatsText}` : '' }} · 最后帧 {{ lastFrameText }}
       </div>
       <div v-if="state === 'LIVE' && !stalled" class="video-live-tag">{{ streamStateLabel(state) }}</div>
       <div v-if="state === 'LIVE' && stalled" class="video-stalled" data-video-stalled role="status">

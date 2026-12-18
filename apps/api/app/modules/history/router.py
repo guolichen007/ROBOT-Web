@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import csv
 import io
-from datetime import datetime
+import math
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from app.core.audit import write_audit
@@ -21,6 +23,7 @@ from app.core.audit_archive import (
     save_retention_policy,
 )
 from app.core.dependencies import AuthContext, CurrentAuth, DbSession, request_meta
+from app.core.events import get_redis
 from app.core.scope import alarm_scope_clause, scoped_robot_ids, task_scope_clause
 from app.core.serialization import serialize_model
 from app.db.models import (
@@ -257,15 +260,19 @@ def audit_rows(
         query = query.where(AuditLog.user_id == user_id)
     if robot_id:
         query = query.where(AuditLog.robot_id == find_robot(db, robot_id, auth).id)
-    if action:
-        query = query.where(AuditLog.action.ilike(f"%{action}%"))
+    action_q = (action or "").strip()
+    is_ascii_code_filter = bool(action_q) and action_q.isascii() and " " not in action_q
+    if is_ascii_code_filter:
+        query = query.where(AuditLog.action.ilike(f"%{action_q}%"))
     if result:
         query = query.where(AuditLog.result == result)
     query = query.where(*audit_scope_filters(db, auth))
-    fetch_limit = min(max(limit * 3 if (risk_level or dangerous_only) else limit, limit), EXPORT_MAX_ROWS)
+    need_post_filter = bool(risk_level or dangerous_only or (action_q and not is_ascii_code_filter))
+    fetch_limit = min(max(limit * 3 if need_post_filter else limit, limit), EXPORT_MAX_ROWS)
     query = range_filter(query, AuditLog.created_at, start, end).limit(fetch_limit)
     robots, users = _names(db)
     want_risk = (risk_level or "").upper()
+    action_q_lower = action_q.lower()
     rows = []
     for log in db.scalars(query).all():
         item = enrich_audit_row(log, users=users, robots=robots)
@@ -273,6 +280,18 @@ def audit_rows(
             continue
         if want_risk and item["risk_level"] != want_risk:
             continue
+        if action_q and not is_ascii_code_filter:
+            haystack = " ".join(
+                [
+                    str(item.get("action") or ""),
+                    str(item.get("button_label") or ""),
+                    str(item.get("user_name") or ""),
+                    str(item.get("robot_vehicle_id") or ""),
+                    str((item.get("after_json") or {}).get("reason") or ""),
+                ]
+            ).lower()
+            if action_q_lower not in haystack:
+                continue
         rows.append(item)
         if len(rows) >= min(limit, EXPORT_MAX_ROWS):
             break
@@ -308,13 +327,556 @@ def plan_previews(
 
 
 @router.get("/commands")
-def commands(db: DbSession, auth: CurrentAuth, limit: int = 1000) -> list[dict]:
+def commands(
+    db: DbSession,
+    auth: CurrentAuth,
+    robot_id: str | None = None,
+    start: datetime | None = None,
+    end: datetime | None = None,
+    limit: int = 1000,
+) -> list[dict]:
     _require(auth, "robot.read")
-    query = select(Command).order_by(Command.issued_at.desc()).limit(min(limit, EXPORT_MAX_ROWS))
+    query = select(Command).order_by(Command.issued_at.desc())
     visible = scoped_robot_ids(db, auth)
     if visible is not None:
         query = query.where(Command.robot_id.in_(visible or {""}))
-    return [serialize_model(x) for x in db.scalars(query).all()]
+    if robot_id:
+        query = query.where(Command.robot_id == find_robot(db, robot_id, auth).id)
+    query = range_filter(query, Command.issued_at, start, end).limit(min(limit, EXPORT_MAX_ROWS))
+    robots, users = _names(db)
+    rows = []
+    for cmd in db.scalars(query).all():
+        item = serialize_model(cmd)
+        item["robot_vehicle_id"] = robots.get(cmd.robot_id)
+        item["issued_by_name"] = users.get(cmd.issued_by)
+        if cmd.ack_at and cmd.issued_at:
+            item["ack_latency_ms"] = max(0, int((cmd.ack_at - cmd.issued_at).total_seconds() * 1000))
+        else:
+            item["ack_latency_ms"] = None
+        rows.append(item)
+    return rows
+
+
+def _downsample(items: list[Any], max_points: int) -> list[Any]:
+    if len(items) <= max_points:
+        return items
+    step = (len(items) - 1) / float(max_points - 1)
+    return [items[min(len(items) - 1, int(round(i * step)))] for i in range(max_points)]
+
+
+def _safe_iso(dt: datetime | None) -> str | None:
+    return dt.isoformat() if dt else None
+
+
+def _latency_ms(src: datetime | None, dst: datetime | None) -> int | None:
+    if not src or not dst:
+        return None
+    val = int((dst - src).total_seconds() * 1000)
+    # 过滤时钟未同步产生的极端负值/超大异常值
+    if val < -60_000 or val > 600_000:
+        return None
+    return max(0, val)
+
+
+@router.get("/analytics/overview")
+def analytics_overview(
+    db: DbSession,
+    auth: CurrentAuth,
+    robot_id: str | None = None,
+    days: int = 7,
+) -> dict[str, Any]:
+    """回传数据梳理与运行分析总览（融合时空会话切片 + 通道治理 + 因果证据账本）。"""
+    _require(auth, "robot.read")
+    window_days = max(1, min(int(days or 7), 90))
+    now_dt = datetime.now(UTC)
+    since = now_dt - timedelta(days=window_days)
+
+    robots_map, users_map = _names(db)
+    target_robot: Robot | None = None
+    if robot_id:
+        target_robot = find_robot(db, robot_id, auth)
+    else:
+        visible = scoped_robot_ids(db, auth)
+        q_robot = select(Robot).order_by(Robot.vehicle_id)
+        if visible is not None:
+            q_robot = q_robot.where(Robot.id.in_(visible or {""}))
+        target_robot = db.scalars(q_robot).first()
+
+    # 1) 遥测样本（按时间升序，用于里程、速度、定位率、会话切片与曲线）
+    telemetry_rows: list[TelemetrySample] = []
+    sensor_rows: list[SensorSample] = []
+    if target_robot is not None:
+        telemetry_rows = list(
+            db.scalars(
+                select(TelemetrySample)
+                .where(
+                    TelemetrySample.robot_id == target_robot.id,
+                    TelemetrySample.server_received_at >= since,
+                )
+                .order_by(TelemetrySample.server_received_at.desc())
+                .limit(6000)
+            ).all()
+        )
+        telemetry_rows.reverse()
+
+        sensor_rows = list(
+            db.scalars(
+                select(SensorSample)
+                .where(
+                    SensorSample.robot_id == target_robot.id,
+                    SensorSample.server_received_at >= since,
+                )
+                .order_by(SensorSample.server_received_at.desc())
+                .limit(4000)
+            ).all()
+        )
+        sensor_rows.reverse()
+
+    # 2) 命令、任务、告警、操作日志（同时间窗 & 同权限范围）
+    cmd_q = select(Command).where(Command.issued_at >= since).order_by(Command.issued_at.desc()).limit(1000)
+    visible = scoped_robot_ids(db, auth)
+    if visible is not None:
+        cmd_q = cmd_q.where(Command.robot_id.in_(visible or {""}))
+    if target_robot is not None:
+        cmd_q = cmd_q.where(Command.robot_id == target_robot.id)
+    cmd_list = list(db.scalars(cmd_q).all())
+
+    task_list = task_rows(
+        db,
+        auth,
+        robot_id=target_robot.vehicle_id if target_robot else None,
+        status=None,
+        type_=None,
+        start=since,
+        end=None,
+        limit=500,
+    )
+
+    alarm_list: list[dict[str, Any]] = []
+    if "alarm.read" in auth.permissions:
+        alarm_list = alarm_rows(
+            db,
+            auth,
+            robot_id=target_robot.vehicle_id if target_robot else None,
+            state=None,
+            start=since,
+            end=None,
+            limit=300,
+        )
+
+    op_list: list[dict[str, Any]] = []
+    if "audit.read" in auth.permissions:
+        op_list = audit_rows(
+            db,
+            auth,
+            operations_only=True,
+            user_id=None,
+            robot_id=target_robot.vehicle_id if target_robot else None,
+            action=None,
+            result=None,
+            start=since,
+            end=None,
+            limit=400,
+        )
+
+    # 3) 计算里程、速度、定位有效率、延迟与 boot_id 会话切片
+    total_distance = 0.0
+    max_speed = 0.0
+    speeds: list[float] = []
+    loc_ok = 0
+    batteries: list[float] = []
+    telemetry_latencies: list[int] = []
+    sessions_map: dict[str, dict[str, Any]] = {}
+
+    prev_sample: TelemetrySample | None = None
+    for s in telemetry_rows:
+        bid = s.boot_id or "unknown-boot"
+        sess = sessions_map.get(bid)
+        if sess is None:
+            sess = {
+                "boot_id": bid,
+                "start_at": s.server_received_at,
+                "end_at": s.server_received_at,
+                "sample_count": 0,
+                "loc_ok_count": 0,
+                "distance_m": 0.0,
+                "map_version": s.map_version,
+                "max_smoke": None,
+                "max_top_ir": None,
+                "command_count": 0,
+                "task_count": 0,
+                "alarm_count": 0,
+            }
+            sessions_map[bid] = sess
+        sess["end_at"] = s.server_received_at
+        sess["sample_count"] += 1
+        if s.map_version:
+            sess["map_version"] = s.map_version
+
+        loc_str = str(s.localization_status or "").upper()
+        if loc_str in ("OK", "GOOD", "VALID", "VALID_SOURCE"):
+            loc_ok += 1
+            sess["loc_ok_count"] += 1
+
+        if s.battery is not None:
+            batteries.append(float(s.battery))
+
+        lat = _latency_ms(s.source_timestamp, s.server_received_at)
+        if lat is not None:
+            telemetry_latencies.append(lat)
+
+        step_speed: float | None = abs(float(s.linear_speed)) if s.linear_speed is not None else None
+        if prev_sample is not None and prev_sample.boot_id == s.boot_id:
+            dt_sec = (s.server_received_at - prev_sample.server_received_at).total_seconds()
+            step_dist = math.hypot(float(s.x) - float(prev_sample.x), float(s.y) - float(prev_sample.y))
+            # 过滤单步 >10m 的定位跳变毛刺，保留真实行驶位移
+            if 0.02 <= step_dist <= 10.0 and 0.0 < dt_sec <= 15.0:
+                total_distance += step_dist
+                sess["distance_m"] += step_dist
+                if step_speed is None:
+                    step_speed = min(step_dist / dt_sec, 5.0)
+        if step_speed is not None:
+            speeds.append(step_speed)
+            if step_speed > max_speed:
+                max_speed = step_speed
+        prev_sample = s
+
+    # 传感器统计与归并到会话
+    smokes: list[float] = []
+    top_irs: list[float] = []
+    sensor_latencies: list[int] = []
+    for ss in sensor_rows:
+        if ss.smoke is not None:
+            smokes.append(float(ss.smoke))
+        if ss.top_ir_max is not None:
+            top_irs.append(float(ss.top_ir_max))
+        lat = _latency_ms(ss.source_timestamp, ss.server_received_at)
+        if lat is not None:
+            sensor_latencies.append(lat)
+        sess = sessions_map.get(ss.boot_id or "")
+        if sess is not None:
+            if ss.smoke is not None:
+                sess["max_smoke"] = max(float(ss.smoke), sess["max_smoke"]) if sess["max_smoke"] is not None else float(ss.smoke)
+            if ss.top_ir_max is not None:
+                sess["max_top_ir"] = max(float(ss.top_ir_max), sess["max_top_ir"]) if sess["max_top_ir"] is not None else float(ss.top_ir_max)
+
+    # 命令统计 + 分类效能
+    cmd_succeeded = 0
+    cmd_failed = 0
+    cmd_ack_latencies: list[int] = []
+    cmd_breakdown_map: dict[str, dict[str, Any]] = {}
+    for c in cmd_list:
+        st = str(c.lifecycle_status or "").upper()
+        ack_st = str(c.ack_status or "").upper()
+        is_ok = st in ("SUCCEEDED", "ACKNOWLEDGED", "COMPLETED") or ack_st in ("ACCEPTED", "OK", "SUCCEEDED")
+        is_fail = st in ("FAILED", "REJECTED", "EXPIRED", "CANCELLED") or ack_st in ("REJECTED", "FAILED", "ERROR")
+        if is_ok and not is_fail:
+            cmd_succeeded += 1
+        elif is_fail:
+            cmd_failed += 1
+        ack_ms = _latency_ms(c.issued_at, c.ack_at)
+        if ack_ms is not None:
+            cmd_ack_latencies.append(ack_ms)
+
+        bucket = cmd_breakdown_map.setdefault(
+            c.cmd,
+            {"cmd": c.cmd, "total": 0, "succeeded": 0, "failed": 0, "ack_ms_list": []},
+        )
+        bucket["total"] += 1
+        if is_ok and not is_fail:
+            bucket["succeeded"] += 1
+        elif is_fail:
+            bucket["failed"] += 1
+        if ack_ms is not None:
+            bucket["ack_ms_list"].append(ack_ms)
+
+        for sess in sessions_map.values():
+            if sess["start_at"] <= c.issued_at <= sess["end_at"]:
+                sess["command_count"] += 1
+                break
+
+    command_breakdown = []
+    for b in sorted(cmd_breakdown_map.values(), key=lambda x: x["total"], reverse=True)[:12]:
+        avg_ms = int(sum(b["ack_ms_list"]) / len(b["ack_ms_list"])) if b["ack_ms_list"] else None
+        command_breakdown.append(
+            {
+                "cmd": b["cmd"],
+                "total": b["total"],
+                "succeeded": b["succeeded"],
+                "failed": b["failed"],
+                "success_pct": round(b["succeeded"] * 100.0 / b["total"], 1) if b["total"] else 0.0,
+                "avg_ack_ms": avg_ms,
+            }
+        )
+
+    # 任务统计
+    task_succeeded = sum(1 for t in task_list if str(t.get("status") or "").upper() == "SUCCEEDED")
+    task_failed = sum(1 for t in task_list if str(t.get("status") or "").upper() in ("FAILED", "CANCELLED"))
+
+    # 4) 回传通道治理账本（借鉴 coScene + TDengine + REA Evidence Ledger）
+    tel_count = len(telemetry_rows)
+    loc_pct = round(loc_ok * 100.0 / tel_count, 1) if tel_count else 0.0
+    bat_pct = round(len(batteries) * 100.0 / tel_count, 1) if tel_count else 0.0
+    cmd_pct = round(cmd_succeeded * 100.0 / len(cmd_list), 1) if cmd_list else 0.0
+    task_pct = round(task_succeeded * 100.0 / len(task_list), 1) if task_list else 0.0
+    dangerous_ops = sum(1 for o in op_list if o.get("is_dangerous"))
+
+    channels = [
+        {
+            "key": "telemetry",
+            "name": "位姿与底盘遥测",
+            "source_table": "telemetry_samples",
+            "count": tel_count,
+            "latest_at": _safe_iso(telemetry_rows[-1].server_received_at) if telemetry_rows else None,
+            "avg_latency_ms": int(sum(telemetry_latencies) / len(telemetry_latencies)) if telemetry_latencies else None,
+            "completeness_pct": loc_pct,
+            "status": "HEALTHY" if tel_count > 0 and loc_pct >= 80 else ("DEGRADED" if tel_count > 0 else "EMPTY"),
+            "summary": f"定位有效率 {loc_pct}% · 电量字段覆盖 {bat_pct}% · 里程 {total_distance:.1f} m" if tel_count else "该时间窗内无位姿回传",
+        },
+        {
+            "key": "sensors",
+            "name": "烟雾与红外传感",
+            "source_table": "sensor_samples",
+            "count": len(sensor_rows),
+            "latest_at": _safe_iso(sensor_rows[-1].server_received_at) if sensor_rows else None,
+            "avg_latency_ms": int(sum(sensor_latencies) / len(sensor_latencies)) if sensor_latencies else None,
+            "completeness_pct": round(len(smokes) * 100.0 / len(sensor_rows), 1) if sensor_rows else 0.0,
+            "status": "HEALTHY" if sensor_rows else "EMPTY",
+            "summary": (
+                f"烟雾峰值 {max(smokes):.1f} ppm · 顶红外最高 {max(top_irs):.1f} °C"
+                if smokes or top_irs
+                else "该时间窗内无传感器回传"
+            ),
+        },
+        {
+            "key": "commands",
+            "name": "控制指令与车端回执",
+            "source_table": "commands",
+            "count": len(cmd_list),
+            "latest_at": _safe_iso(cmd_list[0].issued_at) if cmd_list else None,
+            "avg_latency_ms": int(sum(cmd_ack_latencies) / len(cmd_ack_latencies)) if cmd_ack_latencies else None,
+            "completeness_pct": cmd_pct,
+            "status": "HEALTHY" if cmd_list and cmd_pct >= 80 else ("DEGRADED" if cmd_list else "EMPTY"),
+            "summary": f"成功 {cmd_succeeded} / 失败 {cmd_failed} · 回执率 {cmd_pct}%" if cmd_list else "该时间窗内无下发指令",
+        },
+        {
+            "key": "tasks",
+            "name": "巡检 / 导航 / 返航任务",
+            "source_table": "tasks",
+            "count": len(task_list),
+            "latest_at": task_list[0].get("created_at") if task_list else None,
+            "avg_latency_ms": None,
+            "completeness_pct": task_pct,
+            "status": "HEALTHY" if task_list and task_pct >= 70 else ("DEGRADED" if task_list else "EMPTY"),
+            "summary": f"已完成 {task_succeeded} / 异常取消 {task_failed} · 完成率 {task_pct}%" if task_list else "该时间窗内无任务记录",
+        },
+        {
+            "key": "alarms",
+            "name": "火情与异常告警",
+            "source_table": "fire_events",
+            "count": len(alarm_list),
+            "latest_at": alarm_list[0].get("last_seen_at") if alarm_list else None,
+            "avg_latency_ms": None,
+            "completeness_pct": 100.0 if alarm_list else 0.0,
+            "status": "HEALTHY" if alarm_list else "EMPTY",
+            "summary": f"共记录 {len(alarm_list)} 条告警事件" if alarm_list else "该时间窗内无火情告警（正常）",
+        },
+        {
+            "key": "operations",
+            "name": "用户按钮点击与高危审计",
+            "source_table": "audit_logs",
+            "count": len(op_list),
+            "latest_at": op_list[0].get("created_at") if op_list else None,
+            "avg_latency_ms": None,
+            "completeness_pct": 100.0 if op_list else 0.0,
+            "status": "HEALTHY" if op_list else "EMPTY",
+            "summary": f"操作 {len(op_list)} 次 · 其中高危/危险 {dangerous_ops} 次" if op_list else "该时间窗内无用户操作记录",
+        },
+    ]
+
+    # 5) 作业会话列表（按开始时间倒序）
+    sessions = []
+    for sess in sorted(sessions_map.values(), key=lambda x: x["end_at"], reverse=True)[:30]:
+        dur = max(0, int((sess["end_at"] - sess["start_at"]).total_seconds()))
+        s_cnt = sess["sample_count"]
+        sessions.append(
+            {
+                "boot_id": sess["boot_id"],
+                "start_at": _safe_iso(sess["start_at"]),
+                "end_at": _safe_iso(sess["end_at"]),
+                "duration_sec": dur,
+                "sample_count": s_cnt,
+                "distance_m": round(sess["distance_m"], 2),
+                "localization_ok_pct": round(sess["loc_ok_count"] * 100.0 / s_cnt, 1) if s_cnt else 0.0,
+                "map_version": sess["map_version"] or "—",
+                "max_smoke": round(sess["max_smoke"], 2) if sess["max_smoke"] is not None else None,
+                "max_top_ir": round(sess["max_top_ir"], 1) if sess["max_top_ir"] is not None else None,
+                "command_count": sess["command_count"],
+            }
+        )
+
+    # 6) 统一因果证据时间线（REA Evidence Ledger 模式：人操作 -> 下发指令 -> 任务推进 -> 告警）
+    timeline: list[dict[str, Any]] = []
+    for op in op_list[:80]:
+        timeline.append(
+            {
+                "occurred_at": op.get("created_at"),
+                "kind": "OPERATION",
+                "code": op.get("action") or "",
+                "button_label": op.get("button_label") or "",
+                "status": op.get("result") or "SUCCESS",
+                "risk_level": op.get("risk_level") or "INFO",
+                "actor": op.get("user_name") or "系统",
+                "vehicle_id": op.get("robot_vehicle_id") or (target_robot.vehicle_id if target_robot else ""),
+                "latency_ms": None,
+                "reason": (op.get("after_json") or {}).get("reason") or "",
+                "evidence": {
+                    "source": "audit_logs",
+                    "id": op.get("id"),
+                    "ip": op.get("ip"),
+                    "confirmation_state": op.get("confirmation_state"),
+                    "after": op.get("after_json"),
+                },
+            }
+        )
+    for c in cmd_list[:80]:
+        ack_ms = _latency_ms(c.issued_at, c.ack_at)
+        timeline.append(
+            {
+                "occurred_at": _safe_iso(c.issued_at),
+                "kind": "COMMAND",
+                "code": c.cmd,
+                "button_label": "",
+                "status": c.ack_status or c.lifecycle_status,
+                "risk_level": "WARNING" if str(c.lifecycle_status or "").upper() in ("FAILED", "REJECTED", "EXPIRED") else "INFO",
+                "actor": users_map.get(c.issued_by) or "系统",
+                "vehicle_id": robots_map.get(c.robot_id) or "",
+                "latency_ms": ack_ms,
+                "reason": c.ack_reason or "",
+                "evidence": {
+                    "source": "commands",
+                    "command_id": c.command_id,
+                    "lifecycle_status": c.lifecycle_status,
+                    "ack_status": c.ack_status,
+                    "ack_reason": c.ack_reason,
+                    "payload": c.payload_json,
+                },
+            }
+        )
+    for t in task_list[:60]:
+        timeline.append(
+            {
+                "occurred_at": t.get("created_at"),
+                "kind": "TASK",
+                "code": t.get("type") or "",
+                "button_label": t.get("task_code") or "",
+                "status": t.get("status") or "",
+                "risk_level": "WARNING" if str(t.get("status") or "").upper() == "FAILED" else "INFO",
+                "actor": t.get("created_by_name") or "系统",
+                "vehicle_id": t.get("robot_vehicle_id") or "",
+                "latency_ms": None,
+                "reason": t.get("failure_message") or t.get("failure_code") or "",
+                "evidence": {
+                    "source": "tasks",
+                    "task_code": t.get("task_code"),
+                    "phase": t.get("phase"),
+                    "progress": t.get("progress"),
+                    "failure_code": t.get("failure_code"),
+                },
+            }
+        )
+    for al in alarm_list[:40]:
+        timeline.append(
+            {
+                "occurred_at": al.get("last_seen_at") or al.get("first_seen_at"),
+                "kind": "ALARM",
+                "code": al.get("fire_type") or "unknown",
+                "button_label": al.get("reported_slot_code") or al.get("event_code") or "",
+                "status": al.get("state") or "NEW",
+                "risk_level": "CRITICAL" if str(al.get("severity") or "").upper() in ("CRITICAL", "HIGH") else "DANGEROUS",
+                "actor": al.get("ack_by_name") or "车端自动上报",
+                "vehicle_id": al.get("robot_vehicle_id") or "",
+                "latency_ms": None,
+                "reason": al.get("note") or "",
+                "evidence": {
+                    "source": "fire_events",
+                    "event_code": al.get("event_code"),
+                    "severity": al.get("severity"),
+                    "location_state": al.get("location_state"),
+                    "reported_slot_code": al.get("reported_slot_code"),
+                },
+            }
+        )
+
+    timeline.sort(key=lambda x: str(x.get("occurred_at") or ""), reverse=True)
+    timeline = timeline[:120]
+
+    # 7) 升序降采样时序（修复截图 2 的跨天乱序问题）
+    sampled_tel = _downsample(telemetry_rows, 400)
+    series = [
+        {
+            "ts": _safe_iso(s.server_received_at),
+            "x": round(float(s.x), 3),
+            "y": round(float(s.y), 3),
+            "theta_deg": round(math.degrees(float(s.theta)), 1),
+            "speed": round(abs(float(s.linear_speed)), 3) if s.linear_speed is not None else None,
+            "battery": round(float(s.battery), 1) if s.battery is not None else None,
+            "localization_status": s.localization_status,
+            "boot_id": s.boot_id,
+            "map_version": s.map_version,
+            "latency_ms": _latency_ms(s.source_timestamp, s.server_received_at),
+        }
+        for s in sampled_tel
+    ]
+
+    sampled_sen = _downsample(sensor_rows, 300)
+    sensor_series = [
+        {
+            "ts": _safe_iso(ss.server_received_at),
+            "smoke": round(float(ss.smoke), 2) if ss.smoke is not None else None,
+            "top_ir_max": round(float(ss.top_ir_max), 1) if ss.top_ir_max is not None else None,
+            "bottom_ir": round(float(ss.bottom_ir), 1) if ss.bottom_ir is not None else None,
+            "boot_id": ss.boot_id,
+        }
+        for ss in sampled_sen
+    ]
+
+    return {
+        "window_days": window_days,
+        "robot_vehicle_id": target_robot.vehicle_id if target_robot else None,
+        "generated_at": _safe_iso(now_dt),
+        "summary": {
+            "total_distance_m": round(total_distance, 1),
+            "max_speed_mps": round(max_speed, 2),
+            "avg_speed_mps": round(sum(speeds) / len(speeds), 2) if speeds else 0.0,
+            "localization_ok_pct": loc_pct,
+            "latest_battery": round(batteries[-1], 1) if batteries else None,
+            "min_battery": round(min(batteries), 1) if batteries else None,
+            "max_smoke": round(max(smokes), 2) if smokes else None,
+            "max_top_ir": round(max(top_irs), 1) if top_irs else None,
+            "telemetry_count": tel_count,
+            "sensor_count": len(sensor_rows),
+            "command_total": len(cmd_list),
+            "command_succeeded": cmd_succeeded,
+            "command_failed": cmd_failed,
+            "command_success_pct": cmd_pct,
+            "command_avg_ack_ms": int(sum(cmd_ack_latencies) / len(cmd_ack_latencies)) if cmd_ack_latencies else None,
+            "task_total": len(task_list),
+            "task_succeeded": task_succeeded,
+            "task_failed": task_failed,
+            "task_success_pct": task_pct,
+            "alarm_count": len(alarm_list),
+            "operation_count": len(op_list),
+            "dangerous_operation_count": dangerous_ops,
+            "session_count": len(sessions_map),
+        },
+        "channels": channels,
+        "sessions": sessions,
+        "command_breakdown": command_breakdown,
+        "timeline": timeline,
+        "series": series,
+        "sensor_series": sensor_series,
+    }
 
 
 @router.get("/alarms")
@@ -358,11 +920,6 @@ def operations(
         end=end,
         limit=limit,
     )
-
-
-from datetime import UTC, timedelta
-from pydantic import BaseModel, Field
-from app.core.events import get_redis
 
 
 class UiClickEventInput(BaseModel):

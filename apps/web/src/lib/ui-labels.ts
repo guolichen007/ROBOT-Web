@@ -237,6 +237,9 @@ export const auditActionLabel = (v?: string): string =>
   ({
     AUTH_LOGIN: '用户登录',
     AUTH_LOGOUT: '用户退出',
+    AUTH_LOGIN_FAILED: '登录失败',
+    CLOUD_LINK_ENABLED: '开启云端总开关',
+    CLOUD_LINK_DISABLED: '关闭云端总开关',
     EMERGENCY_STOP: '触发急停',
     RESET_ESTOP: '急停复位',
     PATROL_STOP_REQUEST: '请求停止巡检',
@@ -256,13 +259,14 @@ export const auditActionLabel = (v?: string): string =>
     ALARM_RESOLVE: '解除火情',
     ALARM_RESOLVED: '火情已解除',
     RETURN_DOCK: '返回待命区',
-    MANUAL_LEASE_ACQUIRE: '获取手动控制租约',
-    MANUAL_LEASE_RELEASE: '释放手动控制租约',
+    MANUAL_LEASE_ACQUIRE: '获取手动控制权',
+    MANUAL_LEASE_RELEASE: '释放手动控制权',
     MAP_PUBLISH: '发布地图版本',
     MAP_ARCHIVE: '归档地图版本',
     USER_CREATE: '创建用户',
     USER_PROFILE_UPDATE: '修改用户资料',
     USER_ROLES_UPDATE: '分配角色',
+    USER_AUTHORIZATION_UPDATE: '更新人员权限配置',
     USER_DISABLE: '停用账号',
     USER_ENABLE: '启用账号',
     USER_PASSWORD_RESET: '管理员重置密码',
@@ -284,7 +288,165 @@ export const auditActionLabel = (v?: string): string =>
     ALARM_CLOSED: '关闭火情',
     EXPORT_RECORDS: '导出记录',
     EXPORT_DENIED: '导出被拒绝',
+    AUDIT_ARCHIVE_COMPRESS: '压缩归档审计日志',
+    AUDIT_ARCHIVE_COMPRESS_PURGE: '压缩归档并释放热库',
+    AUDIT_RETENTION_POLICY_UPDATE: '更新日志留存策略',
+    AUDIT_ARCHIVE_DOWNLOAD: '下载取证归档包',
+    AUDIT_ARCHIVE_PURGE_EXPIRED: '清理过期审计归档',
+    // 前端按钮操作语义映射
+    UI_CLICK_BTN_GENERIC: '界面按钮操作',
+    UI_CLICK_ENABLE_VIDEO_STREAM: '按需开启视频流',
+    UI_CLICK_DISABLE_VIDEO_STREAM: '手动关闭视频流',
+    UI_CLICK_SWITCH_WORKSPACE_VIEW: '切换工作台视图',
+    UI_CLICK_CLOUD_LINK_ENABLE: '打开云端全部连接',
+    UI_CLICK_CLOUD_LINK_DISABLE: '关闭云端全部连接',
+    UI_CLICK_SELECT_PARKING_SLOT: '选定目标车位',
+    UI_CLICK_SELECT_POINT: '选定地图航点',
+    UI_CLICK_STOP_MOTION: '停止车辆运动',
+    UI_CLICK_RETURN_HOME: '一键返航',
+    UI_CLICK_SPOT_RETURN: '原地返回（左移回位）',
+    UI_CLICK_EMERGENCY_STOP: '紧急停止 (急停)',
+    UI_CLICK_RESET_ESTOP: '解除急停',
+    UI_CLICK_SHUTDOWN_VEHICLE: '关闭智能车',
+    UI_CLICK_START_VEHICLE: '启动智能车',
+    UI_CLICK_FIRE_BLANKET_DEPLOY: '展开防火布',
+    UI_CLICK_FIRE_BLANKET_RETRACT: '收起防火布',
+    UI_CLICK_START_PATROL: '开始巡逻',
+    UI_CLICK_STOP_PATROL: '停止巡逻',
+    UI_CLICK_RESUME_PATROL: '恢复巡逻',
+    UI_CLICK_NAVIGATE_SLOT: '前往目标车位',
+    UI_CLICK_VOICE_PTT: '按住语音对讲',
+    UI_CLICK_VOICE_BROADCAST: '固定语音广播',
+    UI_CLICK_OBSTACLE_MODE: '切换避障模式',
+    UI_CLICK_MAP_UNLOCK: '解锁地图拖动',
+    UI_CLICK_MAP_LOCK: '锁定地图视图',
+    UI_CLICK_MANUAL_TOGGLE: '打开/关闭手动遥控',
   })[String(v || '').toUpperCase()] || String(v || '')
+
+export const commandNameLabel = (v?: string): string =>
+  ({
+    START_VEHICLE: '启动车辆',
+    V1_START_VEHICLE: '启动车辆',
+    SHUTDOWN_VEHICLE: '关闭车辆',
+    V1_SHUTDOWN_VEHICLE: '关闭车辆',
+    START_PATROL: '开始巡逻',
+    V1_PATROL: '开始巡逻',
+    PATROL: '巡检任务',
+    STOP_PATROL: '停止巡逻',
+    V1_STOP_PATROL: '停止巡逻',
+    RESUME_PATROL: '恢复巡逻',
+    V1_RESUME_PATROL: '恢复巡逻',
+    RETURN_HOME: '一键返航',
+    V1_HOMING: '一键返航',
+    RETURN_DOCK: '返回待命区',
+    SPOT_RETURN: '车位返回（左移退位）',
+    V1_SPOT_RETURN: '车位返回（左移退位）',
+    NAVIGATE: '前往目标点',
+    NAVIGATE_SLOT: '前往目标车位',
+    V1_NAVIGATE: '前往目标车位',
+    NAVIGATE_TO_PRESET: '前往预设点',
+    STOP: '停止运动',
+    STOP_MOTION: '停止运动',
+    EMERGENCY_STOP: '紧急停止',
+    ESTOP: '紧急停止',
+    RESET_ESTOP: '解除急停',
+    MANUAL_DRIVE: '手动遥控',
+    V1_MANUAL_DRIVE: '手动遥控',
+    VOICE_SPEAK: '语音播报',
+    V1_VOICE_SPEAK: '语音播报',
+    VOICE_STOP: '停止语音',
+    V1_VOICE_STOP: '停止语音',
+    FIRE_BLANKET_DEPLOY: '展开防火布',
+    FIRE_BLANKET_RETRACT: '收起防火布',
+    FIRE_SHIELD_OPEN: '展开防火罩',
+    FIRE_SHIELD_CLOSE: '收起防火罩',
+    EXTINGUISH: '执行灭火任务',
+    SCENE_LOAD: '加载场景地图',
+    CANCEL_TASK: '取消当前任务',
+  })[String(v || '').toUpperCase()] || String(v || '未知指令')
+
+/**
+ * 统一解析操作日志的主显示标题（中文优先）与弱化编码（缩小放旁边）。
+ * 优先展示操作员真实点击的中文按钮文案，避免出现“UI_CLICK_BTN_GENERIC（连接视频）”这类英文喧宾夺主的问题。
+ */
+export function formatAuditActionParts(
+  rawAction?: string | null,
+  buttonLabel?: string | null,
+): { title: string; code: string } {
+  const code = String(rawAction || '').trim()
+  const btn = String(buttonLabel || '').trim()
+  const translated = auditActionLabel(code)
+  const isGenericOrRaw =
+    !translated ||
+    translated === code ||
+    code.toUpperCase() === 'UI_CLICK_BTN_GENERIC' ||
+    code.toUpperCase().startsWith('UI_CLICK_BTN_')
+
+  if (btn) {
+    // 按钮文案本身已是明确中文（如“连接视频”、“按需开启 监控相机 (RGB)”）时直接作为主标题
+    if (isGenericOrRaw || btn.includes(translated) || btn.length >= translated.length) {
+      return { title: btn, code }
+    }
+    return { title: `${translated} · ${btn}`, code }
+  }
+  return { title: translated || code || '未知操作', code }
+}
+
+export const detailFieldLabel = (key: string): string =>
+  ({
+    id: '记录编号',
+    created_at: '发生时间',
+    occurred_at: '发生时间',
+    server_received_at: '服务端接收时间',
+    source_timestamp: '车端采集时间',
+    actor_type: '触发来源',
+    user_id: '操作人 ID',
+    user_name: '操作人员',
+    robot_id: '车辆内部 ID',
+    robot_vehicle_id: '目标车辆',
+    action: '动作编码',
+    button_label: '点击按钮名称',
+    risk_level: '风险等级',
+    is_dangerous: '是否危险操作',
+    confirmation_state: '二次确认状态',
+    category: '业务分类',
+    resource_type: '资源类型',
+    resource_id: '资源标识',
+    request_id: '请求追踪号',
+    ip: '来源 IP',
+    user_agent: '客户端信息',
+    result: '执行结果',
+    before_json: '变更前快照',
+    after_json: '详细上下文数据',
+    command_id: '指令编号',
+    cmd: '控制指令',
+    lifecycle_status: '指令状态',
+    ack_status: '车端回执',
+    ack_reason: '回执说明',
+    issued_at: '下发时间',
+    ack_at: '回执时间',
+    issued_by_name: '下发人',
+    task_code: '任务编号',
+    type: '任务类型',
+    status: '状态',
+    phase: '当前阶段',
+    progress: '执行进度',
+    created_by_name: '创建人',
+    started_at: '开始时间',
+    completed_at: '结束时间',
+    failure_code: '失败代码',
+    failure_message: '失败说明',
+    event_code: '告警编号',
+    fire_type: '火情类型',
+    severity: '严重等级',
+    state: '处置状态',
+    location_state: '车位匹配状态',
+    reported_slot_code: '上报车位号',
+    first_seen_at: '首次出现',
+    last_seen_at: '最后出现',
+    ack_by_name: '确认人员',
+    note: '备注',
+  })[key] || key
 
 export const resourceTypeLabel = (v?: string): string =>
   ({
@@ -357,6 +519,12 @@ const CHIP_LABELS: Record<string, string> = {
   MATCHED: '已匹配',
   UNMATCHED: '位置未匹配',
   NEEDS_REVIEW: '待人工核实',
+  EXPIRED: '已超时',
+  TIMED_OUT: '已超时',
+  COMPLETED: '已完成',
+  BLOCKED: '已拦截',
+  HEALTHY: '通道正常',
+  EMPTY: '暂无数据',
 }
 
 export function stateChipLabel(value: string): string {

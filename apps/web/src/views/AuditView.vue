@@ -8,7 +8,15 @@ import { useAsyncList } from '@/composables/useAsyncList'
 import { confirmDangerousAction } from '@/composables/useDangerousAction'
 import { api, errorMessage } from '@/lib/api'
 import { canExport, cleanParams, exportCsv } from '@/lib/records'
-import { auditActionLabel, resourceTypeLabel, taskTypeLabel } from '@/lib/ui-labels'
+import {
+  alarmStateLabel,
+  detailFieldLabel,
+  formatAuditActionParts,
+  resourceTypeLabel,
+  stateChipLabel,
+  taskStateLabel,
+  taskTypeLabel,
+} from '@/lib/ui-labels'
 import { useAuthStore } from '@/stores/auth'
 import { useMonitorStore } from '@/stores/monitor'
 
@@ -138,7 +146,7 @@ const QUICK_ACTION_FILTERS: Array<{
 }> = [
   { label: '全部操作', action: '', dangerousOnly: false, riskLevel: '' },
   { label: '仅高危与危险操作', action: '', dangerousOnly: true, riskLevel: '' },
-  { label: '仅最高危 (CRITICAL)', action: '', dangerousOnly: false, riskLevel: 'CRITICAL' },
+  { label: '仅最高危', action: '', dangerousOnly: false, riskLevel: 'CRITICAL' },
   { label: '前端按钮点击', action: 'UI_CLICK_', dangerousOnly: false, riskLevel: '' },
   { label: '控车 / 急停 / 机构', action: 'STOP', dangerousOnly: false, riskLevel: '' },
   { label: '权限与账号变更', action: 'USER_', dangerousOnly: false, riskLevel: '' },
@@ -214,34 +222,24 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
 }
 
-function formatActionLabel(raw: string, row?: Record<string, any>): string {
-  const uiMap: Record<string, string> = {
-    UI_CLICK_SELECT_PARKING_SLOT: '点击车位',
-    UI_CLICK_SELECT_POINT: '点击航点',
-    UI_CLICK_STOP_MOTION: '点击停止运动',
-    UI_CLICK_RETURN_HOME: '点击一键返航',
-    UI_CLICK_EMERGENCY_STOP: '点击紧急停止 (E-STOP)',
-    UI_CLICK_RESET_ESTOP: '点击解除急停',
-    UI_CLICK_SHUTDOWN_VEHICLE: '点击关闭智能车',
-    UI_CLICK_START_VEHICLE: '点击启动智能车',
-    UI_CLICK_FIRE_BLANKET_DEPLOY: '点击展开防火布',
-    UI_CLICK_FIRE_BLANKET_RETRACT: '点击收起防火布',
-    UI_CLICK_START_PATROL: '点击开始巡逻',
-    UI_CLICK_STOP_PATROL: '点击停止巡逻',
-    UI_CLICK_RESUME_PATROL: '点击恢复巡逻',
-    UI_CLICK_NAVIGATE_SLOT: '点击前往车位',
-    UI_CLICK_VOICE_PTT: '语音对讲按住说话',
-    UI_CLICK_VOICE_BROADCAST: '一键语音广播',
-    UI_CLICK_OBSTACLE_MODE: '切换避障模式',
-    AUDIT_ARCHIVE_COMPRESS: '压缩归档审计日志',
-    AUDIT_RETENTION_POLICY_UPDATE: '更新日志留存策略',
-    AUDIT_ARCHIVE_DOWNLOAD: '下载取证归档包',
-    AUDIT_ARCHIVE_PURGE_EXPIRED: '清理过期审计归档',
+function actionParts(raw: string, row?: Record<string, any>): { title: string; code: string } {
+  const btn = row?.button_label || row?.after_json?.label || ''
+  return formatAuditActionParts(raw, btn ? String(btn) : '')
+}
+
+function formatDetailValue(key: string, value: unknown): string {
+  if (value === null || value === undefined || value === '') return '—'
+  if (key === 'risk_level') return riskLabel(String(value))
+  if (key === 'confirmation_state') return confirmStateLabel(String(value))
+  if (key === 'result' || key === 'status' || key === 'state') return stateChipLabel(String(value))
+  if (key === 'resource_type') return resourceTypeLabel(String(value))
+  if (key === 'is_dangerous') return value ? '是（高危/危险）' : '否'
+  if (key === 'action') {
+    const p = formatAuditActionParts(String(value), '')
+    return p.title !== p.code ? `${p.title} (${p.code})` : p.code
   }
-  const base = uiMap[raw] || auditActionLabel(raw)
-  const label = row?.button_label ? String(row.button_label) : ''
-  if (label && label !== base && !base.includes(label)) return `${base}（${label}）`
-  return base
+  if (typeof value === 'object') return JSON.stringify(value, null, 2)
+  return String(value)
 }
 
 function riskLabel(level: string): string {
@@ -726,14 +724,14 @@ onMounted(async () => {
       <label v-if="kind === 'operations' || kind === 'audit'"
         >风险等级<select v-model="filters.risk_level">
           <option value="">全部</option>
-          <option value="CRITICAL">高危 (CRITICAL)</option>
-          <option value="DANGEROUS">危险 (DANGEROUS)</option>
-          <option value="WARNING">警示 (WARNING)</option>
-          <option value="INFO">常规 (INFO)</option>
+          <option value="CRITICAL">高危</option>
+          <option value="DANGEROUS">危险</option>
+          <option value="WARNING">警示</option>
+          <option value="INFO">常规</option>
         </select></label
       >
       <label v-if="kind === 'operations' || kind === 'audit'"
-        >类型<input v-model="filters.action" placeholder="如 UI_CLICK_ / STOP / USER_"
+        >按钮 / 关键词<input v-model="filters.action" placeholder="搜中文按钮或代码，如 视频 / 急停 / 返航"
       /></label>
       <label v-if="kind === 'alarms'"
         >状态<select v-model="filters.state">
@@ -743,7 +741,7 @@ onMounted(async () => {
             :key="s"
             :value="s"
           >
-            {{ s }}
+            {{ alarmStateLabel(s) }}
           </option>
         </select></label
       >
@@ -751,7 +749,7 @@ onMounted(async () => {
         >状态<select v-model="filters.status">
           <option value="">全部</option>
           <option v-for="s in ['QUEUED', 'EXECUTING', 'SUCCEEDED', 'FAILED', 'CANCELLED']" :key="s" :value="s">
-            {{ s }}
+            {{ taskStateLabel(s) }}
           </option>
         </select></label
       >
@@ -786,9 +784,16 @@ onMounted(async () => {
         <template #location_state="{ row }">{{
           row.location_state === 'UNMATCHED' ? `未匹配（${row.reported_slot_code || '无编码'}）` : '已匹配'
         }}</template>
-        <template #action="{ value, row }"
-          ><span :title="String(value)">{{ formatActionLabel(String(value), row) }}</span></template
-        >
+        <template #action="{ value, row }">
+          <div class="action-cell" :title="`${actionParts(String(value), row).title} · ${String(value)}`">
+            <strong class="action-primary">{{ actionParts(String(value), row).title }}</strong>
+            <code
+              v-if="actionParts(String(value), row).code && actionParts(String(value), row).code !== actionParts(String(value), row).title"
+              class="action-code-tag"
+              >{{ actionParts(String(value), row).code }}</code
+            >
+          </div>
+        </template>
         <template #resource_type="{ value }">{{ resourceTypeLabel(String(value)) }}</template>
         <template #actions="{ row }"
           ><div class="table-actions"><button type="button" @click="detail = row">详情</button></div></template
@@ -839,7 +844,8 @@ onMounted(async () => {
             <span class="risk-pill" :class="`risk-${String(rec.risk_level || 'INFO').toLowerCase()}`">
               {{ riskLabel(String(rec.risk_level || 'INFO')) }}
             </span>
-            <strong>{{ formatActionLabel(String(rec.action || ''), rec) }}</strong>
+            <strong>{{ actionParts(String(rec.action || ''), rec).title }}</strong>
+            <code v-if="rec.action" class="action-code-tag">{{ rec.action }}</code>
             <span class="archive-rec-user">{{ rec.user_name || '系统' }}</span>
             <span class="confirm-pill" :data-state="String(rec.confirmation_state || 'NONE')">
               {{ confirmStateLabel(String(rec.confirmation_state || 'NONE')) }}
@@ -862,14 +868,12 @@ onMounted(async () => {
   <div v-if="detail" class="drawer-shade" @click.self="detail = null">
     <div class="drawer-card" data-testid="record-detail">
       <button type="button" class="modal-close" aria-label="关闭" @click="detail = null">×</button>
-      <h2>记录详情</h2>
+      <h2>操作记录取证详情</h2>
       <dl class="detail-grid">
         <template v-for="(value, key) in detail" :key="key">
-          <dt>{{ key }}</dt>
-          <dd>
-            {{
-              value === null || value === '' ? '—' : typeof value === 'object' ? JSON.stringify(value) : value
-            }}
+          <dt>{{ detailFieldLabel(String(key)) }}</dt>
+          <dd :class="{ 'detail-json-dd': typeof value === 'object' && value !== null }">
+            {{ formatDetailValue(String(key), value) }}
           </dd>
         </template>
       </dl>
@@ -1201,5 +1205,40 @@ onMounted(async () => {
   margin-top: 5px;
   font-size: 11.5px;
   color: #475569;
+}
+.action-cell {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: 420px;
+}
+.action-primary {
+  font-weight: 700;
+  color: #1e293b;
+  font-size: 13px;
+}
+.action-code-tag {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  color: #64748b;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  border-radius: 4px;
+  padding: 1px 5px;
+  max-width: 210px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.detail-json-dd {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  white-space: pre-wrap;
+  word-break: break-all;
+  background: #f8fafc;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid #e2e8f0;
 }
 </style>
