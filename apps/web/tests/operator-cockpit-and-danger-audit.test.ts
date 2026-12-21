@@ -98,22 +98,38 @@ describe('DangerousActionModal & OperatorWorkstation', () => {
     )
   })
 
-  it('renders single-screen operator cockpit and guards fire blanket with danger modal', async () => {
+  it('renders single-screen operator cockpit, locks manual/mechanisms until started, and confirms once on entry', async () => {
+    const startedRobot = {
+      id: 'r2',
+      vehicle_id: 'firebot-vehicle-02',
+      name: '灭火车 R002',
+      online_state: 'ONLINE',
+      supported_commands: ['patrol_start', 'emergency_stop', 'manual_control', 'mechanism_regs', 'fire_shield_open'],
+      robot_status: { vehicle_started: true, chassis_mode: 3, rear_obstacle_distance: 2.8 },
+    }
     const Host = defineComponent({
       components: { OperatorWorkstation, DangerousActionModal },
       data() {
-        return { slotCode: '01', deployedCount: 0 }
+        return {
+          slotCode: '01',
+          deployedCount: 0,
+          mechCalls: [] as Array<{ label: string; regs: Array<[number, number]> }>,
+          robotObj: null as Record<string, unknown> | null,
+        }
       },
       methods: {
         actionState() {
-          return { allowed: false, reasons: ['FROZEN'], labels: ['控制门禁已冻结'] }
+          return { allowed: true, reasons: [], labels: [] }
+        },
+        onMechRegs(payload: { label: string; regs: Array<[number, number]> }) {
+          this.mechCalls.push(payload)
         },
       },
       template: `
         <div>
           <OperatorWorkstation
             v-model:selected-slot-code="slotCode"
-            :robot="null"
+            :robot="robotObj"
             site-name="园区停车场"
             :scene-view="null"
             pose-state="UNKNOWN"
@@ -122,9 +138,10 @@ describe('DangerousActionModal & OperatorWorkstation', () => {
             :tasks="[]"
             :active-task="null"
             :action-state="actionState"
-            :motion-frozen="true"
+            :motion-frozen="false"
             notice=""
             @fire-blanket-deploy="deployedCount++"
+            @mechanism-regs="onMechRegs"
           />
           <DangerousActionModal />
         </div>
@@ -144,14 +161,43 @@ describe('DangerousActionModal & OperatorWorkstation', () => {
     expect(wrapper.text()).not.toContain('避障方式')
     expect(wrapper.text()).not.toContain('实际场景')
     expect(wrapper.text()).not.toContain('全操作审计留存中')
+    // Internal map code & resolution / beautified status badges are hidden in user UI
+    expect(wrapper.find('[data-testid="op-map-code-res"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('OUTDOOR_2D')
+    expect(wrapper.text()).not.toContain('美化底图就绪')
 
-    // Clicking fire blanket opens modal and does not fire event when cancelled
+    // Before vehicle is started: manual control, mechanism details, and shield controls are disabled
+    expect((wrapper.find('[data-testid="op-left-tab-manual"]').element as HTMLButtonElement).disabled).toBe(true)
+    expect((wrapper.find('[data-testid="op-left-tab-mechanisms"]').element as HTMLButtonElement).disabled).toBe(true)
+    expect((wrapper.find('[data-testid="op-open-manual-btn"]').element as HTMLButtonElement).disabled).toBe(true)
+    expect((wrapper.find('[data-testid="op-device-details-btn"]').element as HTMLButtonElement).disabled).toBe(true)
+    expect((wrapper.find('[data-testid="op-blanket-deploy"]').element as HTMLButtonElement).disabled).toBe(true)
+    expect((wrapper.find('[data-testid="op-blanket-retract"]').element as HTMLButtonElement).disabled).toBe(true)
+
+    // Online but NOT started -> still disabled
+    ;(wrapper.vm as unknown as { robotObj: Record<string, unknown> }).robotObj = {
+      ...startedRobot,
+      robot_status: { vehicle_started: false },
+    }
+    await nextTick()
+    expect(wrapper.find('[data-testid="op-vehicle-started-badge"]').text()).toContain('未启动')
+    expect((wrapper.find('[data-testid="op-left-tab-manual"]').element as HTMLButtonElement).disabled).toBe(true)
+    expect((wrapper.find('[data-testid="op-left-tab-mechanisms"]').element as HTMLButtonElement).disabled).toBe(true)
+
+    // Start vehicle -> controls unlock
+    ;(wrapper.vm as unknown as { robotObj: Record<string, unknown> }).robotObj = startedRobot
+    await nextTick()
+    expect(wrapper.find('[data-testid="op-vehicle-started-badge"]').text()).toContain('已启动')
+    expect((wrapper.find('[data-testid="op-left-tab-manual"]').element as HTMLButtonElement).disabled).toBe(false)
+    expect((wrapper.find('[data-testid="op-left-tab-mechanisms"]').element as HTMLButtonElement).disabled).toBe(false)
+
+    // Clicking quick fire blanket opens modal and does not fire event when cancelled
     await wrapper.find('[data-testid="op-blanket-deploy"]').trigger('click')
     await nextTick()
     expect(document.body.querySelector('[data-testid="dangerous-action-modal"]')).toBeTruthy()
     ;(document.body.querySelector('[data-testid="danger-cancel-btn"]') as HTMLButtonElement).click()
     await flushPromises()
-    expect((wrapper.vm as { deployedCount: number }).deployedCount).toBe(0)
+    expect((wrapper.vm as unknown as { deployedCount: number }).deployedCount).toBe(0)
 
     // Video wall defaults to 1+2 with ONLY RGB active (5G on-demand for depth & thermal)
     expect(wrapper.find('[data-testid="op-video-active-count"]').text()).toContain('1/3')
@@ -193,14 +239,19 @@ describe('DangerousActionModal & OperatorWorkstation', () => {
       expect.objectContaining({ action: 'VOICE_STOP' }),
     )
 
-    // Clicking compact manual button directly opens 7-key omnidirectional manual pad (including strafe left/right)
+    // Clicking manual button requires ONE confirmation modal before entering manual pad
     await wrapper.find('[data-testid="op-open-manual-btn"]').trigger('click')
     await nextTick()
+    expect(document.body.querySelector('[data-testid="dangerous-action-modal"]')).toBeTruthy()
+    expect(wrapper.find('[data-testid="op-manual-live-pad"]').exists()).toBe(false)
+    ;(document.body.querySelector('[data-testid="danger-confirm-btn"]') as HTMLButtonElement).click()
+    await flushPromises()
     expect(wrapper.find('[data-testid="operator-task-card"] [data-testid="op-manual-live-pad"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="manual-dir-strafe-left"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="manual-dir-strafe-right"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="manual-dir-rotate-left"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="manual-dir-rotate-right"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="op-manual-rear-obstacle"]').text()).toContain('2.80 m')
     expect(wrapper.find('[data-testid="op-chassis-mode-auto"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="op-chassis-mode-manual"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="operator-console-card"] [data-testid="op-start-patrol"]').exists()).toBe(true)
@@ -214,9 +265,14 @@ describe('DangerousActionModal & OperatorWorkstation', () => {
     await nextTick()
     expect(wrapper.find('[data-testid="op-manual-live-pad"]').exists()).toBe(false)
 
-    // Opening device details switches left-bottom card to R002 real 5 actuator groups + master fire shield
+    // Opening mechanism details requires ONE confirmation modal; inside it, mechanism actions run directly without re-prompting
     await wrapper.find('[data-testid="op-left-tab-mechanisms"]').trigger('click')
     await nextTick()
+    expect(document.body.querySelector('[data-testid="dangerous-action-modal"]')).toBeTruthy()
+    expect(wrapper.find('[data-testid="op-device-details-panel"]').exists()).toBe(false)
+    ;(document.body.querySelector('[data-testid="danger-confirm-btn"]') as HTMLButtonElement).click()
+    await flushPromises()
+
     expect(wrapper.find('[data-testid="operator-task-card"] [data-testid="op-device-details-panel"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="operator-console-card"] [data-testid="op-start-patrol"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="op-mech-fire-shield"]').exists()).toBe(true)
@@ -225,6 +281,24 @@ describe('DangerousActionModal & OperatorWorkstation', () => {
     expect(wrapper.find('[data-testid="op-mech-doors"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="op-mech-frame"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="op-mech-water_valve"]').exists()).toBe(true)
+
+    // Clicking multiple mechanism actions inside the panel fires immediately with NO extra confirmation modal
+    const liftButtons = wrapper.findAll('[data-testid="op-mech-lift"] button')
+    await liftButtons[0].trigger('click')
+    await liftButtons[2].trigger('click')
+    await wrapper.find('[data-testid="op-mech-shield-deploy"]').trigger('click')
+    await nextTick()
+    expect(document.body.querySelector('[data-testid="dangerous-action-modal"]')).toBeNull()
+    expect((wrapper.vm as unknown as { mechCalls: unknown[] }).mechCalls.length).toBe(2)
+    expect((wrapper.vm as unknown as { deployedCount: number }).deployedCount).toBe(1)
+
+    // Shutting down vehicle auto-exits mechanism tab back to logs
+    ;(wrapper.vm as unknown as { robotObj: Record<string, unknown> }).robotObj = {
+      ...startedRobot,
+      robot_status: { vehicle_started: false },
+    }
+    await nextTick()
+    expect(wrapper.find('[data-testid="op-device-details-panel"]').exists()).toBe(false)
   })
 
   it('captures microphone audio via getUserMedia on click-to-toggle and sends recognized voice text', async () => {

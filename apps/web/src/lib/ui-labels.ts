@@ -327,6 +327,11 @@ export const auditActionLabel = (v?: string): string =>
     UI_CLICK_MAP_UNLOCK: '解锁地图拖动',
     UI_CLICK_MAP_LOCK: '锁定地图视图',
     UI_CLICK_MANUAL_TOGGLE: '打开/关闭手动遥控',
+    UI_CLICK_ENTER_MECHANISM_CONTROL: '进入机构控制详情',
+    ENTER_MECHANISM_CONTROL: '进入机构控制详情',
+    UI_CLICK_ENTER_MANUAL_CONTROL: '进入全向手动遥控',
+    ENTER_MANUAL_CONTROL: '进入全向手动遥控',
+    UI_CLICK_OPEN_MANUAL_CONTROL: '打开全向手动遥控',
   })[String(v || '').toUpperCase()] || String(v || '')
 
 export const commandNameLabel = (v?: string): string =>

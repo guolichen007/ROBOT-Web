@@ -584,9 +584,11 @@ def analytics_overview(
     latest_cellular_rat: str | None = None
     latest_chassis_mode: str | None = None
     obstacle_stop_events = 0
+    rear_obstacle_events = 0
     wheel_fault_events = 0
     rosbridge_drop_events = 0
     prev_path_stop = False
+    prev_rear_obs = False
     prev_rosbridge_ok: bool | None = None
 
     def _find_session_for_ts(ts: datetime) -> dict[str, Any] | None:
@@ -634,6 +636,11 @@ def analytics_overview(
         if cur_stop and not prev_path_stop:
             obstacle_stop_events += 1
         prev_path_stop = cur_stop
+
+        cur_rear = isinstance(rstat.get("rear_obstacle_distance"), (int, float))
+        if cur_rear and not prev_rear_obs:
+            rear_obstacle_events += 1
+        prev_rear_obs = cur_rear
 
         wfaults = rstat.get("wheel_faults")
         if isinstance(wfaults, list) and any(int(v or 0) != 0 for v in wfaults):
@@ -980,6 +987,7 @@ def analytics_overview(
             "latest_chassis_mode": latest_chassis_mode,
             "latest_battery_temp": round(battery_temps[-1], 1) if battery_temps else None,
             "obstacle_stop_events": obstacle_stop_events,
+            "rear_obstacle_events": rear_obstacle_events,
             "wheel_fault_events": wheel_fault_events,
             "rosbridge_drop_events": rosbridge_drop_events,
             "max_smoke": round(max(smokes), 2) if smokes else None,

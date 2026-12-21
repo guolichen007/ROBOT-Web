@@ -261,6 +261,55 @@ describe('Obstacle distance & live sensor warning banners', () => {
     expect(wrapper.find('[data-testid="op-video-obstacle-warn"]').text()).toContain('长时间阻挡，请求接管')
   })
 
+  it('displays rear obstacle warning banner, map pill, video badge, and combined front+rear warnings', async () => {
+    const wrapper = mountOperator(
+      baseRobot({
+        robot_status: {
+          rear_obstacle_distance: 3.15,
+        },
+      }),
+    )
+
+    const banner = wrapper.find('[data-testid="op-reserved-alarm-banner"]')
+    expect(banner.exists()).toBe(true)
+    expect(banner.text()).toContain('后方障碍')
+    expect(banner.text()).toContain('3.15 m')
+    expect(wrapper.find('[data-testid="op-rear-obstacle-distance-pill"]').text()).toContain('3.15 m')
+    expect(wrapper.find('[data-testid="op-video-rear-obstacle-warn"]').text()).toContain('3.15 m')
+
+    // Combined front + rear obstacles
+    await wrapper.setProps({
+      robot: baseRobot({
+        robot_status: {
+          path_obstacle_distance: 1.85,
+          rear_obstacle_distance: 1.4,
+          path_stop_state: true,
+        },
+      }),
+    })
+    await nextTick()
+    expect(wrapper.find('[data-testid="op-reserved-alarm-banner"]').text()).toContain('前后方均有障碍')
+    expect(wrapper.find('[data-testid="op-reserved-alarm-banner"]').text()).toContain('1.85 m')
+    expect(wrapper.find('[data-testid="op-reserved-alarm-banner"]').text()).toContain('1.40 m')
+    expect(wrapper.find('[data-testid="op-obstacle-distance-pill"]').text()).toContain('1.85 m')
+    expect(wrapper.find('[data-testid="op-rear-obstacle-distance-pill"]').text()).toContain('1.40 m')
+
+    // Clear both -> pills & banner vanish
+    await wrapper.setProps({
+      robot: baseRobot({
+        robot_status: {
+          path_obstacle_distance: null,
+          rear_obstacle_distance: null,
+          path_stop_state: false,
+        },
+      }),
+    })
+    await nextTick()
+    expect(wrapper.find('[data-testid="op-rear-obstacle-distance-pill"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="op-video-rear-obstacle-warn"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="op-reserved-alarm-banner"]').exists()).toBe(false)
+  })
+
   it('clears previous voice text on new press-and-hold PTT and never repeats stale speech', async () => {
     const mockGetUserMedia = vi.fn().mockResolvedValue({
       getTracks: () => [{ stop: vi.fn() }],

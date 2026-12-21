@@ -693,6 +693,8 @@ const adminLiveWarning = computed<LiveVehicleWarning | null>(() => {
   const thermal = (r.thermal as Record<string, unknown> | null | undefined) ?? {}
   const distRaw = rs.path_obstacle_distance ?? rs.obstacle_distance_m
   const dist = typeof distRaw === 'number' && Number.isFinite(distRaw) ? distRaw : null
+  const rearDistRaw = rs.rear_obstacle_distance ?? rs.rear_obstacle_distance_m
+  const rearDist = typeof rearDistRaw === 'number' && Number.isFinite(rearDistRaw) ? rearDistRaw : null
   const pathStop = rs.path_stop_state === true
   const takeover = rs.obstacle_takeover === true
   const tempCandidates = [thermal.max_temp, thermal.value, rs.thermal_max_temp, r.top_ir_max, r.top_ir]
@@ -708,21 +710,36 @@ const adminLiveWarning = computed<LiveVehicleWarning | null>(() => {
   }
   if (takeover) {
     const distTxt = dist != null ? `${dist.toFixed(2)} m` : '近距'
+    const rearTxt = rearDist != null ? ` · 后方 ${rearDist.toFixed(2)} m` : ''
     return {
       severity: 'critical',
       badge: '长时间阻挡',
       title: '长时间阻挡，请求接管',
-      detail: `最近障碍距离 ${distTxt} · 策略：遇障停车`,
+      detail: `前方障碍 ${distTxt}${rearTxt} · 策略：遇障停车`,
     }
   }
   if (pathStop || dist != null) {
     const distTxt = dist != null ? `${dist.toFixed(2)} m` : '近距'
+    const rearTxt = rearDist != null ? ` / 后方 ${rearDist.toFixed(2)} m` : ''
     const stopped = pathStop || (dist != null && dist <= 2.0)
     return {
       severity: stopped ? 'danger' : 'warning',
-      badge: '障碍阻挡',
-      title: dist != null ? `有障碍阻挡（距离 ${distTxt}）` : '有障碍阻挡，车辆已遇障停车',
-      detail: `最近障碍距离 ${distTxt} · 策略：遇障停车`,
+      badge: rearDist != null ? '前后障碍' : '前方障碍',
+      title:
+        rearDist != null
+          ? `前后方均有障碍阻挡（前 ${distTxt}${rearTxt}）`
+          : dist != null
+            ? `前方有障碍阻挡（距离 ${distTxt}）`
+            : '前方有障碍阻挡，车辆已遇障停车',
+      detail: `最近障碍距离 ${distTxt}${rearTxt} · 策略：遇障停车`,
+    }
+  }
+  if (rearDist != null) {
+    return {
+      severity: rearDist <= 2.0 ? 'danger' : 'warning',
+      badge: '后方障碍',
+      title: `后方检测到障碍物（距离 ${rearDist.toFixed(2)} m）`,
+      detail: '尾部雷达监测（车后 6.0 m / ±0.75 m）· 倒车或横移前请确认后方安全',
     }
   }
   const faults = Array.isArray(rs.wheel_faults) ? rs.wheel_faults.filter((c) => Number(c) !== 0) : []

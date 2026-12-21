@@ -44,6 +44,7 @@ interface AnalyticsSummary {
   latest_chassis_mode: string | null
   latest_battery_temp: number | null
   obstacle_stop_events: number
+  rear_obstacle_events?: number
   wheel_fault_events: number
   rosbridge_drop_events: number
   max_smoke: number | null
@@ -753,7 +754,12 @@ onUnmounted(() => {
       <span>底盘与环境</span>
       <strong>{{ overview.summary.latest_chassis_mode || '—' }}</strong>
       <small>
-        遇障 {{ overview.summary.obstacle_stop_events }} 次 · 舵轮故障 {{ overview.summary.wheel_fault_events }}
+        遇障 {{ overview.summary.obstacle_stop_events }} 次<template
+          v-if="(overview.summary.rear_obstacle_events ?? 0) > 0"
+        >
+          · 后方障碍 {{ overview.summary.rear_obstacle_events }} 次
+        </template>
+        · 舵轮故障 {{ overview.summary.wheel_fault_events }}
         · 烟雾峰值 {{ overview.summary.max_smoke !== null ? overview.summary.max_smoke : '—' }}
       </small>
     </div>

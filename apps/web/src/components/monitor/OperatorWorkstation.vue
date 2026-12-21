@@ -259,10 +259,28 @@ function setChassisMode(mode: ChassisMode): void {
   )
 }
 
+const isVehicleStarted = computed<boolean>(() => {
+  if (props.robot?.online_state !== 'ONLINE') return false
+  if (typeof robotStatusRaw.value.vehicle_started === 'boolean') {
+    return robotStatusRaw.value.vehicle_started
+  }
+  if (props.robot?.agent_state?.status?.programs?.chassis === true) {
+    return true
+  }
+  return chassisMode.value === 'ROS_AUTO' || chassisMode.value === 'MANUAL'
+})
+
 const obstacleDistanceM = computed<number | null>(() => {
   const val = robotStatusRaw.value.path_obstacle_distance ?? robotStatusRaw.value.obstacle_distance_m
   return typeof val === 'number' && Number.isFinite(val) ? val : null
 })
+
+const rearObstacleDistanceM = computed<number | null>(() => {
+  const val = robotStatusRaw.value.rear_obstacle_distance ?? robotStatusRaw.value.rear_obstacle_distance_m
+  return typeof val === 'number' && Number.isFinite(val) ? val : null
+})
+
+const rearObstacleBlockedNow = computed<boolean>(() => rearObstacleDistanceM.value != null)
 
 const pathStopState = computed<boolean>(() => robotStatusRaw.value.path_stop_state === true)
 
@@ -350,11 +368,12 @@ watch(
   [
     sustainedObstacleTakeover,
     obstacleBlockedNow,
+    rearObstacleBlockedNow,
     () => liveSmogAlarm.value || (liveThermalTemp.value != null && liveThermalTemp.value >= 65),
     () => activeWheelFaults.value.length > 0,
     chassisRcOverride,
   ],
-  ([takeover, obsActive, liveFire, hasWheelFault, rcOverride]) => {
+  ([takeover, obsActive, rearObsActive, liveFire, hasWheelFault, rcOverride]) => {
     const next = new Set(dismissedBannerKeys.value)
     let changed = false
     if (!takeover && next.delete('obstacle:takeover')) changed = true
@@ -362,6 +381,7 @@ watch(
       if (next.delete('obstacle:stop')) changed = true
       if (next.delete('obstacle:near')) changed = true
     }
+    if (!rearObsActive && next.delete('obstacle:rear')) changed = true
     if (!liveFire && next.delete('live:fire')) changed = true
     if (!hasWheelFault && next.delete('wheel:fault')) changed = true
     if (!rcOverride && next.delete('chassis:rc')) changed = true
@@ -415,15 +435,16 @@ const activeWarningBanner = computed(() => {
   }
   if (sustainedObstacleTakeover.value && !dismissedBannerKeys.value.has('obstacle:takeover')) {
     const dist = obstacleDistanceM.value != null ? `${obstacleDistanceM.value.toFixed(2)} m` : '近距'
+    const rearPart = rearObstacleDistanceM.value != null ? ` · 后方障碍 ${rearObstacleDistanceM.value.toFixed(2)} m` : ''
     const durText = obstacleBlockedSec.value > 0 ? `已持续阻挡 ${obstacleBlockedSec.value}s · ` : ''
     return {
       key: 'obstacle:takeover',
       severity: 'critical' as const,
       badge: '⚠ 长时间阻挡',
       title: '长时间阻挡，请求接管',
-      meta: `${durText}最近障碍距离 ${dist} · 请人工接管或在 ROS 模式下遥控避让`,
-      actionLabel: '打开手动遥控',
-      kind: 'obstacle' as const,
+      meta: `${durText}前方最近障碍 ${dist}${rearPart} · 请人工接管或在 ROS 模式下遥控避让`,
+      actionLabel: isVehicleStarted.value ? '打开手动遥控' : '查看告警',
+      kind: (isVehicleStarted.value ? 'obstacle' : 'alarm') as 'obstacle' | 'alarm',
       alarm: null,
     }
   }
@@ -432,20 +453,37 @@ const activeWarningBanner = computed(() => {
     const key = isStopped ? 'obstacle:stop' : 'obstacle:near'
     if (!dismissedBannerKeys.value.has(key)) {
       const dist = obstacleDistanceM.value != null ? `${obstacleDistanceM.value.toFixed(2)} m` : '近距'
+      const rearPart = rearObstacleDistanceM.value != null ? ` / 后方 ${rearObstacleDistanceM.value.toFixed(2)} m` : ''
       const durText = obstacleBlockedSec.value > 0 ? `已阻挡 ${obstacleBlockedSec.value}s · ` : ''
       return {
         key,
         severity: (isStopped ? 'danger' : 'warning') as 'danger' | 'warning',
-        badge: '⚠ 障碍阻挡',
+        badge: rearObstacleDistanceM.value != null ? '⚠ 前后障碍' : '⚠ 前方障碍',
         title:
-          obstacleDistanceM.value != null
-            ? `前方有障碍阻挡（距离 ${dist}）`
-            : '前方有障碍阻挡，车辆已遇障停车',
+          rearObstacleDistanceM.value != null
+            ? `前后方均有障碍阻挡（前方 ${dist}${rearPart}）`
+            : obstacleDistanceM.value != null
+              ? `前方有障碍阻挡（距离 ${dist}）`
+              : '前方有障碍阻挡，车辆已遇障停车',
         meta: `${durText}当前策略：遇障停车 · 持续阻挡超过 ${SUSTAINED_OBSTACLE_TAKEOVER_S}s 将自动升级为请求接管`,
-        actionLabel: '打开手动遥控',
-        kind: 'obstacle' as const,
+        actionLabel: isVehicleStarted.value ? '打开手动遥控' : '查看告警',
+        kind: (isVehicleStarted.value ? 'obstacle' : 'alarm') as 'obstacle' | 'alarm',
         alarm: null,
       }
+    }
+  }
+  if (rearObstacleBlockedNow.value && !dismissedBannerKeys.value.has('obstacle:rear')) {
+    const rearDist = `${rearObstacleDistanceM.value!.toFixed(2)} m`
+    const isClose = rearObstacleDistanceM.value! <= 2.0
+    return {
+      key: 'obstacle:rear',
+      severity: (isClose ? 'danger' : 'warning') as 'danger' | 'warning',
+      badge: '⚠ 后方障碍',
+      title: `后方检测到障碍物（距离 ${rearDist}）`,
+      meta: '尾部雷达监测（车后 6.0 m / ±0.75 m）· 倒车或横移前请确认后方安全',
+      actionLabel: isVehicleStarted.value ? '打开手动遥控' : '查看告警',
+      kind: (isVehicleStarted.value ? 'obstacle' : 'alarm') as 'obstacle' | 'alarm',
+      alarm: null,
     }
   }
   if (activeWheelFaults.value.length > 0 && !dismissedBannerKeys.value.has('wheel:fault')) {
@@ -482,17 +520,19 @@ const activeWarningBanner = computed(() => {
 function handleBannerPrimaryAction(): void {
   const b = activeWarningBanner.value
   if (!b) return
-  if (b.kind === 'alarm' && b.alarm) {
-    const clean = String(b.alarm.reported_slot_code || '').replace(/^A-/i, '')
-    if (clean && slotOptions.value.some((s) => s.code === clean)) {
-      emit('update:selectedSlotCode', clean)
-      emit('toast', `已定位告警车位 ${clean} 号`)
+  if (b.kind === 'alarm') {
+    if (b.alarm) {
+      const clean = String(b.alarm.reported_slot_code || '').replace(/^A-/i, '')
+      if (clean && slotOptions.value.some((s) => s.code === clean)) {
+        emit('update:selectedSlotCode', clean)
+        emit('toast', `已定位告警车位 ${clean} 号`)
+      }
     }
-    switchLeftTab('alarms')
+    void switchLeftTab('alarms')
   } else if (b.kind === 'obstacle') {
-    switchLeftTab('manual')
+    void switchLeftTab('manual')
   } else {
-    switchLeftTab('mechanisms')
+    void switchLeftTab('mechanisms')
   }
 }
 
@@ -509,7 +549,57 @@ function dismissWarningBanner(key: string): void {
 // ==================== 左下任务与拓展控制区（手动遥控 / R002 实车 5 组执行器 + 8 路限位） ====================
 const leftPanelTab = ref<LeftPanelTab>('logs')
 
-function switchLeftTab(next: LeftPanelTab): void {
+// 车辆关闭或离线时自动退出手动遥控与机构详情页，防止未启动状态下停留在控制页
+watch(isVehicleStarted, (started) => {
+  if (!started && (leftPanelTab.value === 'manual' || leftPanelTab.value === 'mechanisms')) {
+    leftPanelTab.value = 'logs'
+  }
+})
+
+async function switchLeftTab(next: LeftPanelTab): Promise<void> {
+  if (next === leftPanelTab.value) return
+  if (next === 'manual' || next === 'mechanisms') {
+    if (!isVehicleStarted.value) {
+      emit('toast', `请先启动车辆后再进入${next === 'manual' ? '手动遥控' : '机构详情'}`)
+      return
+    }
+    const outcome = await confirmDangerousAction(
+      next === 'mechanisms'
+        ? {
+            action: 'ENTER_MECHANISM_CONTROL',
+            title: '进入机构控制详情确认',
+            riskLevel: 'DANGEROUS',
+            label: '进入机构控制详情',
+            targetName: props.robot?.vehicle_id || '当前消防车',
+            robotId: props.robot?.vehicle_id,
+            category: 'DEVICE',
+            consequences: [
+              '进入后可直接控制防火罩联动、前后升降、钢丝绳、左右门、伸缩架与水阀。',
+              '确认进入后，本界面内的各项机构按钮将直接执行，不再逐次弹窗。',
+            ],
+            confirmText: '确认进入机构控制',
+          }
+        : {
+            action: 'ENTER_MANUAL_CONTROL',
+            title: '进入全向手动遥控确认',
+            riskLevel: 'DANGEROUS',
+            label: '进入全向手动遥控',
+            targetName: props.robot?.vehicle_id || '当前消防车',
+            robotId: props.robot?.vehicle_id,
+            category: 'SAFETY',
+            consequences: [
+              '进入后可通过方向按键直接遥控车辆前进、后退、左右横移与原地旋转。',
+              '操作前请结合右侧视频与前后障碍提示确认车周安全，并确保底盘为 ROS 模式(3)。',
+            ],
+            confirmText: '确认进入手动遥控',
+          },
+    )
+    if (!outcome.confirmed) return
+    if (!isVehicleStarted.value) {
+      emit('toast', '车辆已关闭，已取消进入控制界面')
+      return
+    }
+  }
   leftPanelTab.value = next
   trackUiClick(next === 'manual' ? 'OPEN_MANUAL_CONTROL' : 'SWITCH_LEFT_PANEL_TAB', {
     target: next,
@@ -606,28 +696,61 @@ const shieldActions = computed(() =>
   ].map((item) => ({ ...item, state: props.actionState(item.action) })),
 )
 
-const mechanismControlsAllowed = computed(() => !props.motionFrozen && shieldActions.value[0]?.state.allowed)
+const mechanismControlsAllowed = computed(
+  () =>
+    isVehicleStarted.value &&
+    !props.motionFrozen &&
+    (Boolean(shieldActions.value[0]?.state.allowed) ||
+      Boolean(props.robot?.supported_commands?.includes('mechanism_regs'))),
+)
 
-async function onMechanismAction(
+function onMechanismAction(
   mech: R002MechanismSpec,
   action: { key: string; label: string; reg: string; regs: Array<[number, number]> },
-): Promise<void> {
-  const outcome = await confirmDangerousAction({
-    action: `MECH_${action.key.toUpperCase()}`,
-    title: `机构动作确认：${mech.label} · ${action.label}`,
-    riskLevel: 'DANGEROUS',
+): void {
+  if (!isVehicleStarted.value) {
+    emit('toast', '请先启动车辆后再操作执行机构')
+    return
+  }
+  trackUiClick(`MECH_${action.key.toUpperCase()}`, {
+    target: `${props.robot?.vehicle_id || 'R002'} (${action.reg})`,
     label: `${mech.label}-${action.label}`,
-    targetName: `${props.robot?.vehicle_id || 'R002'} (${action.reg})`,
-    robotId: props.robot?.vehicle_id,
     category: 'DEVICE',
-    consequences: [
-      `即将对车端寄存器 ${action.reg} 下发「${mech.label} - ${action.label}」动作。`,
-      '请先通过右侧视频确认车周无人员与障碍物干涉。',
-    ],
-    confirmText: `确认${action.label}`,
+    riskLevel: 'DANGEROUS',
+    robotId: props.robot?.vehicle_id,
+    detail: { modbus_reg: action.reg, regs: JSON.stringify(action.regs) },
   })
-  if (!outcome.confirmed) return
   emit('mechanismRegs', { label: `${mech.label} · ${action.label}`, regs: action.regs })
+}
+
+function onMechFireBlanketDeploy(): void {
+  if (!isVehicleStarted.value) {
+    emit('toast', '请先启动车辆后再操作防火布')
+    return
+  }
+  trackUiClick('FIRE_BLANKET_DEPLOY', {
+    target: props.robot?.vehicle_id || '当前消防车',
+    label: '展开防火布（机构详情）',
+    category: 'DEVICE',
+    riskLevel: 'CRITICAL',
+    robotId: props.robot?.vehicle_id,
+  })
+  emit('fireBlanketDeploy')
+}
+
+function onMechFireBlanketRetract(): void {
+  if (!isVehicleStarted.value) {
+    emit('toast', '请先启动车辆后再操作防火布')
+    return
+  }
+  trackUiClick('FIRE_BLANKET_RETRACT', {
+    target: props.robot?.vehicle_id || '当前消防车',
+    label: '收起防火布（机构详情）',
+    category: 'DEVICE',
+    riskLevel: 'CRITICAL',
+    robotId: props.robot?.vehicle_id,
+  })
+  emit('fireBlanketRetract')
 }
 
 // ==================== 左侧美化地图（紧贴比例适配，无多余两侧留白） ====================
@@ -1494,14 +1617,9 @@ const combinedTaskRows = computed(() => {
             <div class="op-head-title op-map-head-left">
               <span class="op-dot" />
               <h2>园区二维地图</h2>
-              <span class="op-map-meta-chip" data-testid="op-map-code-res">
-                {{ mapChromeMeta?.mapCode || siteName || 'OUTDOOR_2D' }} ·
-                {{ mapChromeMeta ? `${mapChromeMeta.resolution} m/px` : '0.05 m/px' }}
-              </span>
               <span
-                v-if="mapChromeMeta"
-                class="op-map-status-chip"
-                :class="`tone-${mapChromeMeta.loadTone}`"
+                v-if="mapChromeMeta && mapChromeMeta.loadTone === 'error'"
+                class="op-map-status-chip tone-error"
                 data-testid="op-map-load-status"
               >
                 {{ mapChromeMeta.loadLabel }}
@@ -1525,7 +1643,15 @@ const combinedTaskRows = computed(() => {
                 :class="{ danger: obstacleTakeover || pathStopState || (obstacleDistanceM != null && obstacleDistanceM <= 2.0) }"
                 data-testid="op-obstacle-distance-pill"
               >
-                ⚠ 障碍 {{ obstacleDistanceM != null ? `${obstacleDistanceM.toFixed(2)} m` : '近距' }}
+                ⚠ 前方障碍 {{ obstacleDistanceM != null ? `${obstacleDistanceM.toFixed(2)} m` : '近距' }}
+              </span>
+              <span
+                v-if="rearObstacleDistanceM != null"
+                class="op-obstacle-pill rear"
+                :class="{ danger: rearObstacleDistanceM <= 2.0 }"
+                data-testid="op-rear-obstacle-distance-pill"
+              >
+                ⚠ 后方障碍 {{ rearObstacleDistanceM.toFixed(2) }} m
               </span>
               <button
                 type="button"
@@ -1694,6 +1820,8 @@ const combinedTaskRows = computed(() => {
                 class="op-left-tab"
                 :class="{ active: leftPanelTab === 'manual' }"
                 :aria-selected="leftPanelTab === 'manual'"
+                :disabled="!isVehicleStarted"
+                :title="isVehicleStarted ? '进入全向手动遥控' : '请先启动车辆'"
                 data-testid="op-left-tab-manual"
                 data-audit-ignore
                 @click="switchLeftTab('manual')"
@@ -1706,6 +1834,8 @@ const combinedTaskRows = computed(() => {
                 class="op-left-tab"
                 :class="{ active: leftPanelTab === 'mechanisms' }"
                 :aria-selected="leftPanelTab === 'mechanisms'"
+                :disabled="!isVehicleStarted"
+                :title="isVehicleStarted ? '进入机构控制详情' : '请先启动车辆'"
                 data-testid="op-left-tab-mechanisms"
                 data-audit-ignore
                 @click="switchLeftTab('mechanisms')"
@@ -1866,8 +1996,16 @@ const combinedTaskRows = computed(() => {
 
                 <div class="op-manual-telemetry-card">
                   <div class="op-mt-row">
-                    <span>最近障碍距离</span>
-                    <b>{{ obstacleDistanceM != null ? `${obstacleDistanceM.toFixed(2)} m` : '未触发' }}</b>
+                    <span>前方障碍距离</span>
+                    <b :class="obstacleDistanceM != null && obstacleDistanceM <= 2.0 ? 'danger-txt' : ''">
+                      {{ obstacleDistanceM != null ? `${obstacleDistanceM.toFixed(2)} m` : '无障碍' }}
+                    </b>
+                  </div>
+                  <div class="op-mt-row" data-testid="op-manual-rear-obstacle">
+                    <span>后方障碍距离</span>
+                    <b :class="rearObstacleDistanceM != null && rearObstacleDistanceM <= 2.0 ? 'danger-txt' : ''">
+                      {{ rearObstacleDistanceM != null ? `${rearObstacleDistanceM.toFixed(2)} m` : '无障碍' }}
+                    </b>
                   </div>
                   <div class="op-mt-row">
                     <span>八路舵轮状态</span>
@@ -1906,15 +2044,29 @@ const combinedTaskRows = computed(() => {
                   <span class="op-reg-tag">4步时序</span>
                 </div>
                 <div class="op-mech-actions">
-                  <button type="button" class="op-mech-btn primary" data-audit-ignore @click="onFireBlanketDeploy">
+                  <button
+                    type="button"
+                    class="op-mech-btn primary"
+                    :disabled="!isVehicleStarted"
+                    data-testid="op-mech-shield-deploy"
+                    data-audit-ignore
+                    @click="onMechFireBlanketDeploy"
+                  >
                     展开
                   </button>
-                  <button type="button" class="op-mech-btn" :disabled="!shieldActions[1]?.state.allowed">停止</button>
-                  <button type="button" class="op-mech-btn amber" data-audit-ignore @click="onFireBlanketRetract">
+                  <button type="button" class="op-mech-btn" :disabled="!isVehicleStarted || !shieldActions[1]?.state.allowed">停止</button>
+                  <button
+                    type="button"
+                    class="op-mech-btn amber"
+                    :disabled="!isVehicleStarted"
+                    data-testid="op-mech-shield-retract"
+                    data-audit-ignore
+                    @click="onMechFireBlanketRetract"
+                  >
                     回收
                   </button>
                 </div>
-                <small class="op-mech-reason">按限位自动顺序推进 · 需高危二次确认</small>
+                <small class="op-mech-reason">按限位自动顺序推进 · 进入机构页已确认</small>
               </section>
 
               <section
@@ -1980,9 +2132,18 @@ const combinedTaskRows = computed(() => {
                   sustainedObstacleTakeover
                     ? '长时间阻挡，请求接管'
                     : obstacleDistanceM != null
-                      ? `有障碍阻挡 · ${obstacleDistanceM.toFixed(2)} m`
-                      : '有障碍阻挡'
+                      ? `前方有障碍阻挡 · ${obstacleDistanceM.toFixed(2)} m`
+                      : '前方有障碍阻挡'
                 }}
+              </span>
+              <span
+                v-if="rearObstacleDistanceM != null"
+                class="op-video-obstacle-badge rear"
+                :class="{ critical: rearObstacleDistanceM <= 2.0 }"
+                role="alert"
+                data-testid="op-video-rear-obstacle-warn"
+              >
+                ⚠ 后方障碍 · {{ rearObstacleDistanceM.toFixed(2) }} m
               </span>
             </div>
             <div class="op-video-wall-tools">
@@ -2203,6 +2364,8 @@ const combinedTaskRows = computed(() => {
                 type="button"
                 class="op-manual-mini-btn"
                 :class="{ active: leftPanelTab === 'manual' }"
+                :disabled="!isVehicleStarted && leftPanelTab !== 'manual'"
+                :title="isVehicleStarted ? '进入全向手动遥控' : '请先启动车辆'"
                 data-testid="op-open-manual-btn"
                 data-audit-ignore
                 @click="switchLeftTab(leftPanelTab === 'manual' ? 'logs' : 'manual')"
@@ -2359,6 +2522,8 @@ const combinedTaskRows = computed(() => {
                   <button
                     type="button"
                     class="op-inline-link"
+                    :disabled="!isVehicleStarted"
+                    :title="isVehicleStarted ? '进入机构控制详情' : '请先启动车辆'"
                     data-testid="op-device-details-btn"
                     data-audit-ignore
                     @click="switchLeftTab('mechanisms')"
@@ -2370,6 +2535,8 @@ const combinedTaskRows = computed(() => {
                   <button
                     type="button"
                     class="op-btn-shield deploy"
+                    :disabled="!isVehicleStarted"
+                    :title="isVehicleStarted ? '展开防火布' : '请先启动车辆'"
                     data-testid="op-blanket-deploy"
                     data-audit-ignore
                     @click="onFireBlanketDeploy"
@@ -2379,6 +2546,8 @@ const combinedTaskRows = computed(() => {
                   <button
                     type="button"
                     class="op-btn-shield retract"
+                    :disabled="!isVehicleStarted"
+                    :title="isVehicleStarted ? '收起防火布' : '请先启动车辆'"
                     data-testid="op-blanket-retract"
                     data-audit-ignore
                     @click="onFireBlanketRetract"
@@ -2394,8 +2563,18 @@ const combinedTaskRows = computed(() => {
               <div class="op-deck-group">
                 <div class="op-deck-head">
                   <h3>智能车状态</h3>
-                  <span class="op-deck-mini-status" :class="{ on: robot?.online_state === 'ONLINE' }">
-                    {{ robot?.online_state === 'ONLINE' ? '在线待命' : '待连' }}
+                  <span
+                    class="op-deck-mini-status"
+                    :class="{ on: isVehicleStarted }"
+                    data-testid="op-vehicle-started-badge"
+                  >
+                    {{
+                      robot?.online_state !== 'ONLINE'
+                        ? '待连'
+                        : isVehicleStarted
+                          ? '已启动'
+                          : '未启动'
+                    }}
                   </span>
                 </div>
                 <div class="op-btn-row-2">
@@ -2704,6 +2883,18 @@ const combinedTaskRows = computed(() => {
 }
 
 .op-obstacle-pill.danger {
+  background: #fee2e2;
+  border-color: #ef4444;
+  color: #b91c1c;
+}
+
+.op-obstacle-pill.rear {
+  background: #ffedd5;
+  border-color: #f97316;
+  color: #9a3412;
+}
+
+.op-obstacle-pill.rear.danger {
   background: #fee2e2;
   border-color: #ef4444;
   color: #b91c1c;
@@ -3085,6 +3276,14 @@ const combinedTaskRows = computed(() => {
   background: #146cff;
   border-color: #146cff;
   color: #ffffff;
+}
+
+.op-left-tab:disabled {
+  background: #f1f5f9;
+  border-color: #e2e8f0;
+  color: #94a3b8;
+  cursor: not-allowed;
+  opacity: 0.68;
 }
 
 .op-sched-form {
@@ -3679,10 +3878,18 @@ const combinedTaskRows = computed(() => {
   white-space: nowrap;
 }
 
-.op-manual-mini-btn:hover,
+.op-manual-mini-btn:hover:not(:disabled),
 .op-manual-mini-btn.active {
   background: #f59e0b;
   color: #ffffff;
+}
+
+.op-manual-mini-btn:disabled {
+  border-color: #cbd5e1;
+  background: #f1f5f9;
+  color: #94a3b8;
+  cursor: not-allowed;
+  opacity: 0.72;
 }
 
 .op-console-badges {
@@ -3827,6 +4034,12 @@ const combinedTaskRows = computed(() => {
   font-weight: 700;
   cursor: pointer;
   padding: 0;
+}
+
+.op-inline-link:disabled {
+  color: #94a3b8;
+  cursor: not-allowed;
+  opacity: 0.72;
 }
 
 /* 方案 A：语音转文字紧凑工具行 + 实时麦克风音量条 */
@@ -4008,6 +4221,13 @@ const combinedTaskRows = computed(() => {
 
 .op-btn-shield.retract {
   background: linear-gradient(135deg, #f59e0b, #d97706);
+}
+
+.op-btn-shield:disabled {
+  background: #cbd5e1;
+  color: #64748b;
+  cursor: not-allowed;
+  opacity: 0.72;
 }
 
 /* 下排三列均分控制矩阵：按钮高度 38px 紧凑填充，无上下空旷留白 */
