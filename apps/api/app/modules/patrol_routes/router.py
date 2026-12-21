@@ -30,7 +30,7 @@ from app.modules.robots.router import find_robot
 router = APIRouter(prefix="/api/v1/patrol-routes", tags=["patrol-routes"])
 
 REGISTRY_SETTING_KEY = "patrol_routes_registry_v1"
-MANAGE_PERMISSIONS = frozenset({"patrol.create", "map.edit", "user.manage", "settings.manage"})
+MANAGE_PERMISSIONS = frozenset({"map.edit.routes", "map.edit", "user.manage", "permission.assign", "settings.manage"})
 WEEKDAY_CODES = ("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
 
 
