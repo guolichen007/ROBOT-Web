@@ -641,13 +641,13 @@ const R002_MECHANISMS: R002MechanismSpec[] = [
     id: 'winch',
     label: '钢丝绳',
     modbusRange: '0x0198 / 0x0199',
-    note: '放绳监测 In8 / 收绳监测 In7，到位自动停',
+    note: '放绳定时 7.5s 自动停（不依赖 In8）/ 收绳监测 In7 到位自动停',
     limits: [
       { key: 'in8', label: '放限 In8', bitIndex: 8 },
       { key: 'in7', label: '收限 In7', bitIndex: 7 },
     ],
     actions: [
-      { key: 'winch_release', label: '放绳', reg: '0x0198=1', regs: [[0x0198, 1]] },
+      { key: 'winch_release', label: '放绳 (7.5s)', reg: '0x0198=1', regs: [[0x0198, 1]] },
       { key: 'winch_stop', label: '停止', reg: '0x0198/9=2', regs: [[0x0198, 2], [0x0199, 2]] },
       { key: 'winch_pull', label: '收绳', reg: '0x0199=1', regs: [[0x0199, 1]] },
     ],
