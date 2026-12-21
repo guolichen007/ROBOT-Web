@@ -1414,9 +1414,9 @@ async function onFireBlanketDeploy(): Promise<void> {
     robotId: props.robot?.vehicle_id,
     category: 'DEVICE',
     consequences: [
-      '将按实车 4 步联动时序执行：前后升降下降 → 放绳+左右门开(6s) → 伸缩架伸出 → 水阀开启。',
+      '将按实车 4 步联动时序执行：前后升降下降(In1) → 放绳(7.5s定时)+左右门开(6s定时) → 伸缩架伸出(In16) → 水阀开启。',
+      '放绳(7.5s)与左右门(6s)均按车端定时自动停机（不依赖放限位 In8），其余步骤按限位自动推进。',
       '请先通过右侧视频确认车周 2 米内无人员站立。',
-      '若当前控制门禁处于冻结或未接入限位反馈状态，系统将安全拦截不下发实体动作。',
     ],
     confirmText: '确认展开防火布',
     requireSafetyCheck: true,
@@ -1436,6 +1436,7 @@ async function onFireBlanketRetract(): Promise<void> {
     robotId: props.robot?.vehicle_id,
     category: 'DEVICE',
     consequences: [
+      '将按实车 4 步逆向时序执行：水阀关闭 → 伸缩架收回(In15) → 收绳(In7限位)+左右门关(6s定时) → 前后升降上升(In2)。',
       '收起机构前请确认火情已有效受控，避免提前撤除覆盖导致复燃风险。',
       '确认防火布折叠路径内无缠绕异物或人员接触。',
     ],
@@ -2149,7 +2150,7 @@ const combinedTaskRows = computed(() => {
               <span v-if="actuatorStatusText" class="op-actuator-live-status" data-testid="op-actuator-status">
                 <b>机构状态：</b>{{ actuatorStatusText }}
               </span>
-              <span v-else><b>4 步联动：</b>①升降降 → ②放绳+开门(6s) → ③伸缩出 → ④水阀开（车端限位自动停）</span>
+              <span v-else><b>4 步联动：</b>①升降降(In1) → ②放绳(7.5s)+开门(6s) → ③伸缩出(In16) → ④水阀开</span>
               <span class="op-wheel-pill" :class="{ fault: activeWheelFaults.length > 0 }">
                 舵轮：{{ activeWheelFaults.length ? `${activeWheelFaults.length}路故障` : '8路正常' }}
               </span>
@@ -2192,7 +2193,7 @@ const combinedTaskRows = computed(() => {
                     回收
                   </button>
                 </div>
-                <small class="op-mech-reason">车端限位自动停与顺序推进 · 进入机构页已确认</small>
+                <small class="op-mech-reason">放绳 7.5s / 左右门 6s 定时停 · 其余限位自动推进</small>
               </section>
 
               <section
