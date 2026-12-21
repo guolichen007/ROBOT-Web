@@ -401,24 +401,22 @@ describe('VideoCard bounded auto-reconnect（R2-15）', () => {
     expect(wrapper.find('.video-live-tag').exists()).toBe(true)
   })
 
-  it('重连耗尽（3 次）后进入 ERROR 且不再自动重试', async () => {
+  it('重连耗尽（6 次）后进入 ERROR 且不再自动重试', async () => {
     vi.useFakeTimers()
     const wrapper = await mountCard(makeStream())
     const peer = await establishLive(wrapper)
     fakeConfig.whepFail = true
     peer.fail()
-    // 退避 1s / 2s / 4s 共 3 次重试
-    await vi.advanceTimersByTimeAsync(1_100)
-    await flushPromises()
-    await vi.advanceTimersByTimeAsync(2_100)
-    await flushPromises()
-    await vi.advanceTimersByTimeAsync(4_100)
-    await flushPromises()
-    expect(whepPosts()).toBe(4) // 1 初始 + 3 重试
+    // 退避 1s / 2s / 4s / 8s / 10s / 10s 共 6 次重试
+    for (const ms of [1_100, 2_100, 4_100, 8_100, 10_100, 10_100]) {
+      await vi.advanceTimersByTimeAsync(ms)
+      await flushPromises()
+    }
+    expect(whepPosts()).toBe(7) // 1 初始 + 6 重试
     expect(wrapper.text()).toContain('自动重连失败')
     await vi.advanceTimersByTimeAsync(60_000)
     await flushPromises()
-    expect(whepPosts()).toBe(4)
+    expect(whepPosts()).toBe(7)
   })
 
   it('重连等待期间 active=false 取消挂起重连', async () => {
@@ -482,5 +480,74 @@ describe('VideoCard bounded auto-reconnect（R2-15）', () => {
     expect(deleteCalls()).toBe(1)
     expect(wrapper.text()).toContain('视频未连接')
     expect(wrapper.find('[data-testid="video-disconnect-btn"]').exists()).toBe(false)
+  })
+
+  it('按需流（demandStream=true）首次 WHEP 404 时平滑重试唤醒，流就绪后正常出帧', async () => {
+    vi.useFakeTimers()
+    let whepCount = 0
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'DELETE') {
+        return { ok: true, status: 200, headers: { get: () => null }, text: async () => '' }
+      }
+      whepCount += 1
+      if (whepCount === 1) {
+        return { ok: false, status: 404, headers: { get: () => null }, text: async () => 'not found' }
+      }
+      return {
+        ok: true,
+        status: 201,
+        headers: { get: () => '/media/firebot-vehicle-01-depth_lidar/whep/session-1' },
+        text: async () => 'answer-sdp',
+      }
+    })
+    const wrapper = mount(VideoCard, {
+      props: {
+        stream: makeStream({
+          stream_id: 'firebot-vehicle-01-depth_lidar',
+          camera_type: 'depth_lidar',
+          playback_url: '/media/firebot-vehicle-01-depth_lidar/whep',
+        }),
+        title: '雷达深度图',
+        active: true,
+        autoConnect: true,
+        demandStream: true,
+      },
+      global: {
+        stubs: {
+          't-button': { template: '<button class="connect-btn"><slot /></button>' },
+          FullscreenIcon: true,
+          VideoCameraIcon: true,
+        },
+      },
+    })
+    await flushPromises()
+    expect(whepCount).toBe(1)
+    expect(wrapper.text()).toContain('正在唤醒车端画面')
+    await vi.advanceTimersByTimeAsync(1_300)
+    await flushPromises()
+    expect(whepCount).toBe(2)
+    const peer = createdPeers[createdPeers.length - 1] as unknown as FakePeerConnection
+    peer.deliverTrack()
+    await flushPromises()
+    decodeFrame()
+    await flushPromises()
+    expect(wrapper.find('.video-live-tag').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('标签页切后台（document.hidden=true）时不触发停滞断连重连', async () => {
+    vi.useFakeTimers()
+    const wrapper = await mountCard(makeStream())
+    await establishLive(wrapper)
+    const hiddenSpy = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    try {
+      await vi.advanceTimersByTimeAsync(20_000)
+      await flushPromises()
+      expect(whepPosts()).toBe(1)
+      expect(wrapper.find('.video-live-tag').exists()).toBe(true)
+    } finally {
+      hiddenSpy.mockRestore()
+      wrapper.unmount()
+    }
   })
 })

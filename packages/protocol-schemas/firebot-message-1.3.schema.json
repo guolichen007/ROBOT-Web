@@ -243,7 +243,8 @@
             "voice_speak",
             "voice_stop",
             "chassis_mode",
-            "mechanism_regs"
+            "mechanism_regs",
+            "media_stream_control"
           ]
         },
         "params": { "type": "object" }

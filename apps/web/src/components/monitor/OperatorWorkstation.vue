@@ -5,6 +5,7 @@ import SceneMapCanvas, { type SceneMapChromeMeta } from '@/components/SceneMapCa
 import StateChip from '@/components/StateChip.vue'
 import VideoCard from '@/components/VideoCard.vue'
 import { confirmDangerousAction } from '@/composables/useDangerousAction'
+import { api } from '@/lib/api'
 import { R002_REGISTERED_52_SLOTS } from '@/lib/site-visual-slots'
 import { trackUiClick } from '@/lib/ui-audit'
 import { localizationLabel, taskTypeLabel } from '@/lib/ui-labels'
@@ -124,9 +125,14 @@ const VIDEO_SENSOR_OPTIONS: Array<{
   bandwidthHint: string
 }> = [
   { id: 'roof_rgb', label: '监控相机 (RGB)', shortLabel: 'RGB', bandwidthHint: '~0.8 Mbps' },
-  { id: 'depth_lidar', label: '雷达深度图', shortLabel: '深度', bandwidthHint: '~0.6 Mbps' },
+  { id: 'depth_lidar', label: '雷达深度图', shortLabel: '深度', bandwidthHint: '~0.4 Mbps' },
   { id: 'roof_thermal', label: '红外热成像', shortLabel: '红外', bandwidthHint: '~0.5 Mbps' },
 ]
+
+const ON_DEMAND_VIDEO_SOURCES = new Set<VideoSourceType>(['depth_lidar', 'roof_thermal'])
+const ON_DEMAND_TTL_S = 300
+const ON_DEMAND_KEEPALIVE_MS = 90_000
+let onDemandKeepaliveTimer = 0
 
 const videoSlots = reactive<Record<VideoSlotKey, VideoSourceType>>({
   primary: 'roof_rgb',
@@ -157,16 +163,60 @@ function sensorLabel(id: VideoSourceType): string {
   return sensorOption(id).label
 }
 
+async function sendStreamDemand(
+  source: VideoSourceType,
+  enabled: boolean,
+  keepalive = false,
+): Promise<void> {
+  if (!ON_DEMAND_VIDEO_SOURCES.has(source)) return
+  const streamId = streamsByType.value[source]?.stream_id
+  if (!streamId) return
+  try {
+    await api.post(`/media/streams/${encodeURIComponent(streamId)}/demand`, {
+      enabled,
+      ttl_s: ON_DEMAND_TTL_S,
+      keepalive,
+    })
+  } catch {
+    /* 离线或无权限时静默忽略，交由 VideoCard 显示实际流状态 */
+  }
+}
+
+function stopActiveOnDemandStreams(): void {
+  for (const source of ON_DEMAND_VIDEO_SOURCES) {
+    if (!sensorEnabled[source]) continue
+    const streamId = streamsByType.value[source]?.stream_id
+    if (!streamId) continue
+    void sendStreamDemand(source, false, false)
+  }
+}
+
 function toggleSensorStream(source: VideoSourceType, enabled: boolean, slot: VideoSlotKey): void {
   sensorEnabled[source] = enabled
+  if (ON_DEMAND_VIDEO_SOURCES.has(source)) {
+    void sendStreamDemand(source, enabled, false)
+  }
   trackUiClick(enabled ? 'ENABLE_VIDEO_STREAM' : 'DISABLE_VIDEO_STREAM', {
     target: `${slot}:${source}`,
     label: `${enabled ? '按需开启' : '手动关闭'} ${sensorLabel(source)}`,
     category: 'VIDEO',
     robotId: props.robot?.vehicle_id,
-    detail: { slot, source, enabled },
+    detail: { slot, source, enabled, ttl_s: ON_DEMAND_VIDEO_SOURCES.has(source) ? ON_DEMAND_TTL_S : 0 },
   })
-  emit('toast', enabled ? `已开启 ${sensorLabel(source)} 实时画面` : `已关闭 ${sensorLabel(source)}（已释放 5G 带宽）`)
+  emit(
+    'toast',
+    enabled
+      ? ON_DEMAND_VIDEO_SOURCES.has(source)
+        ? `已请求开启 ${sensorLabel(source)}（${ON_DEMAND_TTL_S}s 无观看自动停流）`
+        : `已开启 ${sensorLabel(source)} 实时画面`
+      : `已关闭 ${sensorLabel(source)}（已释放 5G 带宽）`,
+  )
+}
+
+function onVideoCardManualDisconnect(source: VideoSourceType, slot: VideoSlotKey): void {
+  if (ON_DEMAND_VIDEO_SOURCES.has(source) && sensorEnabled[source]) {
+    toggleSensorStream(source, false, slot)
+  }
 }
 
 function assignVideoSlot(slot: VideoSlotKey, targetSource: VideoSourceType): void {
@@ -190,12 +240,16 @@ function assignVideoSlot(slot: VideoSlotKey, targetSource: VideoSourceType): voi
 }
 
 function resetDefaultVideoLayout(): void {
+  const wasDepth = sensorEnabled.depth_lidar
+  const wasThermal = sensorEnabled.roof_thermal
   videoSlots.primary = 'roof_rgb'
   videoSlots.topRight = 'depth_lidar'
   videoSlots.bottomRight = 'roof_thermal'
   sensorEnabled.roof_rgb = true
   sensorEnabled.depth_lidar = false
   sensorEnabled.roof_thermal = false
+  if (wasDepth) void sendStreamDemand('depth_lidar', false, false)
+  if (wasThermal) void sendStreamDemand('roof_thermal', false, false)
   emit('toast', '已恢复默认视频布局（仅开启 RGB，深度/红外按需开启）')
 }
 
@@ -1553,13 +1607,23 @@ watch(
 onMounted(() => {
   void refreshMicDevices()
   window.addEventListener('blur', stopPttStt)
+  onDemandKeepaliveTimer = window.setInterval(() => {
+    if (props.cloudPaused || (typeof document !== 'undefined' && document.hidden)) return
+    for (const source of ON_DEMAND_VIDEO_SOURCES) {
+      if (sensorEnabled[source]) {
+        void sendStreamDemand(source, true, true)
+      }
+    }
+  }, ON_DEMAND_KEEPALIVE_MS)
 })
 
 onUnmounted(() => {
   window.removeEventListener('blur', stopPttStt)
+  window.clearInterval(onDemandKeepaliveTimer)
   window.clearInterval(obstacleDurationTimer)
   window.clearInterval(pttTimer)
   window.clearTimeout(sttFinishTimer)
+  stopActiveOnDemandStreams()
   stopMicVolumeCapture()
   if (recognition) {
     try {
@@ -2235,7 +2299,9 @@ const combinedTaskRows = computed(() => {
                   :title="sensorLabel(videoSlots.primary)"
                   :active="true"
                   :auto-connect="true"
+                  :demand-stream="videoSlots.primary !== 'roof_rgb'"
                   prominent
+                  @manual-disconnect="onVideoCardManualDisconnect(videoSlots.primary, 'primary')"
                 />
                 <div v-else-if="cloudPaused" class="op-video-standby" data-testid="op-video-paused-primary">
                   <strong>云端接收已关闭 · 视频已暂停</strong>
@@ -2243,7 +2309,7 @@ const combinedTaskRows = computed(() => {
                 </div>
                 <div v-else class="op-video-standby" data-testid="op-video-standby-primary">
                   <strong>{{ sensorLabel(videoSlots.primary) }} · 待机未拉流</strong>
-                  <small>按需开启节省 5G 流量卡带宽（约 {{ sensorOption(videoSlots.primary).bandwidthHint }}）</small>
+                  <small>按需开启省 5G 流量 ({{ sensorOption(videoSlots.primary).bandwidthHint }}) · 300s 无观看自动停流</small>
                   <button
                     type="button"
                     class="op-standby-open-btn"
@@ -2300,7 +2366,9 @@ const combinedTaskRows = computed(() => {
                     :title="sensorLabel(videoSlots.topRight)"
                     :active="true"
                     :auto-connect="true"
+                    :demand-stream="videoSlots.topRight !== 'roof_rgb'"
                     prominent
+                    @manual-disconnect="onVideoCardManualDisconnect(videoSlots.topRight, 'topRight')"
                   />
                   <div v-else-if="cloudPaused" class="op-video-standby compact">
                     <strong>云端接收已关闭</strong>
@@ -2308,7 +2376,7 @@ const combinedTaskRows = computed(() => {
                   </div>
                   <div v-else class="op-video-standby compact" data-testid="op-video-standby-topRight">
                     <strong>{{ sensorLabel(videoSlots.topRight) }} · 按需开启</strong>
-                    <small>默认关闭省 5G 流量 ({{ sensorOption(videoSlots.topRight).bandwidthHint }})</small>
+                    <small>默认关闭省流量 ({{ sensorOption(videoSlots.topRight).bandwidthHint }}) · 300s 自动停流</small>
                     <button
                       type="button"
                       class="op-standby-open-btn"
@@ -2363,7 +2431,9 @@ const combinedTaskRows = computed(() => {
                     :title="sensorLabel(videoSlots.bottomRight)"
                     :active="true"
                     :auto-connect="true"
+                    :demand-stream="videoSlots.bottomRight !== 'roof_rgb'"
                     prominent
+                    @manual-disconnect="onVideoCardManualDisconnect(videoSlots.bottomRight, 'bottomRight')"
                   />
                   <div v-else-if="cloudPaused" class="op-video-standby compact">
                     <strong>云端接收已关闭</strong>
@@ -2371,7 +2441,7 @@ const combinedTaskRows = computed(() => {
                   </div>
                   <div v-else class="op-video-standby compact" data-testid="op-video-standby-bottomRight">
                     <strong>{{ sensorLabel(videoSlots.bottomRight) }} · 按需开启</strong>
-                    <small>默认关闭省 5G 流量 ({{ sensorOption(videoSlots.bottomRight).bandwidthHint }})</small>
+                    <small>默认关闭省流量 ({{ sensorOption(videoSlots.bottomRight).bandwidthHint }}) · 300s 自动停流</small>
                     <button
                       type="button"
                       class="op-standby-open-btn"

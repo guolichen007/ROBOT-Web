@@ -22,6 +22,7 @@ from app.core.errors import PlatformError
 from app.core.scope import robot_visible, scoped_robot_ids
 from app.core.serialization import serialize_model
 from app.db.models import Robot, StreamRegistry, User
+from app.modules.commands.service import create_durable_command
 from app.modules.media.session_manager import (
     default_media_instance_id,
     reconcile_media_sessions,
@@ -38,6 +39,15 @@ SYNTHETIC_TEST_SOURCE = "SYNTHETIC_TEST"
 
 class TicketRequest(BaseModel):
     stream_id: str
+
+
+class StreamDemandRequest(BaseModel):
+    enabled: bool
+    ttl_s: int = 300
+    keepalive: bool = False
+
+
+ON_DEMAND_CAMERA_TYPES = frozenset({"depth_lidar", "roof_thermal"})
 
 
 class MediaAuthRequest(BaseModel):
@@ -192,6 +202,86 @@ def media_ticket(
         "camera": stream.camera_type,
         "playback_url": f"/media/{stream.stream_id}/whep",
         "authorization_scheme": "Bearer",
+    }
+
+
+@router.post("/streams/{stream_id}/demand")
+def stream_demand(
+    stream_id: str,
+    payload: StreamDemandRequest,
+    db: DbSession,
+    auth: AuthContext = Depends(require_permission("robot.read")),
+) -> dict:
+    """按需视频流控制（depth_lidar / roof_thermal）：手动开启、90s 保活续期、手动关闭及 300s 无观看自动停流。"""
+    stream = db.scalar(select(StreamRegistry).where(StreamRegistry.stream_id == stream_id))
+    owner = db.get(Robot, stream.robot_id) if stream else None
+    if not stream or not owner or not robot_visible(db, auth, owner):
+        raise PlatformError("RESOURCE_NOT_FOUND", "媒体流不存在", status_code=404)
+    needed = _camera_permission(stream.camera_type)
+    if needed not in auth.permissions:
+        raise PlatformError(
+            "PERMISSION_DENIED",
+            f"查看该类型视频需要 {needed} 权限",
+            status_code=403,
+            details={"permission": needed, "camera": stream.camera_type},
+        )
+    if stream.camera_type not in ON_DEMAND_CAMERA_TYPES:
+        return {
+            "stream_id": stream.stream_id,
+            "camera": stream.camera_type,
+            "enabled": payload.enabled,
+            "on_demand": False,
+            "queued": False,
+            "ttl_s": 0,
+        }
+    ttl_s = max(30, min(600, int(payload.ttl_s or 300))) if payload.enabled else 0
+    try:
+        cmd = create_durable_command(
+            db,
+            robot=owner,
+            operator_id=auth.user.id,
+            cmd="media_stream_control",
+            params={
+                "camera": stream.camera_type,
+                "enabled": bool(payload.enabled),
+                "ttl_s": ttl_s if payload.enabled else 300,
+                "keepalive": bool(payload.keepalive),
+            },
+            ttl_ms=15_000,
+            priority=40,
+        )
+        db.commit()
+    except PlatformError as exc:
+        db.rollback()
+        if exc.code in {
+            "ROBOT_OFFLINE",
+            "ROBOT_STALE",
+            "ROBOT_DISABLED",
+            "ROBOT_BOOT_SESSION_UNKNOWN",
+            "ROBOT_CAPABILITY_UNSUPPORTED",
+            "CLOUD_LINK_DISABLED",
+            "CONTROL_CONTRACT_NOT_VERIFIED",
+            "INTEGRATION_PROFILE_MISSING",
+            "CAPABILITY_DECLARATION_MISSING",
+        }:
+            return {
+                "stream_id": stream.stream_id,
+                "camera": stream.camera_type,
+                "enabled": payload.enabled,
+                "on_demand": True,
+                "queued": False,
+                "reason": exc.code,
+                "ttl_s": ttl_s,
+            }
+        raise
+    return {
+        "stream_id": stream.stream_id,
+        "camera": stream.camera_type,
+        "enabled": payload.enabled,
+        "on_demand": True,
+        "queued": True,
+        "ttl_s": ttl_s,
+        "command_id": cmd.command_id,
     }
 
 

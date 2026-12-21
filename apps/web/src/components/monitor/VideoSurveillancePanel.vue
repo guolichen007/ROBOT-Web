@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onUnmounted, ref } from 'vue'
 import VideoCard from '@/components/VideoCard.vue'
+import { api } from '@/lib/api'
 import { trackUiClick } from '@/lib/ui-audit'
 import type { StreamInfo } from '@/types'
 
@@ -40,8 +41,46 @@ const secondaryLabel = computed(() =>
 const rgbStream = computed(() => byType.value.roof_rgb)
 const secondaryStream = computed(() => byType.value[activeSecondaryType.value])
 
+const secondaryConnectedStreamId = ref<string | null>(null)
+let secondaryKeepaliveTimer = 0
+
+function requestSecondaryDemand(streamId: string | undefined, enabled: boolean, keepalive = false): void {
+  if (!streamId) return
+  void api
+    .post(`/media/streams/${encodeURIComponent(streamId)}/demand`, {
+      enabled,
+      ttl_s: 300,
+      keepalive,
+    })
+    .catch(() => undefined)
+}
+
+function stopSecondaryDemand(): void {
+  window.clearInterval(secondaryKeepaliveTimer)
+  secondaryKeepaliveTimer = 0
+  if (secondaryConnectedStreamId.value) {
+    requestSecondaryDemand(secondaryConnectedStreamId.value, false, false)
+    secondaryConnectedStreamId.value = null
+  }
+}
+
+function onSecondaryConnectRequest(streamId: string): void {
+  if (secondaryConnectedStreamId.value && secondaryConnectedStreamId.value !== streamId) {
+    requestSecondaryDemand(secondaryConnectedStreamId.value, false, false)
+  }
+  secondaryConnectedStreamId.value = streamId
+  requestSecondaryDemand(streamId, true, false)
+  window.clearInterval(secondaryKeepaliveTimer)
+  secondaryKeepaliveTimer = window.setInterval(() => {
+    if (!props.cloudPaused && secondaryConnectedStreamId.value && !(typeof document !== 'undefined' && document.hidden)) {
+      requestSecondaryDemand(secondaryConnectedStreamId.value, true, true)
+    }
+  }, 90_000)
+}
+
 function selectSecondary(mode: SecondaryCameraType): void {
   if (activeSecondaryType.value === mode && userSelectedSecondary.value === mode) return
+  stopSecondaryDemand()
   userSelectedSecondary.value = mode
   emit('secondary-change', mode)
   trackUiClick('SWITCH_VIDEO_SECONDARY', {
@@ -49,6 +88,10 @@ function selectSecondary(mode: SecondaryCameraType): void {
     detail: { mode },
   })
 }
+
+onUnmounted(() => {
+  stopSecondaryDemand()
+})
 </script>
 <template>
   <section class="panel video-surveillance" :class="{ 'is-compact': compact }">
@@ -135,7 +178,10 @@ function selectSecondary(mode: SecondaryCameraType): void {
           :stream="secondaryStream"
           :title="secondaryLabel"
           :active="true"
+          :demand-stream="true"
           prominent
+          @connect-request="onSecondaryConnectRequest"
+          @manual-disconnect="stopSecondaryDemand"
         />
         <p v-else class="video-floating-owner" data-testid="video-floating-owner">已在视频浮窗播放</p>
       </div>

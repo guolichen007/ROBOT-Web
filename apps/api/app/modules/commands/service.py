@@ -78,6 +78,7 @@ def assert_robot_can_execute(
         "shutdown_vehicle",
         "voice_speak",
         "voice_stop",
+        "media_stream_control",
         "ping",
         "get_status",
         "get_telemetry",

@@ -15,9 +15,14 @@ const props = withDefaults(
     prominent?: boolean
     active?: boolean
     autoConnect?: boolean
+    demandStream?: boolean
   }>(),
-  { prominent: false, active: true, autoConnect: false },
+  { prominent: false, active: true, autoConnect: false, demandStream: false },
 )
+const emit = defineEmits<{
+  'manual-disconnect': []
+  'connect-request': [streamId: string]
+}>()
 const video = ref<HTMLVideoElement>()
 const stage = ref<HTMLDivElement>()
 
@@ -40,8 +45,11 @@ let disposed = false
 const MAX_RECONNECT_ATTEMPTS = 6
 const RECONNECT_BASE_DELAY_MS = 1000
 const RECONNECT_MAX_DELAY_MS = 10_000
+const ON_DEMAND_WAKE_MAX_ATTEMPTS = 8
+const ON_DEMAND_WAKE_DELAY_MS = 1200
 let hadLiveSession = false
 let reconnectAttempts = 0
+let wakeAttempts = 0
 let reconnectTimer: number | undefined
 
 // 首帧门控 + 画面停滞看门狗（G3-R1）：
@@ -49,11 +57,12 @@ let reconnectTimer: number | undefined
 // - 以浏览器真实解码帧（requestVideoFrameCallback；不支持时 currentTime 推进）为准，
 //   连续 STALL_MS 无新帧 → stalled（隐藏「实时」、显示“画面中断”），新帧到达即恢复；
 // - 连续 STALL_RECONNECT_MS（12s）持续卡死且曾有有效画面 → 触发有界自动重连，避免 5G 切换后永久黑屏；
+// - 标签页处于后台（document.hidden）时浏览器会节流视频解码，暂停停滞计时避免切后台误判断流；
 // - 每次 watchFrames 取得新 watchToken 并取消旧 rVFC 回调与定时器（ontrack 与 connectionstatechange
 //   都会调用，必须幂等），回调同时校验会话 epoch，旧会话/切车/销毁后的帧不得改写当前状态。
-const STALL_MS = 3000
+const STALL_MS = 4500
 const STALL_RECONNECT_MS = 12_000
-const FIRST_FRAME_TIMEOUT_MS = 10_000
+const FIRST_FRAME_TIMEOUT_MS = 15_000
 const stalled = ref(false)
 const firstFrameAt = ref<number | null>(null)
 const liveStatsText = ref('')
@@ -152,6 +161,13 @@ function watchFrames(el: HTMLVideoElement, epoch: number): void {
   watchStartedAt = lastFrameAt
   stallTimer = window.setInterval(() => {
     if (token !== watchToken || epoch !== sessionEpoch) return
+    if (typeof document !== 'undefined' && document.hidden) {
+      // 浏览器切后台会暂停 rVFC/解码渲染，重置基准时钟防止回到前台时误判超时断开
+      const nowMs = performance.now()
+      lastFrameAt = nowMs
+      watchStartedAt = nowMs
+      return
+    }
     stallTickCount += 1
     if (!hasRvfc && el.currentTime !== lastMediaTime) {
       if (lastMediaTime >= 0) onFrame(epoch)
@@ -287,7 +303,23 @@ function cancelReconnectTimer(): void {
 function resetReconnect(): void {
   cancelReconnectTimer()
   reconnectAttempts = 0
+  wakeAttempts = 0
   hadLiveSession = false
+}
+
+function scheduleOnDemandWakeRetry(epoch: number, streamId: string): boolean {
+  if (!props.demandStream || hadLiveSession || wakeAttempts >= ON_DEMAND_WAKE_MAX_ATTEMPTS) return false
+  if (reconnectTimer !== undefined) return true
+  wakeAttempts += 1
+  state.value = 'CONNECTING'
+  detail.value = `正在唤醒车端画面，等待流就绪 (${wakeAttempts}/${ON_DEMAND_WAKE_MAX_ATTEMPTS})…`
+  reconnectTimer = window.setTimeout(() => {
+    reconnectTimer = undefined
+    if (epoch !== sessionEpoch || disposed || !props.active || !canPlay.value) return
+    if (props.stream?.stream_id !== streamId) return
+    void startSession(false)
+  }, ON_DEMAND_WAKE_DELAY_MS)
+  return true
 }
 
 function scheduleReconnect(epoch: number, streamId: string): void {
@@ -333,7 +365,15 @@ async function disconnect(): Promise<void> {
 // 有界自动重连只走内部 startSession(true)，绝不改变「用户主动开始」语义。
 async function connect(): Promise<void> {
   resetReconnect()
+  if (props.stream?.stream_id) {
+    emit('connect-request', props.stream.stream_id)
+  }
   await startSession(false)
+}
+
+async function onManualDisconnectClick(): Promise<void> {
+  await disconnect()
+  emit('manual-disconnect')
 }
 
 async function startSession(isReconnect: boolean): Promise<void> {
@@ -418,6 +458,8 @@ async function startSession(isReconnect: boolean): Promise<void> {
       state.value = 'CONNECTING'
       detail.value = '重连失败，正在重试…'
       scheduleReconnect(epoch, streamId)
+    } else if (props.demandStream && !hadLiveSession && String(reason).includes('404') && scheduleOnDemandWakeRetry(epoch, streamId)) {
+      // 按需流刚下发唤醒指令时，车端 SRT 建立需要 ~1-2s，静默退避等待就绪
     } else {
       state.value = 'ERROR'
       detail.value = errorMessage(reason)
@@ -458,7 +500,19 @@ watch(
   },
 )
 
+function onDocumentVisibilityChange(): void {
+  if (typeof document !== 'undefined' && !document.hidden) {
+    const nowMs = performance.now()
+    lastFrameAt = nowMs
+    watchStartedAt = nowMs
+    if (stalled.value) stalled.value = false
+  }
+}
+
 onMounted(() => {
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onDocumentVisibilityChange)
+  }
   if (props.autoConnect && props.active && canPlay.value) {
     void connect()
   }
@@ -466,6 +520,9 @@ onMounted(() => {
 
 onUnmounted(() => {
   disposed = true
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', onDocumentVisibilityChange)
+  }
   void disconnect()
 })
 </script>
@@ -512,7 +569,7 @@ onUnmounted(() => {
           aria-label="关闭视频"
           title="手动关闭视频连接并释放带宽"
           data-testid="video-disconnect-btn"
-          @click.stop="disconnect"
+          @click.stop="onManualDisconnectClick"
         >
           关闭视频
         </button>
