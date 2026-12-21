@@ -6,6 +6,12 @@ import StateChip from '@/components/StateChip.vue'
 import VideoCard from '@/components/VideoCard.vue'
 import { confirmDangerousAction } from '@/composables/useDangerousAction'
 import { api } from '@/lib/api'
+import {
+  fetchPatrolRoutes,
+  fetchPatrolSchedules,
+  type VehiclePatrolRoute,
+  type VehiclePatrolSchedule,
+} from '@/lib/patrol-routes'
 import { R002_REGISTERED_52_SLOTS } from '@/lib/site-visual-slots'
 import { trackUiClick } from '@/lib/ui-audit'
 import { localizationLabel, taskTypeLabel } from '@/lib/ui-labels'
@@ -96,7 +102,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   'update:selectedSlotCode': [code: string]
-  patrolStart: []
+  patrolStart: [payload?: { route_id?: string; route_no?: number; route_name?: string }]
   patrolStop: []
   patrolResume: []
   returnHome: []
@@ -897,7 +903,66 @@ const previewRobotSprite = computed(() => {
   return { u: uv.u, v: uv.v, rotDeg, w, h }
 })
 
+// ==================== 管理员下发的已授权巡检路径（操作员严格只读选择，不可增删改） ====================
+const authorizedRoutes = ref<VehiclePatrolRoute[]>([])
+const cloudSchedules = ref<VehiclePatrolSchedule[]>([])
+const selectedPatrolRouteId = ref('')
+
+const selectedPatrolRoute = computed<VehiclePatrolRoute | null>(() => {
+  if (!authorizedRoutes.value.length) return null
+  return (
+    authorizedRoutes.value.find((r) => r.id === selectedPatrolRouteId.value) ??
+    authorizedRoutes.value[0]
+  )
+})
+
+async function loadAuthorizedPatrolCatalog(): Promise<void> {
+  const vid = props.robot?.vehicle_id || undefined
+  try {
+    const [rRes, sRes] = await Promise.all([fetchPatrolRoutes(vid), fetchPatrolSchedules(vid)])
+    const enabledRoutes = (rRes?.routes ?? []).filter((r) => r.enabled)
+    authorizedRoutes.value = enabledRoutes
+    cloudSchedules.value = sRes?.schedules ?? []
+    if (enabledRoutes.length && !enabledRoutes.some((r) => r.id === selectedPatrolRouteId.value)) {
+      selectedPatrolRouteId.value = enabledRoutes[0].id
+    } else if (!enabledRoutes.length) {
+      selectedPatrolRouteId.value = ''
+    }
+  } catch {
+    /* keep existing state on transient error */
+  }
+}
+
+function selectPatrolRoute(routeId: string): void {
+  selectedPatrolRouteId.value = routeId
+  const route = authorizedRoutes.value.find((r) => r.id === routeId)
+  if (!route) return
+  trackUiClick('SELECT_PATROL_ROUTE', {
+    target: route.id,
+    label: `选择巡检路径：${route.name}`,
+    category: 'NAVIGATION',
+    robotId: props.robot?.vehicle_id,
+    detail: { route_id: route.id, route_no: route.route_no, waypoint_count: route.waypoint_count },
+  })
+  emit('toast', `已选择「${route.name}」（${route.waypoint_count} 个航点，约 ${route.total_length_m} m）`)
+}
+
+watch(
+  () => props.robot?.vehicle_id,
+  () => {
+    void loadAuthorizedPatrolCatalog()
+  },
+)
+
 const fixedRoutePreviewPoints = computed(() => {
+  if (selectedPatrolRoute.value && selectedPatrolRoute.value.waypoints.length >= 2) {
+    return selectedPatrolRoute.value.waypoints
+      .map((p) => {
+        const uv = worldToPreviewUv(p)
+        return `${uv.u.toFixed(1)},${uv.v.toFixed(1)}`
+      })
+      .join(' ')
+  }
   const scene = props.sceneView?.scene
   const firstRoute = scene?.routes?.[0]
   if (scene && firstRoute && firstRoute.points.length >= 2) {
@@ -933,11 +998,14 @@ const fixedRoutePreviewPoints = computed(() => {
 })
 
 const fixedRouteName = computed(() => {
+  if (selectedPatrolRoute.value) {
+    return `${selectedPatrolRoute.value.name}（${selectedPatrolRoute.value.waypoint_count} 点）`
+  }
   const firstRoute = props.sceneView?.scene?.routes?.[0]
   if (firstRoute && firstRoute.points.length > 0) {
     return `${firstRoute.code}（${firstRoute.points.length} 节点）`
   }
-  return '园区全车位固定巡检主线（01~52）'
+  return '园区全车位固定巡检主线'
 })
 
 function onSceneSlotClick(slot: ServerSlot): void {
@@ -1320,74 +1388,20 @@ function triggerQuickBroadcast(item: (typeof QUICK_BROADCASTS)[number]): void {
   sendVoiceSpeak(item.text, voiceLoop.value, `preset:${item.code}`)
 }
 
-// ==================== 固定路线定时任务表单与执行日志 ====================
-const scheduleForm = reactive({
-  name: '夜间固定巡检',
-  startTime: '22:00',
-  endTime: '23:00',
-  dailyCount: 1,
-})
-
-const localSchedules = ref<LocalScheduleItem[]>([
-  {
-    id: 'sched-night',
-    name: '夜间固定巡检',
-    routeName: '园区全车位固定巡检主线',
-    startTime: '22:00',
-    endTime: '23:00',
-    dailyCount: 1,
-    lastRunAt: '2026-12-14 22:00:03',
-    statusText: '完成 1/1 次',
-    doneCount: 1,
-  },
-  {
-    id: 'sched-noon',
-    name: '午间高温巡查',
-    routeName: '园区全车位固定巡检主线',
-    startTime: '12:30',
-    endTime: '13:15',
-    dailyCount: 1,
-    lastRunAt: '2026-12-15 12:30:02',
-    statusText: '完成 1/1 次',
-    doneCount: 1,
-  },
-])
-
-function resetScheduleForm(): void {
-  scheduleForm.name = '夜间固定巡检'
-  scheduleForm.startTime = '22:00'
-  scheduleForm.endTime = '23:00'
-  scheduleForm.dailyCount = 1
-}
-
-function saveSchedule(): void {
-  const name = scheduleForm.name.trim() || '固定巡检任务'
-  const item: LocalScheduleItem = {
-    id: `sched-${Date.now()}`,
-    name,
-    routeName: fixedRouteName.value,
-    startTime: scheduleForm.startTime,
-    endTime: scheduleForm.endTime,
-    dailyCount: Math.max(1, Math.min(24, Number(scheduleForm.dailyCount) || 1)),
-    lastRunAt: '待下次触发',
-    statusText: `计划 0/${Math.max(1, Number(scheduleForm.dailyCount) || 1)} 次`,
-    doneCount: 0,
-  }
-  localSchedules.value = [item, ...localSchedules.value.slice(0, 11)]
-  trackUiClick('SAVE_PATROL_SCHEDULE', {
-    target: name,
-    label: `保存定时巡检：${name}`,
-    category: 'NAVIGATION',
-    robotId: props.robot?.vehicle_id,
-    detail: {
-      start_time: item.startTime,
-      end_time: item.endTime,
-      daily_count: item.dailyCount,
-      route: item.routeName,
-    },
-  })
-  emit('toast', `固定路线定时任务「${name}」（${item.startTime}~${item.endTime}）已保存`)
-}
+// ==================== 云端同步的巡检计划（只读展示，管理员在「巡检计划」页维护） ====================
+const localSchedules = computed<LocalScheduleItem[]>(() =>
+  cloudSchedules.value.map((s) => ({
+    id: s.id,
+    name: s.name,
+    routeName: s.route_name || `巡检路线 ${s.route_no ?? ''}`,
+    startTime: s.start_time,
+    endTime: s.end_time,
+    dailyCount: s.daily_count,
+    lastRunAt: s.last_run_at ? s.last_run_at.slice(0, 19).replace('T', ' ') : '待触发',
+    statusText: s.enabled ? (s.last_task_code ? `最近 ${s.last_task_code}` : '已启用') : '已停用',
+    doneCount: s.last_run_at ? 1 : 0,
+  })),
+)
 
 // ==================== 危险操作二次确认（静默记入审计库） ====================
 async function onFireBlanketDeploy(): Promise<void> {
@@ -1526,15 +1540,24 @@ function onStartVehicle(): void {
 }
 
 function onStartPatrol(): void {
+  const route = selectedPatrolRoute.value
+  const label = route ? `开始巡逻（${route.name}）` : '开始固定路线巡逻'
   trackUiClick('START_PATROL', {
-    target: fixedRouteName.value,
-    label: '开始固定路线巡逻',
+    target: route?.id || fixedRouteName.value,
+    label,
     category: 'NAVIGATION',
     riskLevel: 'WARNING',
     robotId: props.robot?.vehicle_id,
-    detail: { route: fixedRouteName.value },
+    detail: {
+      route_id: route?.id ?? null,
+      route_no: route?.route_no ?? null,
+      route_name: route?.name ?? fixedRouteName.value,
+    },
   })
-  emit('patrolStart')
+  emit(
+    'patrolStart',
+    route ? { route_id: route.id, route_no: route.route_no, route_name: route.name } : undefined,
+  )
 }
 
 function onResumePatrol(): void {
@@ -1606,6 +1629,7 @@ watch(
 
 onMounted(() => {
   void refreshMicDevices()
+  void loadAuthorizedPatrolCatalog()
   window.addEventListener('blur', stopPttStt)
   onDemandKeepaliveTimer = window.setInterval(() => {
     if (props.cloudPaused || (typeof document !== 'undefined' && document.hidden)) return
@@ -1637,14 +1661,18 @@ onUnmounted(() => {
 
 const combinedTaskRows = computed(() => {
   if (props.tasks.length > 0) {
-    return props.tasks.slice(0, 8).map((t) => ({
-      id: t.id,
-      name: taskTypeLabel(t.type),
-      route: fixedRouteName.value,
-      timeWindow: t.started_at ? t.started_at.slice(11, 16) : '即时触发',
-      createdAt: (t.created_at || '').slice(0, 19).replace('T', ' '),
-      status: t.status,
-    }))
+    return props.tasks.slice(0, 8).map((t) => {
+      const raw = t as unknown as Record<string, unknown>
+      const rName = typeof raw.route_name === 'string' && raw.route_name ? raw.route_name : fixedRouteName.value
+      return {
+        id: t.id,
+        name: taskTypeLabel(t.type),
+        route: rName,
+        timeWindow: t.started_at ? t.started_at.slice(11, 16) : '即时触发',
+        createdAt: (t.created_at || '').slice(0, 19).replace('T', ' '),
+        status: t.status,
+      }
+    })
   }
   return localSchedules.value.map((s) => ({
     id: s.id,
@@ -1763,6 +1791,7 @@ const combinedTaskRows = computed(() => {
               :selected-slot-id="selectedSlotId"
               :show-slots="true"
               :show-slot-labels="showSlotLabels"
+              :overlay-route-waypoints="selectedPatrolRoute?.waypoints ?? null"
               :show-points="false"
               :show-route="showFixedRoute"
               :show-site-visual="true"
@@ -1931,36 +1960,35 @@ const combinedTaskRows = computed(() => {
             </div>
           </header>
 
-          <!-- 页签 L2-1：任务设置与执行日志 -->
+          <!-- 页签 L2-1：已授权巡检路径选择（只读）与执行日志 -->
           <template v-if="leftPanelTab === 'logs'">
-            <form class="op-sched-form" @submit.prevent="saveSchedule">
-              <label class="op-field op-field-name">
-                <span>固定路线任务</span>
-                <input v-model="scheduleForm.name" type="text" maxlength="40" placeholder="夜间固定巡检" />
-              </label>
-              <label class="op-field">
-                <span>开始</span>
-                <input v-model="scheduleForm.startTime" type="time" />
-              </label>
-              <label class="op-field">
-                <span>结束</span>
-                <input v-model="scheduleForm.endTime" type="time" />
-              </label>
-              <label class="op-field op-field-num">
-                <span>次数</span>
-                <input v-model.number="scheduleForm.dailyCount" type="number" min="1" max="24" />
-              </label>
-              <div class="op-sched-btns">
-                <button type="submit" class="op-btn op-btn-primary" data-testid="op-save-schedule">保存</button>
-                <button type="button" class="op-btn op-btn-ghost" @click="resetScheduleForm">重置</button>
+            <div class="op-route-bar" data-testid="op-authorized-route-bar">
+              <span class="op-route-bar-label">巡检路径</span>
+              <div v-if="authorizedRoutes.length" class="op-route-pills" role="radiogroup" aria-label="选择已授权巡检路径">
+                <button
+                  v-for="r in authorizedRoutes"
+                  :key="r.id"
+                  type="button"
+                  role="radio"
+                  class="op-route-pill-btn"
+                  :class="{ active: selectedPatrolRoute?.id === r.id }"
+                  :aria-checked="selectedPatrolRoute?.id === r.id"
+                  :data-testid="`op-route-pick-${r.route_no}`"
+                  data-audit-ignore
+                  @click="selectPatrolRoute(r.id)"
+                >
+                  路线 {{ r.route_no }} · {{ r.name.replace(/^巡检路线\s*\d+\s*/, '') }}
+                  <small>{{ r.waypoint_count }}点/{{ r.total_length_m }}m</small>
+                </button>
               </div>
-            </form>
+              <span v-else class="op-route-empty">暂无已授权巡检路径（由管理员下发）</span>
+            </div>
             <div class="op-log-table-wrap">
               <table class="op-log-table">
                 <thead>
                   <tr>
                     <th>任务</th>
-                    <th>固定巡检路线</th>
+                    <th>巡检路径</th>
                     <th>时段</th>
                     <th>触发时间</th>
                     <th>状态</th>
@@ -2718,7 +2746,19 @@ const combinedTaskRows = computed(() => {
               <div class="op-deck-group">
                 <div class="op-deck-head">
                   <h3>固定路线导航巡检</h3>
-                  <span class="op-deck-mini-status">遇障停车</span>
+                  <select
+                    v-if="authorizedRoutes.length"
+                    :value="selectedPatrolRoute?.id || ''"
+                    class="op-deck-route-select"
+                    aria-label="选择巡检路径"
+                    data-testid="op-patrol-route-select"
+                    @change="selectPatrolRoute(($event.target as HTMLSelectElement).value)"
+                  >
+                    <option v-for="r in authorizedRoutes" :key="r.id" :value="r.id">
+                      路线{{ r.route_no }} · {{ r.waypoint_count }}点
+                    </option>
+                  </select>
+                  <span v-else class="op-deck-mini-status">遇障停车</span>
                 </div>
                 <div class="op-btn-grid-2x2">
                   <button
@@ -4511,6 +4551,86 @@ const combinedTaskRows = computed(() => {
   background: #ffffff;
   color: #b45309;
   font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* 已授权巡检路径选择条（操作员只读选择，无增删改入口） */
+.op-route-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid #e2e8f0;
+  background: #f8fafc;
+  flex-wrap: wrap;
+}
+
+.op-route-bar-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #334155;
+  white-space: nowrap;
+}
+
+.op-route-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex: 1;
+}
+
+.op-route-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 6px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.op-route-pill-btn small {
+  font-weight: 500;
+  color: #64748b;
+  font-size: 10.5px;
+}
+
+.op-route-pill-btn:hover {
+  border-color: #93c5fd;
+  background: #eff6ff;
+}
+
+.op-route-pill-btn.active {
+  border-color: #2563eb;
+  background: #2563eb;
+  color: #ffffff;
+}
+
+.op-route-pill-btn.active small {
+  color: #dbeafe;
+}
+
+.op-route-empty {
+  font-size: 11.5px;
+  color: #94a3b8;
+}
+
+.op-deck-route-select {
+  max-width: 130px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid #bfdbfe;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 11px;
   font-weight: 700;
   cursor: pointer;
 }

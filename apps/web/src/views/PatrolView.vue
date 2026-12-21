@@ -4,6 +4,7 @@ import DataTable from '@/components/DataTable.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StateChip from '@/components/StateChip.vue'
 import ScenePlanV2Panel from '@/components/ScenePlanV2Panel.vue'
+import VehiclePatrolRoutesPanel from '@/components/VehiclePatrolRoutesPanel.vue'
 import { useAsyncList } from '@/composables/useAsyncList'
 import { api, downloadAuthenticated, errorMessage } from '@/lib/api'
 import { newUuid } from '@/lib/id'
@@ -283,26 +284,23 @@ onMounted(() => Promise.all([load(), loadOptions(), loadReports()]))
 <template>
   <PageHeader
     eyebrow="巡检计划"
-    title="巡检计划"
-    description="右侧作业巡检计划：保存草稿与定时预演，不发送车辆指令。"
+    title="巡检路线与计划管理"
+    description="管理车端同步巡检路径、向操作员下发路径权限，以及维护与执行定时巡检计划。"
   >
     <button
       class="primary-button compact"
       type="button"
       data-testid="plan-create"
       :disabled="Boolean(createBlocker)"
-      :title="createBlocker || '新建巡检计划'"
+      :title="createBlocker || '新建历史轨迹计划'"
       @click="openCreate"
     >
-      新建计划
+      新建历史草稿
     </button>
   </PageHeader>
+  <VehiclePatrolRoutesPanel @dispatched="load" />
   <p v-if="createBlocker" class="inline-notice">{{ createBlocker }}</p>
   <p v-if="notice" class="inline-notice" :data-theme="noticeTheme" role="status">{{ notice }}</p>
-  <p class="safety-note">
-    <strong>仅保存及预演，不发送车辆指令</strong>
-    本期新建计划在服务端强制为 PREVIEW_ONLY；真实巡检与防火罩展开仍需后续现场验收和独立授权。
-  </p>
   <form class="filter-bar" @submit.prevent="load">
     <label
       >状态<select v-model="filters.status">

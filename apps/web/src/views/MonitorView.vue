@@ -1377,9 +1377,13 @@ async function dispatchOperatorAction(
   }
 }
 
-async function operatorPatrolAction(actionKey: 'patrol_start' | 'patrol_resume', label: string): Promise<void> {
+async function operatorPatrolAction(
+  actionKey: 'patrol_start' | 'patrol_resume',
+  label: string,
+  params: Record<string, unknown> = {},
+): Promise<void> {
   if (robot.value?.supported_commands?.includes(actionKey)) {
-    await dispatchOperatorAction(actionKey, label)
+    await dispatchOperatorAction(actionKey, label, params)
     return
   }
   await patrol()
@@ -1522,7 +1526,14 @@ onUnmounted(() => {
     :cloud-paused="!cloudLinkEnabled"
     :command-receipt="lastCommandReceipt"
     :notice="notice"
-    @patrol-start="operatorPatrolAction('patrol_start', '开始巡逻')"
+    @patrol-start="
+      (routePayload) =>
+        operatorPatrolAction(
+          'patrol_start',
+          routePayload?.route_name ? `开始巡逻（${routePayload.route_name}）` : '开始巡逻',
+          routePayload ?? {},
+        )
+    "
     @patrol-stop="stop"
     @patrol-resume="operatorPatrolAction('patrol_resume', '恢复巡逻')"
     @return-home="operatorReturnHome"

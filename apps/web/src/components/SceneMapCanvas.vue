@@ -87,6 +87,8 @@ const props = withDefaults(
     siteVisualSvgShaOverride?: string | null
     /** 操作员工作台外置栏模式：隐藏画布内浮层胶囊/元数据/图例，通过 metaChange 统一渲染到顶栏与底栏 */
     externalChrome?: boolean
+    /** 当前选中巡检路径的真实世界航点（优先于默认参考线绘制，用于多条巡检路径切换实时高亮） */
+    overlayRouteWaypoints?: Array<{ name: string; x: number; y: number }> | null
   }>(),
   {
     alarms: () => [],
@@ -104,6 +106,7 @@ const props = withDefaults(
     siteVisualManifestOverride: null,
     siteVisualSvgShaOverride: null,
     externalChrome: false,
+    overlayRouteWaypoints: null,
   },
 )
 const emit = defineEmits<{
@@ -1027,7 +1030,42 @@ defineExpose({
       </g>
 
       <g v-if="showRoute && !pcdDiagnosticActive" class="scene-route">
+        <template v-if="overlayRouteWaypoints && overlayRouteWaypoints.length >= 2">
+          <polyline
+            :points="
+              overlayRouteWaypoints
+                .map((wp) => {
+                  const uv = grid.worldToUv(wp)
+                  return `${uv.u.toFixed(1)},${uv.v.toFixed(1)}`
+                })
+                .join(' ')
+            "
+            fill="none"
+            stroke="#2563eb"
+            :stroke-width="Math.max(4, 3.2 * k)"
+            stroke-dasharray="14 8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            data-testid="selected-patrol-route-line"
+          />
+          <g
+            v-for="(wp, idx) in overlayRouteWaypoints"
+            :key="`ov-${idx}-${wp.name}`"
+            :transform="`translate(${grid.worldToUv(wp).u} ${grid.worldToUv(wp).v}) scale(${k})`"
+          >
+            <circle
+              :r="idx === 0 || idx === overlayRouteWaypoints.length - 1 ? 8 : 6.5"
+              :fill="idx === 0 ? '#16a34a' : idx === overlayRouteWaypoints.length - 1 ? '#dc2626' : '#2563eb'"
+              stroke="#ffffff"
+              stroke-width="2"
+            />
+            <text y="3.5" text-anchor="middle" fill="#ffffff" font-size="9" font-weight="700">
+              {{ wp.name }}
+            </text>
+          </g>
+        </template>
         <polyline
+          v-else
           v-for="line in routeLines"
           :key="line.code"
           :points="line.points"

@@ -250,6 +250,11 @@ def task_view(db, row: Task, robots: dict[str, Robot] | None = None) -> dict:
     params = row.parameters_json or {}
     data["source"] = params.get("source")
     data["patrol_plan_id"] = params.get("patrol_plan_id")
+    data["route_id"] = params.get("route_id")
+    data["route_no"] = params.get("route_no")
+    data["route_name"] = params.get("route_name")
+    data["waypoint_count"] = params.get("waypoint_count")
+    data["total_length_m"] = params.get("total_length_m")
     return data
 
 

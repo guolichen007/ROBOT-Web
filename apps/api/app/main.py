@@ -33,6 +33,7 @@ from app.modules.history.router import router as history_router
 from app.modules.maps.router import router as maps_router
 from app.modules.media.router import router as media_router
 from app.modules.operations.router import router as operations_router
+from app.modules.patrol_routes.router import router as patrol_routes_router
 from app.modules.plans.router import router as plans_router
 from app.modules.reports.router import router as reports_router
 from app.modules.robots.router import router as robots_router
@@ -165,6 +166,7 @@ for router in (
     reports_router,
     enrollment_router,
     plans_router,
+    patrol_routes_router,
     scene_plans_router,
     vehicle_integration_router,
 ):

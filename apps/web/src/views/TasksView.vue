@@ -6,6 +6,13 @@ import StateChip from '@/components/StateChip.vue'
 import { useAsyncList } from '@/composables/useAsyncList'
 import { api, errorMessage } from '@/lib/api'
 import { newUuid } from '@/lib/id'
+import {
+  dispatchPatrolRoute,
+  fetchPatrolRoutes,
+  fetchPatrolSchedules,
+  type VehiclePatrolRoute,
+  type VehiclePatrolSchedule,
+} from '@/lib/patrol-routes'
 import { canExport, cleanParams, exportCsv } from '@/lib/records'
 import { stateChipLabel, taskTypeLabel } from '@/lib/ui-labels'
 import { useAuthStore } from '@/stores/auth'
@@ -18,9 +25,46 @@ const { rows, loading, error, load } = useAsyncList<Record<string, any>>(
   async () => (await api.get('/tasks', { params: cleanParams(filters) })).data,
 )
 const notice = ref('')
+const noticeTheme = ref<'ok' | 'error'>('error')
 const detail = ref<Record<string, any> | null>(null)
+const patrolRoutes = ref<VehiclePatrolRoute[]>([])
+const patrolSchedules = ref<VehiclePatrolSchedule[]>([])
+const dispatchBusyId = ref('')
 const robots = computed(() => monitor.snapshot.robots)
 const exportAllowed = computed(() => canExport(auth.user?.permissions, 'tasks'))
+const canDispatchTask = computed(() => auth.can('robot.control.task'))
+
+async function loadPatrolCatalog(): Promise<void> {
+  try {
+    const [rRes, sRes] = await Promise.all([fetchPatrolRoutes(), fetchPatrolSchedules()])
+    patrolRoutes.value = rRes.routes.filter((r) => r.enabled)
+    patrolSchedules.value = sRes.schedules
+  } catch {
+    patrolRoutes.value = []
+    patrolSchedules.value = []
+  }
+}
+
+async function dispatchByRoute(route: VehiclePatrolRoute): Promise<void> {
+  if (dispatchBusyId.value) return
+  dispatchBusyId.value = route.id
+  notice.value = ''
+  try {
+    const linkedPlan = patrolSchedules.value.find((s) => s.route_id === route.id)
+    const res = await dispatchPatrolRoute(route.id, {
+      schedule_id: linkedPlan?.id ?? null,
+      source: 'TASKS_DISPATCH_VIEW',
+    })
+    noticeTheme.value = 'ok'
+    notice.value = `已派发「${route.name}」巡检任务（编号 ${res.task?.task_code || res.command_id}）`
+    await Promise.all([load(), loadPatrolCatalog()])
+  } catch (reason) {
+    noticeTheme.value = 'error'
+    notice.value = errorMessage(reason)
+  } finally {
+    dispatchBusyId.value = ''
+  }
+}
 
 // WEB-R1-MIN：删除“默认取第一个车位和第一条轨迹”直接创建巡检任务的入口。
 // 巡检需在「巡检计划」中由用户明确选择车辆与路线；本页只查看任务记录。
@@ -53,20 +97,63 @@ async function doExport(): Promise<void> {
 const fmt = (value?: string | null): string => (value ? new Date(value).toLocaleString('zh-CN') : '—')
 
 onMounted(async () => {
-  await Promise.all([load(), monitor.snapshot.map_version ? Promise.resolve() : monitor.loadSnapshot()])
+  await Promise.all([
+    load(),
+    loadPatrolCatalog(),
+    monitor.snapshot.map_version ? Promise.resolve() : monitor.loadSnapshot(),
+  ])
 })
 </script>
 
 <template>
   <PageHeader
-    eyebrow="任务管理"
-    title="任务记录"
-    description="任务快照固化目标、地图版本和轨迹；巡检计划请在「巡检计划」中创建。"
+    eyebrow="任务调度"
+    title="任务调度与执行记录"
+    description="可按已授权的实车巡检路径一键派发任务，并全程追溯任务状态、阶段与车端命令回执。"
     ><button v-if="exportAllowed" class="secondary-button compact" type="button" @click="doExport">
       导出
     </button></PageHeader
   >
-  <p v-if="notice" class="inline-notice" data-theme="error">{{ notice }}</p>
+  <p v-if="notice" class="inline-notice" :data-theme="noticeTheme">{{ notice }}</p>
+
+  <!-- 实车已同步巡检路线与对应计划快捷调度区 -->
+  <section v-if="patrolRoutes.length" class="panel task-dispatch-strip" data-testid="tasks-route-dispatch">
+    <div class="task-dispatch-head">
+      <div>
+        <strong>可用巡检路径与计划（R002 车端同步）</strong>
+        <span class="task-dispatch-hint">共 {{ patrolRoutes.length }} 条已授权路径 · {{ patrolSchedules.length }} 条关联计划</span>
+      </div>
+      <RouterLink to="/patrol" class="secondary-button compact">管理路径与计划</RouterLink>
+    </div>
+    <div class="task-dispatch-cards">
+      <div v-for="route in patrolRoutes" :key="route.id" class="task-route-item">
+        <div class="task-route-info">
+          <div class="task-route-title">
+            <span class="task-route-no">路线 {{ route.route_no }}</span>
+            <strong>{{ route.name }}</strong>
+          </div>
+          <small>
+            {{ route.robot_vehicle_id }} · {{ route.waypoint_count }} 航点 · 约 {{ route.total_length_m }} m
+            <template v-if="patrolSchedules.find((s) => s.route_id === route.id)">
+              · 计划：{{ patrolSchedules.find((s) => s.route_id === route.id)?.name }}（{{
+                patrolSchedules.find((s) => s.route_id === route.id)?.start_time
+              }}~{{ patrolSchedules.find((s) => s.route_id === route.id)?.end_time }}）
+            </template>
+          </small>
+        </div>
+        <button
+          v-if="canDispatchTask"
+          type="button"
+          class="primary-button compact"
+          :disabled="dispatchBusyId === route.id"
+          :data-testid="`tasks-dispatch-route-${route.route_no}`"
+          @click="dispatchByRoute(route)"
+        >
+          {{ dispatchBusyId === route.id ? '派发中…' : '立即巡检' }}
+        </button>
+      </div>
+    </div>
+  </section>
   <form class="filter-bar" @submit.prevent="load">
     <label
       >车辆<select v-model="filters.robot_id">
@@ -123,6 +210,7 @@ onMounted(async () => {
         { key: 'task_code', label: '任务编号' },
         { key: 'robot_vehicle_id', label: '车辆' },
         { key: 'type', label: '类型' },
+        { key: 'route_name', label: '巡检路径' },
         { key: 'status', label: '状态' },
         { key: 'phase', label: '阶段' },
         { key: 'source', label: '来源' },
@@ -133,6 +221,9 @@ onMounted(async () => {
     >
       <template #status="{ value }"><StateChip :value="String(value)" /></template>
       <template #type="{ value }">{{ taskTypeLabel(String(value)) }}</template>
+      <template #route_name="{ row, value }">{{
+        value ? `${row.route_no ? `路线${row.route_no} · ` : ''}${value}` : '—'
+      }}</template>
       <template #actions="{ row }"
         ><div class="table-actions">
           <button type="button" @click="openDetail(row)">查看详情</button>
@@ -161,6 +252,14 @@ onMounted(async () => {
         <dd>{{ detail.robot_vehicle_id }}</dd>
         <dt>计划来源</dt>
         <dd>{{ detail.plan ? `${detail.plan.code} · ${detail.plan.name}` : detail.source || '—' }}</dd>
+        <dt>巡检路径</dt>
+        <dd>
+          {{
+            detail.route_name
+              ? `${detail.route_no ? `路线 ${detail.route_no} · ` : ''}${detail.route_name}${detail.waypoint_count ? `（${detail.waypoint_count} 航点）` : ''}`
+              : '—'
+          }}
+        </dd>
         <dt>地图版本</dt>
         <dd>{{ detail.map_version_snapshot }}</dd>
         <dt>失败原因</dt>
@@ -309,5 +408,62 @@ onMounted(async () => {
   border-radius: 4px;
   color: #b54708;
   background: #fff4e5;
+}
+.task-dispatch-strip {
+  margin-bottom: 14px;
+  padding: 14px 16px;
+}
+.task-dispatch-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.task-dispatch-hint {
+  margin-left: 10px;
+  font-size: 12px;
+  color: #64748b;
+}
+.task-dispatch-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: 10px;
+}
+.task-route-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #f8fafc;
+}
+.task-route-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.task-route-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+.task-route-no {
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #1d4ed8;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  white-space: nowrap;
+}
+.task-route-info small {
+  font-size: 11.5px;
+  color: #64748b;
 }
 </style>

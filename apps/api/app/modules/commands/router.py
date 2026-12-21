@@ -21,14 +21,16 @@ from app.core.idempotency import lookup, store
 from app.core.scope import scoped_robot_ids
 from app.core.serialization import serialize_model
 from app.core.vehicle_mode import assert_legacy_task_allowed
-from app.db.models import Command, Robot, RobotMotionProfile
+from app.db.models import Command, Robot, RobotMotionProfile, Task, TaskEvent
 from app.modules.commands.service import (
     assert_robot_can_execute,
     build_command_payload,
     create_durable_command,
     create_safety_command,
     enqueue_safety_command,
+    task_code,
 )
+from app.modules.patrol_routes.router import resolve_authorized_route
 from app.modules.robots.router import active_lease, end_lease, find_robot
 
 router = APIRouter(prefix="/api/v1", tags=["commands"])
@@ -425,17 +427,75 @@ def vehicle_action_command(
     )
     if cached:
         return cached.response_json
+    cmd_params = dict(payload.params or {})
+    linked_task_row: Task | None = None
+    if payload.action == "patrol_start":
+        resolved_route = resolve_authorized_route(
+            db,
+            auth,
+            robot,
+            route_id=str(cmd_params.get("route_id") or "").strip() or None,
+            route_no=int(cmd_params["route_no"]) if cmd_params.get("route_no") is not None else None,
+        )
+        if resolved_route is not None:
+            wps = resolved_route.get("waypoints") or []
+            cmd_params["route_id"] = resolved_route["id"]
+            cmd_params["route_no"] = int(resolved_route.get("route_no") or 1)
+            cmd_params["route_name"] = resolved_route.get("name")
+            cmd_params["sync_waypoints"] = bool(
+                cmd_params.get("sync_waypoints")
+                or int(resolved_route.get("route_no") or 1) >= 3
+                or not resolved_route.get("preset")
+            )
+            cmd_params["waypoints"] = wps
+        linked_task_row = Task(
+            task_code=task_code("P"),
+            robot_id=robot.id,
+            type="PATROL",
+            status="QUEUED",
+            phase="COMMAND_QUEUED",
+            progress=0,
+            map_id_snapshot=robot.current_map_id,
+            map_version_snapshot=robot.current_map_version or "OUTDOOR_2D",
+            trajectory_snapshot_json=cmd_params.get("waypoints") if isinstance(cmd_params.get("waypoints"), list) else None,
+            parameters_json={
+                "source": "OPERATOR_WORKSTATION",
+                "route_id": cmd_params.get("route_id"),
+                "route_no": cmd_params.get("route_no"),
+                "route_name": cmd_params.get("route_name") or "默认巡检路线",
+                "waypoint_count": len(cmd_params.get("waypoints") or []) if isinstance(cmd_params.get("waypoints"), list) else None,
+            },
+            created_by=auth.user.id,
+            site_id_snapshot=robot.site_id,
+            mapping_session_id_snapshot=robot.current_mapping_session_id,
+            attribution_state="FROZEN",
+        )
+        db.add(linked_task_row)
+        db.flush()
+        db.add(
+            TaskEvent(
+                task_id=linked_task_row.id,
+                status="QUEUED",
+                phase=f"已下发 {cmd_params.get('route_name') or '巡检任务'}",
+                progress=0,
+            )
+        )
+
     command = create_durable_command(
         db,
         robot=robot,
         operator_id=auth.user.id,
         cmd=payload.action,
-        params=payload.params,
+        params=cmd_params,
+        task_id=linked_task_row.id if linked_task_row else None,
         ttl_ms=30_000,
         priority=75 if payload.action in {"shutdown_vehicle", "fire_shield_stop"} else 60,
     )
     db.flush()
     response = serialize_model(command)
+    if linked_task_row is not None:
+        response["task_id"] = linked_task_row.id
+        response["task_code"] = linked_task_row.task_code
     store(
         db,
         actor_id=auth.user.id,
@@ -452,10 +512,12 @@ def vehicle_action_command(
         user_id=auth.user.id,
         robot_id=robot.id,
         resource_id=command.command_id,
-        after={"action": payload.action, "params": payload.params},
+        after={"action": payload.action, "params": {k: v for k, v in cmd_params.items() if k != "waypoints"}},
         **request_meta(request),
     )
     db.commit()
+    if linked_task_row is not None:
+        append_event("task.created", serialize_model(linked_task_row))
     append_event("command.updated", response)
     return response
 
