@@ -283,13 +283,22 @@ describe('DangerousActionModal & OperatorWorkstation', () => {
     expect(wrapper.find('[data-testid="op-mech-water_valve"]').exists()).toBe(true)
 
     // Clicking multiple mechanism actions inside the panel fires immediately with NO extra confirmation modal
+    // and sends LAN-aligned single-register write payloads (e.g. winch release = [[0x0198, 1]], stop = [[0x0198, 2], [0x0199, 2]])
     const liftButtons = wrapper.findAll('[data-testid="op-mech-lift"] button')
     await liftButtons[0].trigger('click')
     await liftButtons[2].trigger('click')
+    const winchButtons = wrapper.findAll('[data-testid="op-mech-winch"] button')
+    await winchButtons[0].trigger('click')
+    await winchButtons[1].trigger('click')
     await wrapper.find('[data-testid="op-mech-shield-deploy"]').trigger('click')
     await nextTick()
     expect(document.body.querySelector('[data-testid="dangerous-action-modal"]')).toBeNull()
-    expect((wrapper.vm as unknown as { mechCalls: unknown[] }).mechCalls.length).toBe(2)
+    const calls = (wrapper.vm as unknown as { mechCalls: Array<{ label: string; regs: Array<[number, number]> }> }).mechCalls
+    expect(calls.length).toBe(4)
+    expect(calls[0].regs).toEqual([[0x019b, 1]])
+    expect(calls[1].regs).toEqual([[0x019c, 1]])
+    expect(calls[2].regs).toEqual([[0x0198, 1]])
+    expect(calls[3].regs).toEqual([[0x0198, 2], [0x0199, 2]])
     expect((wrapper.vm as unknown as { deployedCount: number }).deployedCount).toBe(1)
 
     // Shutting down vehicle auto-exits mechanism tab back to logs

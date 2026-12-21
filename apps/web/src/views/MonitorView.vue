@@ -1535,6 +1535,7 @@ onUnmounted(() => {
     @shutdown-vehicle="operatorDeviceAction('shutdown_vehicle', '关闭车辆')"
     @fire-blanket-deploy="operatorDeviceAction('fire_shield_open', '展开防火布')"
     @fire-blanket-retract="operatorDeviceAction('fire_shield_close', '收起防火布')"
+    @fire-blanket-stop="operatorDeviceAction('fire_shield_stop', '机构全部急停')"
     @voice-speak="(p) => dispatchOperatorAction('voice_speak', '语音播报', p)"
     @voice-stop="dispatchOperatorAction('voice_stop', '停止语音播报')"
     @chassis-mode-change="(mode) => dispatchOperatorAction('chassis_mode', '底盘模式切换', { mode: mode === 'ROS_AUTO' ? 3 : 0 })"

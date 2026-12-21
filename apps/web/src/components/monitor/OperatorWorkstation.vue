@@ -108,6 +108,7 @@ const emit = defineEmits<{
   shutdownVehicle: []
   fireBlanketDeploy: []
   fireBlanketRetract: []
+  fireBlanketStop: []
   voiceSpeak: [payload: { text: string; loop: boolean }]
   voiceStop: []
   chassisModeChange: [mode: ChassisMode]
@@ -322,6 +323,11 @@ const activeWheelFaults = computed<Array<{ channel: string; code: number }>>(() 
 const ioInputBits = computed<number>(() => {
   const raw = robotStatusRaw.value.io_inputs_4x404 ?? robotStatusRaw.value.limit_bits
   return typeof raw === 'number' && Number.isFinite(raw) ? raw : 0
+})
+
+const actuatorStatusText = computed<string>(() => {
+  const raw = robotStatusRaw.value.actuator_status
+  return typeof raw === 'string' ? raw.trim() : ''
 })
 
 function isLimitTriggered(bitIndex: number): boolean {
@@ -620,59 +626,60 @@ const R002_MECHANISMS: R002MechanismSpec[] = [
     id: 'lift',
     label: '前后升降',
     modbusRange: '0x019B / 0x019C',
-    note: '展开第 1 步下降到位后触发后续机构',
+    note: '到上下限位自动停止并读回确认',
     limits: [
       { key: 'in2', label: '上限 In2', bitIndex: 2 },
       { key: 'in1', label: '下限 In1', bitIndex: 1 },
     ],
     actions: [
-      { key: 'lift_up', label: '上升', reg: '0x019B', regs: [[0x019c, 2], [0x019b, 1]] },
-      { key: 'lift_stop', label: '停止', reg: '0x019B=0', regs: [[0x019b, 2], [0x019c, 2]] },
-      { key: 'lift_down', label: '下降', reg: '0x019C', regs: [[0x019b, 2], [0x019c, 1]] },
+      { key: 'lift_up', label: '上升', reg: '0x019B=1', regs: [[0x019b, 1]] },
+      { key: 'lift_stop', label: '停止', reg: '0x019B/C=2', regs: [[0x019b, 2], [0x019c, 2]] },
+      { key: 'lift_down', label: '下降', reg: '0x019C=1', regs: [[0x019c, 1]] },
     ],
   },
   {
     id: 'winch',
     label: '钢丝绳',
     modbusRange: '0x0198 / 0x0199',
-    note: '展开第 2 步与左右门联动放绳',
+    note: '放绳监测 In8 / 收绳监测 In7，到位自动停',
     limits: [
-      { key: 'in8', label: '放绳 In8', bitIndex: 8 },
-      { key: 'in7', label: '收绳 In7', bitIndex: 7 },
+      { key: 'in8', label: '放限 In8', bitIndex: 8 },
+      { key: 'in7', label: '收限 In7', bitIndex: 7 },
     ],
     actions: [
-      { key: 'winch_release', label: '放绳', reg: '0x0198', regs: [[0x0199, 2], [0x0198, 1]] },
-      { key: 'winch_stop', label: '停止', reg: '0x0198=0', regs: [[0x0198, 2], [0x0199, 2]] },
-      { key: 'winch_pull', label: '收绳', reg: '0x0199', regs: [[0x0198, 2], [0x0199, 1]] },
+      { key: 'winch_release', label: '放绳', reg: '0x0198=1', regs: [[0x0198, 1]] },
+      { key: 'winch_stop', label: '停止', reg: '0x0198/9=2', regs: [[0x0198, 2], [0x0199, 2]] },
+      { key: 'winch_pull', label: '收绳', reg: '0x0199=1', regs: [[0x0199, 1]] },
     ],
   },
   {
     id: 'doors',
     label: '左右门',
     modbusRange: '0x019D / 0x019E',
-    note: '6s 定时开关门动作，带到位检测',
+    note: '6s 定时自动停止（不依赖门限位）',
     limits: [
-      { key: 'in5', label: '开门 In5', bitIndex: 5 },
-      { key: 'in6', label: '关门 In6', bitIndex: 6 },
+      { key: 'in6', label: '门开 In6', bitIndex: 6 },
+      { key: 'in5', label: '门闭 In5', bitIndex: 5 },
     ],
     actions: [
-      { key: 'doors_open', label: '开门 (6s)', reg: '0x019D', regs: [[0x019e, 2], [0x019d, 1]] },
-      { key: 'doors_close', label: '关门 (6s)', reg: '0x019E', regs: [[0x019d, 2], [0x019e, 1]] },
+      { key: 'doors_open', label: '开门 (6s)', reg: '0x019D=1', regs: [[0x019d, 1]] },
+      { key: 'doors_stop', label: '停止', reg: '0x019D/E=2', regs: [[0x019d, 2], [0x019e, 2]] },
+      { key: 'doors_close', label: '关门 (6s)', reg: '0x019E=1', regs: [[0x019e, 1]] },
     ],
   },
   {
     id: 'frame',
     label: '伸缩架',
     modbusRange: '0x0196 / 0x0197',
-    note: '展开第 3 步前伸至火源车位上方',
+    note: '伸出监测 In16 / 收回监测 In15，到位自动停',
     limits: [
-      { key: 'in16', label: '伸出 In16', bitIndex: 16 },
-      { key: 'in15', label: '收回 In15', bitIndex: 15 },
+      { key: 'in16', label: '前限 In16', bitIndex: 16 },
+      { key: 'in15', label: '后限 In15', bitIndex: 15 },
     ],
     actions: [
-      { key: 'frame_extend', label: '伸出', reg: '0x0196', regs: [[0x0197, 2], [0x0196, 1]] },
-      { key: 'frame_stop', label: '停止', reg: '0x0196=0', regs: [[0x0196, 2], [0x0197, 2]] },
-      { key: 'frame_retract', label: '收回', reg: '0x0197', regs: [[0x0196, 2], [0x0197, 1]] },
+      { key: 'frame_extend', label: '伸出', reg: '0x0196=1', regs: [[0x0196, 1]] },
+      { key: 'frame_stop', label: '停止', reg: '0x0196/7=2', regs: [[0x0196, 2], [0x0197, 2]] },
+      { key: 'frame_retract', label: '收回', reg: '0x0197=1', regs: [[0x0197, 1]] },
     ],
   },
   {
@@ -736,6 +743,21 @@ function onMechFireBlanketDeploy(): void {
     robotId: props.robot?.vehicle_id,
   })
   emit('fireBlanketDeploy')
+}
+
+function onMechFireBlanketStop(): void {
+  if (!isVehicleStarted.value) {
+    emit('toast', '请先启动车辆后再停止机构')
+    return
+  }
+  trackUiClick('FIRE_BLANKET_STOP', {
+    target: props.robot?.vehicle_id || '当前消防车',
+    label: '机构全部急停',
+    category: 'SAFETY',
+    riskLevel: 'DANGEROUS',
+    robotId: props.robot?.vehicle_id,
+  })
+  emit('fireBlanketStop')
 }
 
 function onMechFireBlanketRetract(): void {
@@ -2032,7 +2054,10 @@ const combinedTaskRows = computed(() => {
           <!-- 页签 L2-5：R002 实车 5 组执行器 + 防火罩 4 步联动 + 8 路限位状态 (4x404) -->
           <div v-else class="op-left-pane" data-testid="op-device-details-panel">
             <div class="op-mech-summary-strip">
-              <span><b>4 步联动：</b>①升降降 → ②放绳+开门(6s) → ③伸缩出 → ④水阀开</span>
+              <span v-if="actuatorStatusText" class="op-actuator-live-status" data-testid="op-actuator-status">
+                <b>机构状态：</b>{{ actuatorStatusText }}
+              </span>
+              <span v-else><b>4 步联动：</b>①升降降 → ②放绳+开门(6s) → ③伸缩出 → ④水阀开（车端限位自动停）</span>
               <span class="op-wheel-pill" :class="{ fault: activeWheelFaults.length > 0 }">
                 舵轮：{{ activeWheelFaults.length ? `${activeWheelFaults.length}路故障` : '8路正常' }}
               </span>
@@ -2054,7 +2079,16 @@ const combinedTaskRows = computed(() => {
                   >
                     展开
                   </button>
-                  <button type="button" class="op-mech-btn" :disabled="!isVehicleStarted || !shieldActions[1]?.state.allowed">停止</button>
+                  <button
+                    type="button"
+                    class="op-mech-btn"
+                    :disabled="!isVehicleStarted"
+                    data-testid="op-mech-shield-stop"
+                    data-audit-ignore
+                    @click="onMechFireBlanketStop"
+                  >
+                    停止
+                  </button>
                   <button
                     type="button"
                     class="op-mech-btn amber"
@@ -2066,7 +2100,7 @@ const combinedTaskRows = computed(() => {
                     回收
                   </button>
                 </div>
-                <small class="op-mech-reason">按限位自动顺序推进 · 进入机构页已确认</small>
+                <small class="op-mech-reason">车端限位自动停与顺序推进 · 进入机构页已确认</small>
               </section>
 
               <section
