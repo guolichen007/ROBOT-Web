@@ -1529,7 +1529,17 @@ async function onResetEstop(): Promise<void> {
   emit('resetEstop')
 }
 
+const startVehicleBusy = ref(false)
+let startVehicleBusyTimer: number | null = null
+
 function onStartVehicle(): void {
+  if (startVehicleBusy.value) return
+  startVehicleBusy.value = true
+  if (startVehicleBusyTimer !== null) window.clearTimeout(startVehicleBusyTimer)
+  startVehicleBusyTimer = window.setTimeout(() => {
+    startVehicleBusy.value = false
+    startVehicleBusyTimer = null
+  }, 6000)
   trackUiClick('START_VEHICLE', {
     target: props.robot?.vehicle_id || 'vehicle',
     label: '启动智能车',
@@ -2714,11 +2724,12 @@ const combinedTaskRows = computed(() => {
                   <button
                     type="button"
                     class="op-ind-btn green"
+                    :disabled="startVehicleBusy"
                     data-testid="op-start-vehicle"
                     data-audit-ignore
                     @click="onStartVehicle"
                   >
-                    启动车辆
+                    {{ startVehicleBusy ? '启动中...' : '启动车辆' }}
                   </button>
                   <button
                     type="button"
