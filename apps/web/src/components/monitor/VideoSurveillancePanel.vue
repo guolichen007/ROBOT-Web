@@ -45,7 +45,12 @@ const secondaryLabel = computed(() =>
 )
 
 const rgbStream = computed(() => byType.value.roof_rgb)
-const secondaryStream = computed(() => byType.value[activeSecondaryType.value])
+const secondaryStream = computed(() => {
+  if (activeSecondaryType.value === 'depth_lidar' && depthLidarView.value === 'rear') {
+    return byType.value.depth_lidar_rear ?? byType.value.depth_lidar
+  }
+  return byType.value[activeSecondaryType.value]
+})
 
 const secondaryConnectedStreamId = ref<string | null>(null)
 let secondaryKeepaliveTimer = 0
@@ -105,12 +110,16 @@ function selectSecondary(mode: SecondaryCameraType): void {
 function selectDepthView(view: DepthLidarView): void {
   const modeChanged = activeSecondaryType.value !== 'depth_lidar'
   const viewChanged = depthLidarView.value !== view
+  const hasSeparateRear = Boolean(byType.value.depth_lidar_rear)
+  if (viewChanged && hasSeparateRear && secondaryConnectedStreamId.value) {
+    stopSecondaryDemand()
+  }
   depthLidarView.value = view
   if (modeChanged) {
     selectSecondary('depth_lidar')
     return
   }
-  if (viewChanged && secondaryConnectedStreamId.value) {
+  if (viewChanged && !hasSeparateRear && secondaryConnectedStreamId.value) {
     requestSecondaryDemand(secondaryConnectedStreamId.value, true, false, view)
   }
   if (viewChanged) {
@@ -214,7 +223,7 @@ onUnmounted(() => {
         </div>
         <VideoCard
           v-else-if="!floating.has(activeSecondaryType) || !secondaryStream"
-          :key="activeSecondaryType"
+          :key="`${activeSecondaryType}-${activeSecondaryType === 'depth_lidar' ? depthLidarView : 'std'}`"
           class="video-active-card"
           :stream="secondaryStream"
           :title="secondaryLabel"

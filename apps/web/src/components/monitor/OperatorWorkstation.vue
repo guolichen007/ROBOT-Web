@@ -21,8 +21,7 @@ import type { ConsoleView, PoseState, ServerSlot } from '@/lib/scene-api'
 import type { ActionState } from '@/composables/useOperationReadiness'
 import type { Alarm, CommandReceipt, RobotState, StreamInfo, Task } from '@/types'
 
-type VideoSourceType = 'roof_rgb' | 'depth_lidar' | 'roof_thermal'
-type DepthLidarView = 'front' | 'rear'
+type VideoSourceType = 'roof_rgb' | 'depth_lidar' | 'depth_lidar_rear' | 'roof_thermal'
 type VideoSlotKey = 'primary' | 'topRight' | 'bottomRight'
 type LeftPanelTab = 'logs' | 'schedules' | 'alarms' | 'manual' | 'mechanisms'
 type ChassisMode = 'ROS_AUTO' | 'MANUAL'
@@ -124,7 +123,7 @@ const emit = defineEmits<{
   toast: [message: string]
 }>()
 
-// ==================== 1+2 三传感器视频墙（默认仅开启 RGB，深度图与红外按需开启省 5G 流量） ====================
+// ==================== 1+2 四路独立传感器视频墙（默认仅开启 RGB，前/后雷达深度图与红外独立按需开启省 5G 流量） ====================
 const VIDEO_SENSOR_OPTIONS: Array<{
   id: VideoSourceType
   label: string
@@ -132,11 +131,16 @@ const VIDEO_SENSOR_OPTIONS: Array<{
   bandwidthHint: string
 }> = [
   { id: 'roof_rgb', label: '监控相机 (RGB)', shortLabel: 'RGB', bandwidthHint: '~0.8 Mbps' },
-  { id: 'depth_lidar', label: '雷达深度图', shortLabel: '深度', bandwidthHint: '~0.4 Mbps' },
+  { id: 'depth_lidar', label: '前雷达深度图', shortLabel: '前深', bandwidthHint: '~0.4 Mbps' },
+  { id: 'depth_lidar_rear', label: '后雷达深度图', shortLabel: '后深', bandwidthHint: '~0.4 Mbps' },
   { id: 'roof_thermal', label: '红外热成像', shortLabel: '红外', bandwidthHint: '~0.5 Mbps' },
 ]
 
-const ON_DEMAND_VIDEO_SOURCES = new Set<VideoSourceType>(['depth_lidar', 'roof_thermal'])
+const ON_DEMAND_VIDEO_SOURCES = new Set<VideoSourceType>([
+  'depth_lidar',
+  'depth_lidar_rear',
+  'roof_thermal',
+])
 const ON_DEMAND_TTL_S = 300
 const ON_DEMAND_KEEPALIVE_MS = 90_000
 let onDemandKeepaliveTimer = 0
@@ -147,13 +151,13 @@ const videoSlots = reactive<Record<VideoSlotKey, VideoSourceType>>({
   bottomRight: 'roof_thermal',
 })
 
-// 按需开启状态：默认仅 RGB 开启，雷达深度图与红外热成像处于待机（5G 省流），用户点击一键拉起或随时关闭
+// 按需开启状态：四路独立控制（RGB 默认开；前雷达深度、后雷达深度、红外热成像各自独立按需开启与 300s 自动停流）
 const sensorEnabled = reactive<Record<VideoSourceType, boolean>>({
   roof_rgb: true,
   depth_lidar: false,
+  depth_lidar_rear: false,
   roof_thermal: false,
 })
-const depthLidarView = ref<DepthLidarView>('front')
 
 const streamsByType = computed(() =>
   Object.fromEntries(props.streams.map((item) => [item.camera_type, item])),
@@ -168,17 +172,17 @@ function sensorOption(id: VideoSourceType) {
 }
 
 function sensorLabel(id: VideoSourceType): string {
-  if (id === 'depth_lidar') {
-    return depthLidarView.value === 'rear' ? '后雷达深度图' : '前雷达深度图'
-  }
   return sensorOption(id).label
+}
+
+function isDepthSource(id: VideoSourceType): boolean {
+  return id === 'depth_lidar' || id === 'depth_lidar_rear'
 }
 
 async function sendStreamDemand(
   source: VideoSourceType,
   enabled: boolean,
   keepalive = false,
-  viewOverride?: DepthLidarView,
 ): Promise<void> {
   if (!ON_DEMAND_VIDEO_SOURCES.has(source)) return
   const streamId = streamsByType.value[source]?.stream_id
@@ -189,35 +193,14 @@ async function sendStreamDemand(
     keepalive,
   }
   if (source === 'depth_lidar') {
-    reqBody.view = viewOverride ?? depthLidarView.value
+    reqBody.view = 'front'
+  } else if (source === 'depth_lidar_rear') {
+    reqBody.view = 'rear'
   }
   try {
     await api.post(`/media/streams/${encodeURIComponent(streamId)}/demand`, reqBody)
   } catch {
     /* 离线或无权限时静默忽略，交由 VideoCard 显示实际流状态 */
-  }
-}
-
-function selectDepthLidarView(slot: VideoSlotKey, view: DepthLidarView): void {
-  const switchedSlot = videoSlots[slot] !== 'depth_lidar'
-  const switchedView = depthLidarView.value !== view
-  depthLidarView.value = view
-  if (switchedSlot) {
-    assignVideoSlot(slot, 'depth_lidar')
-  }
-  if (sensorEnabled.depth_lidar) {
-    lastDemandWakeAt.depth_lidar = Date.now()
-    void sendStreamDemand('depth_lidar', true, false, view)
-  }
-  if (switchedView || switchedSlot) {
-    trackUiClick('SWITCH_DEPTH_LIDAR_VIEW', {
-      target: `${slot}:depth_lidar:${view}`,
-      label: `切换雷达深度视角（${view === 'rear' ? '后雷达' : '前雷达'}）`,
-      category: 'VIDEO',
-      robotId: props.robot?.vehicle_id,
-      detail: { slot, view, enabled: sensorEnabled.depth_lidar },
-    })
-    emit('toast', `雷达深度已切换为：${view === 'rear' ? '后雷达 (5.7m 倒车刹停走廊)' : '前雷达 (6.0m 刹停走廊)'}`)
   }
 }
 
@@ -234,6 +217,7 @@ const ON_DEMAND_REWAKE_COOLDOWN_MS = 3500
 const lastDemandWakeAt: Record<VideoSourceType, number> = {
   roof_rgb: 0,
   depth_lidar: 0,
+  depth_lidar_rear: 0,
   roof_thermal: 0,
 }
 
@@ -294,18 +278,29 @@ function assignVideoSlot(slot: VideoSlotKey, targetSource: VideoSourceType): voi
   })
 }
 
+function applyRgbDualDepthLayout(): void {
+  videoSlots.primary = 'roof_rgb'
+  videoSlots.topRight = 'depth_lidar'
+  videoSlots.bottomRight = 'depth_lidar_rear'
+  sensorEnabled.roof_rgb = true
+  emit('toast', '已切换至 RGB + 前雷达深度 + 后雷达深度 布局（前/后深度可分别按需开启）')
+}
+
 function resetDefaultVideoLayout(): void {
-  const wasDepth = sensorEnabled.depth_lidar
+  const wasFrontDepth = sensorEnabled.depth_lidar
+  const wasRearDepth = sensorEnabled.depth_lidar_rear
   const wasThermal = sensorEnabled.roof_thermal
   videoSlots.primary = 'roof_rgb'
   videoSlots.topRight = 'depth_lidar'
   videoSlots.bottomRight = 'roof_thermal'
   sensorEnabled.roof_rgb = true
   sensorEnabled.depth_lidar = false
+  sensorEnabled.depth_lidar_rear = false
   sensorEnabled.roof_thermal = false
-  if (wasDepth) void sendStreamDemand('depth_lidar', false, false)
+  if (wasFrontDepth) void sendStreamDemand('depth_lidar', false, false)
+  if (wasRearDepth) void sendStreamDemand('depth_lidar_rear', false, false)
   if (wasThermal) void sendStreamDemand('roof_thermal', false, false)
-  emit('toast', '已恢复默认视频布局（仅开启 RGB，深度/红外按需开启）')
+  emit('toast', '已恢复默认视频布局（仅开启 RGB，前/后深度与红外按需开启）')
 }
 
 // ==================== 车端实时状态派生（底盘模式 / 障碍距离 / 8路舵轮故障 / 8路限位） ====================
@@ -403,16 +398,6 @@ watch(
     }
   },
 )
-watch(
-  () => robotStatusRaw.value.depth_lidar_view,
-  (val) => {
-    if (val === 'front' || val === 'rear') {
-      depthLidarView.value = val
-    }
-  },
-  { immediate: true },
-)
-
 const obstacleDistanceM = computed<number | null>(() => {
   const val = robotStatusRaw.value.path_obstacle_distance ?? robotStatusRaw.value.obstacle_distance_m
   return typeof val === 'number' && Number.isFinite(val) ? val : null
@@ -2534,7 +2519,7 @@ const combinedTaskRows = computed(() => {
               <span class="op-dot" />
               <h2>多传感器实时视频监控</h2>
               <span class="op-fixed-pill" data-testid="op-video-active-count">
-                5G 省流 · 已开 {{ activeVideoCount }}/3 路
+                5G 省流 · 已开 {{ activeVideoCount }}/4 路
               </span>
               <span
                 v-if="sustainedObstacleTakeover || obstacleBlockedNow"
@@ -2566,6 +2551,15 @@ const combinedTaskRows = computed(() => {
               <button
                 type="button"
                 class="op-mini-btn"
+                :class="{ active: videoSlots.topRight === 'depth_lidar' && videoSlots.bottomRight === 'depth_lidar_rear' }"
+                data-testid="op-video-preset-rgb-dual-depth"
+                @click="applyRgbDualDepthLayout"
+              >
+                RGB+前后深度
+              </button>
+              <button
+                type="button"
+                class="op-mini-btn"
                 data-testid="op-video-reset-layout"
                 @click="resetDefaultVideoLayout"
               >
@@ -2579,7 +2573,7 @@ const combinedTaskRows = computed(() => {
             <div class="op-vslot op-vslot-primary" data-testid="op-video-slot-primary">
               <div class="op-vslot-bar">
                 <span class="op-vslot-title">{{ sensorLabel(videoSlots.primary) }}</span>
-                <div v-if="videoSlots.primary === 'depth_lidar'" class="op-depth-legend">
+                <div v-if="isDepthSource(videoSlots.primary)" class="op-depth-legend">
                   <span>0.5m</span><span class="op-depth-bar" /><span>12m+</span>
                 </div>
                 <div class="op-vslot-controls">
@@ -2604,29 +2598,26 @@ const combinedTaskRows = computed(() => {
                     >
                       RGB
                     </button>
-                    <span class="op-depth-chip-group" :class="{ active: videoSlots.primary === 'depth_lidar' }">
-                      <span class="op-depth-chip-lbl">深度:</span>
-                      <button
-                        type="button"
-                        class="op-vchip sub"
-                        :class="{ active: videoSlots.primary === 'depth_lidar' && depthLidarView === 'front' }"
-                        data-testid="op-slot-primary-depth_front"
-                        data-audit-ignore
-                        @click="selectDepthLidarView('primary', 'front')"
-                      >
-                        前
-                      </button>
-                      <button
-                        type="button"
-                        class="op-vchip sub"
-                        :class="{ active: videoSlots.primary === 'depth_lidar' && depthLidarView === 'rear' }"
-                        data-testid="op-slot-primary-depth_rear"
-                        data-audit-ignore
-                        @click="selectDepthLidarView('primary', 'rear')"
-                      >
-                        后
-                      </button>
-                    </span>
+                    <button
+                      type="button"
+                      class="op-vchip"
+                      :class="{ active: videoSlots.primary === 'depth_lidar' }"
+                      data-testid="op-slot-primary-depth_front"
+                      data-audit-ignore
+                      @click="assignVideoSlot('primary', 'depth_lidar')"
+                    >
+                      前深
+                    </button>
+                    <button
+                      type="button"
+                      class="op-vchip"
+                      :class="{ active: videoSlots.primary === 'depth_lidar_rear' }"
+                      data-testid="op-slot-primary-depth_rear"
+                      data-audit-ignore
+                      @click="assignVideoSlot('primary', 'depth_lidar_rear')"
+                    >
+                      后深
+                    </button>
                     <button
                       type="button"
                       class="op-vchip"
@@ -2678,7 +2669,7 @@ const combinedTaskRows = computed(() => {
               <div class="op-vslot op-vslot-sub" data-testid="op-video-slot-topRight">
                 <div class="op-vslot-bar">
                   <span class="op-vslot-title">{{ sensorLabel(videoSlots.topRight) }}</span>
-                  <div v-if="videoSlots.topRight === 'depth_lidar'" class="op-depth-legend compact">
+                  <div v-if="isDepthSource(videoSlots.topRight)" class="op-depth-legend compact">
                     <span>0.5m</span><span class="op-depth-bar" /><span>12m+</span>
                   </div>
                   <div class="op-vslot-controls">
@@ -2703,29 +2694,26 @@ const combinedTaskRows = computed(() => {
                       >
                         RGB
                       </button>
-                      <span class="op-depth-chip-group" :class="{ active: videoSlots.topRight === 'depth_lidar' }">
-                        <span class="op-depth-chip-lbl">深度:</span>
-                        <button
-                          type="button"
-                          class="op-vchip sub"
-                          :class="{ active: videoSlots.topRight === 'depth_lidar' && depthLidarView === 'front' }"
-                          data-testid="op-slot-topRight-depth_front"
-                          data-audit-ignore
-                          @click="selectDepthLidarView('topRight', 'front')"
-                        >
-                          前
-                        </button>
-                        <button
-                          type="button"
-                          class="op-vchip sub"
-                          :class="{ active: videoSlots.topRight === 'depth_lidar' && depthLidarView === 'rear' }"
-                          data-testid="op-slot-topRight-depth_rear"
-                          data-audit-ignore
-                          @click="selectDepthLidarView('topRight', 'rear')"
-                        >
-                          后
-                        </button>
-                      </span>
+                      <button
+                        type="button"
+                        class="op-vchip"
+                        :class="{ active: videoSlots.topRight === 'depth_lidar' }"
+                        data-testid="op-slot-topRight-depth_front"
+                        data-audit-ignore
+                        @click="assignVideoSlot('topRight', 'depth_lidar')"
+                      >
+                        前深
+                      </button>
+                      <button
+                        type="button"
+                        class="op-vchip"
+                        :class="{ active: videoSlots.topRight === 'depth_lidar_rear' }"
+                        data-testid="op-slot-topRight-depth_rear"
+                        data-audit-ignore
+                        @click="assignVideoSlot('topRight', 'depth_lidar_rear')"
+                      >
+                        后深
+                      </button>
                       <button
                         type="button"
                         class="op-vchip"
@@ -2775,7 +2763,7 @@ const combinedTaskRows = computed(() => {
               <div class="op-vslot op-vslot-sub" data-testid="op-video-slot-bottomRight">
                 <div class="op-vslot-bar">
                   <span class="op-vslot-title">{{ sensorLabel(videoSlots.bottomRight) }}</span>
-                  <div v-if="videoSlots.bottomRight === 'depth_lidar'" class="op-depth-legend compact">
+                  <div v-if="isDepthSource(videoSlots.bottomRight)" class="op-depth-legend compact">
                     <span>0.5m</span><span class="op-depth-bar" /><span>12m+</span>
                   </div>
                   <div class="op-vslot-controls">
@@ -2800,29 +2788,26 @@ const combinedTaskRows = computed(() => {
                       >
                         RGB
                       </button>
-                      <span class="op-depth-chip-group" :class="{ active: videoSlots.bottomRight === 'depth_lidar' }">
-                        <span class="op-depth-chip-lbl">深度:</span>
-                        <button
-                          type="button"
-                          class="op-vchip sub"
-                          :class="{ active: videoSlots.bottomRight === 'depth_lidar' && depthLidarView === 'front' }"
-                          data-testid="op-slot-bottomRight-depth_front"
-                          data-audit-ignore
-                          @click="selectDepthLidarView('bottomRight', 'front')"
-                        >
-                          前
-                        </button>
-                        <button
-                          type="button"
-                          class="op-vchip sub"
-                          :class="{ active: videoSlots.bottomRight === 'depth_lidar' && depthLidarView === 'rear' }"
-                          data-testid="op-slot-bottomRight-depth_rear"
-                          data-audit-ignore
-                          @click="selectDepthLidarView('bottomRight', 'rear')"
-                        >
-                          后
-                        </button>
-                      </span>
+                      <button
+                        type="button"
+                        class="op-vchip"
+                        :class="{ active: videoSlots.bottomRight === 'depth_lidar' }"
+                        data-testid="op-slot-bottomRight-depth_front"
+                        data-audit-ignore
+                        @click="assignVideoSlot('bottomRight', 'depth_lidar')"
+                      >
+                        前深
+                      </button>
+                      <button
+                        type="button"
+                        class="op-vchip"
+                        :class="{ active: videoSlots.bottomRight === 'depth_lidar_rear' }"
+                        data-testid="op-slot-bottomRight-depth_rear"
+                        data-audit-ignore
+                        @click="assignVideoSlot('bottomRight', 'depth_lidar_rear')"
+                      >
+                        后深
+                      </button>
                       <button
                         type="button"
                         class="op-vchip"

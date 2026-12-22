@@ -242,7 +242,7 @@ describe('DangerousActionModal & OperatorWorkstation', () => {
     expect((wrapper.vm as unknown as { deployedCount: number }).deployedCount).toBe(0)
 
     // Video wall defaults to 1+2 with ONLY RGB active (5G on-demand for depth & thermal)
-    expect(wrapper.find('[data-testid="op-video-active-count"]').text()).toContain('1/3')
+    expect(wrapper.find('[data-testid="op-video-active-count"]').text()).toContain('1/4')
     expect(wrapper.find('[data-testid="op-video-standby-primary"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="op-video-standby-topRight"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="op-video-standby-bottomRight"]').exists()).toBe(true)
@@ -259,11 +259,11 @@ describe('DangerousActionModal & OperatorWorkstation', () => {
     // On-demand enable and disable of depth stream updates active count & logs audit
     await wrapper.find('[data-testid="op-video-enable-topRight"]').trigger('click')
     await nextTick()
-    expect(wrapper.find('[data-testid="op-video-active-count"]').text()).toContain('2/3')
+    expect(wrapper.find('[data-testid="op-video-active-count"]').text()).toContain('2/4')
     expect(wrapper.find('[data-testid="op-video-standby-topRight"]').exists()).toBe(false)
     await wrapper.find('[data-testid="op-video-disable-topRight"]').trigger('click')
     await nextTick()
-    expect(wrapper.find('[data-testid="op-video-active-count"]').text()).toContain('1/3')
+    expect(wrapper.find('[data-testid="op-video-active-count"]').text()).toContain('1/4')
 
     // Swapping sensors across slots works cleanly
     await wrapper.find('[data-testid="op-slot-primary-roof_thermal"]').trigger('click')

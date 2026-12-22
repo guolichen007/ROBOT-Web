@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import OperationsCommandDock from '@/components/monitor/OperationsCommandDock.vue'
+import OperatorWorkstation from '@/components/monitor/OperatorWorkstation.vue'
 import VideoSurveillancePanel from '@/components/monitor/VideoSurveillancePanel.vue'
 import PatrolRouteStudio from '@/components/editor/PatrolRouteStudio.vue'
 import ParkingView from '@/views/ParkingView.vue'
@@ -316,5 +317,92 @@ describe('Redesigned ParkingView & PatrolRouteStudio', () => {
     await studio.find('[data-testid="prs-save-route-btn"]').trigger('click')
     await flushPromises()
     expect(putMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('supports 4 independent video sources so RGB + Front Depth + Rear Depth show simultaneously without swapping or closing Front Depth', async () => {
+    const op = mount(OperatorWorkstation, {
+      props: {
+        robot: {
+          id: 'rob-2',
+          vehicle_id: 'firebot-vehicle-02',
+          online_state: 'ONLINE',
+          robot_status: { vehicle_started: true },
+        } as any,
+        siteName: '园区停车场',
+        sceneView: null,
+        poseState: { kind: 'UNKNOWN' } as any,
+        streams: [
+          {
+            id: 's1',
+            stream_id: 'firebot-vehicle-02-roof_rgb',
+            robot_id: 'rob-2',
+            camera_type: 'roof_rgb',
+            playback_url: '/media/firebot-vehicle-02-roof_rgb/whep',
+            status: 'LIVE',
+          } as any,
+          {
+            id: 's2',
+            stream_id: 'firebot-vehicle-02-depth_lidar',
+            robot_id: 'rob-2',
+            camera_type: 'depth_lidar',
+            playback_url: '/media/firebot-vehicle-02-depth_lidar/whep',
+            status: 'LIVE',
+          } as any,
+          {
+            id: 's3',
+            stream_id: 'firebot-vehicle-02-depth_lidar_rear',
+            robot_id: 'rob-2',
+            camera_type: 'depth_lidar_rear',
+            playback_url: '/media/firebot-vehicle-02-depth_lidar_rear/whep',
+            status: 'LIVE',
+          } as any,
+          {
+            id: 's4',
+            stream_id: 'firebot-vehicle-02-roof_thermal',
+            robot_id: 'rob-2',
+            camera_type: 'roof_thermal',
+            playback_url: '/media/firebot-vehicle-02-roof_thermal/whep',
+            status: 'LIVE',
+          } as any,
+        ],
+        alarms: [],
+        tasks: [],
+        activeTask: null,
+        selectedSlotCode: '01',
+        actionState: () => ({ allowed: true, reasons: [], labels: [] }),
+        motionFrozen: false,
+        notice: '',
+      },
+      global: {
+        stubs: {
+          VideoCard: {
+            props: ['title'],
+            template: '<div class="stub-op-vcard">{{ title }}</div>',
+          },
+          SceneMapCanvas: true,
+          ManualControl: true,
+        },
+      },
+    })
+    await flushPromises()
+
+    // 1. Enable Front LiDAR depth in topRight
+    await op.find('[data-testid="op-video-enable-topRight"]').trigger('click')
+    expect(op.find('[data-testid="op-video-slot-topRight"]').text()).toContain('前雷达深度图')
+    expect(op.find('[data-testid="op-video-active-count"]').text()).toContain('2/4')
+
+    // 2. Click 后深 in bottomRight (previously Thermal) -> topRight MUST stay 前雷达深度图 and stay open!
+    await op.find('[data-testid="op-slot-bottomRight-depth_rear"]').trigger('click')
+    expect(op.find('[data-testid="op-video-slot-topRight"]').text()).toContain('前雷达深度图')
+    expect(op.find('[data-testid="op-video-slot-bottomRight"]').text()).toContain('后雷达深度图')
+    expect(op.find('[data-testid="op-video-disable-topRight"]').exists()).toBe(true)
+
+    // 3. Enable Rear LiDAR depth in bottomRight -> RGB + Front Depth + Rear Depth all live simultaneously (3/4)
+    await op.find('[data-testid="op-video-enable-bottomRight"]').trigger('click')
+    expect(op.find('[data-testid="op-video-active-count"]').text()).toContain('3/4')
+    expect(postMock).toHaveBeenCalledWith(
+      '/media/streams/firebot-vehicle-02-depth_lidar_rear/demand',
+      expect.objectContaining({ enabled: true, view: 'rear' }),
+    )
   })
 })

@@ -271,6 +271,7 @@ const floatingStreamTypes = computed(() =>
           (s) =>
             s.camera_type === 'roof_rgb' ||
             s.camera_type === 'depth_lidar' ||
+            s.camera_type === 'depth_lidar_rear' ||
             s.camera_type === 'roof_thermal',
         )
         .map((s) => s.camera_type)

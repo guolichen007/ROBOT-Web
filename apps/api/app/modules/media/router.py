@@ -46,7 +46,7 @@ class StreamDemandRequest(BaseModel):
     view: str | None = None
 
 
-ON_DEMAND_CAMERA_TYPES = frozenset({"depth_lidar", "roof_thermal"})
+ON_DEMAND_CAMERA_TYPES = frozenset({"depth_lidar", "depth_lidar_rear", "roof_thermal"})
 
 
 class MediaAuthRequest(BaseModel):
@@ -236,7 +236,7 @@ def stream_demand(
     ttl_s = max(30, min(600, int(payload.ttl_s or 300))) if payload.enabled else 0
     view_norm = payload.view.strip().lower() if isinstance(payload.view, str) else None
     if view_norm not in {"front", "rear"}:
-        view_norm = None
+        view_norm = "rear" if stream.camera_type == "depth_lidar_rear" else None
     cmd_params: dict = {
         "camera": stream.camera_type,
         "enabled": bool(payload.enabled),
