@@ -25,7 +25,6 @@ from sqlalchemy.orm import Session
 from app.core.audit import write_audit
 from app.core.dependencies import (
     AuthContext,
-    build_auth_context,
     load_permission_overrides,
     load_permissions,
     load_role_permissions,
@@ -466,7 +465,6 @@ def apply_user_authorization(
     # Direct cross-site vehicle scope requires GLOBAL super_admin, EXCEPT enterprise admins
     # delegating vehicles that already belong to their own enterprise.
     actor_is_global_super = "super_admin" in actor_roles and actor_ctx.scope_mode == "GLOBAL"
-    actor_ent_id = getattr(actor_ctx, "enterprise_id", None)
     target_ent_id = getattr(target, "enterprise_id", None)
     if target_ent_id:
         # Enterprise accounts are always ASSIGNED by robot_ids (never site-wide or GLOBAL).

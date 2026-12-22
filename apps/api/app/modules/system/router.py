@@ -15,7 +15,13 @@ from starlette.responses import JSONResponse, Response
 from app.core.audit import write_audit
 from app.core.cloud_link import get_cloud_link_state, set_cloud_link_state
 from app.core.config import get_settings
-from app.core.dependencies import AuthContext, CurrentAuth, DbSession, request_meta, require_permission
+from app.core.dependencies import (
+    AuthContext,
+    CurrentAuth,
+    DbSession,
+    request_meta,
+    require_permission,
+)
 from app.core.events import append_event, current_watermark, get_redis
 from app.core.metrics import (
     mqtt_duplicate_total,
@@ -26,7 +32,6 @@ from app.core.metrics import (
 )
 from app.core.scope import (
     alarm_scope_clause,
-    operating_site,
     operating_site_status,
     scoped_robot_ids,
     unrestricted,
@@ -315,7 +320,6 @@ def toggle_cloud_link(
     )
     affected_vehicles: list[str] = []
     if not payload.enabled:
-        now_dt = datetime.now(UTC)
         active_robots = db.scalars(
             select(Robot).where(Robot.online_state.in_(("ONLINE", "STALE")))
         ).all()

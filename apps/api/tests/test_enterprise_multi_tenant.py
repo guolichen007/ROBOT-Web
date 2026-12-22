@@ -4,10 +4,6 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-from fastapi import HTTPException
-from sqlalchemy import create_engine, insert, select
-from sqlalchemy.orm import sessionmaker
-
 from app.core.dependencies import (
     assert_user_enterprise_active,
     build_auth_context,
@@ -37,9 +33,12 @@ from app.modules.admin.router import (
     create_user,
     permission_catalog,
     update_user_authorization,
+)
+from app.modules.admin.router import (
     users as list_users,
 )
-from app.modules.auth.router import LoginRequest, login as auth_login
+from app.modules.auth.router import LoginRequest
+from app.modules.auth.router import login as auth_login
 from app.modules.enterprises.router import (
     EnterpriseAdminCreateInput,
     EnterpriseCreateInput,
@@ -53,6 +52,9 @@ from app.modules.enterprises.router import (
     set_enterprise_status,
 )
 from app.modules.robots.router import find_robot, list_robots
+from fastapi import HTTPException
+from sqlalchemy import create_engine, insert, select
+from sqlalchemy.orm import sessionmaker
 
 
 def _make_db():

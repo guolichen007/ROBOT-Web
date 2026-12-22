@@ -15,7 +15,6 @@ from app.core.dependencies import (
     AuthContext,
     DbSession,
     build_auth_context,
-    load_permissions,
     require_permission,
 )
 from app.core.errors import PlatformError
@@ -25,7 +24,6 @@ from app.db.models import Robot, StreamRegistry, User
 from app.modules.commands.service import create_durable_command
 from app.modules.media.session_manager import (
     default_media_instance_id,
-    reconcile_media_sessions,
     register_read_session,
 )
 

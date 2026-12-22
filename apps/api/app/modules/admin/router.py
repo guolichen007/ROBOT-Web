@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Header, Request
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import delete, func, insert, select, update
+from sqlalchemy import delete, func, insert, select
 from sqlalchemy.orm import Session
 
 from app.core.audit import write_audit
@@ -20,7 +20,16 @@ from app.core.idempotency import lookup, store
 from app.core.security import hash_password
 from app.core.serialization import serialize_model
 from app.core.websocket import release_user_leases
-from app.modules.media.session_manager import reconcile_media_sessions
+from app.db.models import (
+    AppSetting,
+    AuditLog,
+    Enterprise,
+    Permission,
+    Role,
+    User,
+    UserVehicleScope,
+    user_roles,
+)
 from app.modules.admin.authz_service import (
     apply_user_authorization,
     assert_can_manage_existing_user,
@@ -30,17 +39,7 @@ from app.modules.admin.authz_service import (
     lock_authz_governance,
     user_authorization_view,
 )
-from app.db.models import (
-    AppSetting,
-    AuditLog,
-    Enterprise,
-    Permission,
-    RefreshSession,
-    Role,
-    User,
-    UserVehicleScope,
-    user_roles,
-)
+from app.modules.media.session_manager import reconcile_media_sessions
 
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 
@@ -804,7 +803,8 @@ def permission_catalog(
 ) -> dict:
     """一次性返回成熟人员权限配置中心所需的完整元数据：分组权限目录、角色默认权限、可授权场地与车辆。"""
     from app.core.scope import allowed_site_ids, scoped_robot_ids
-    from app.db.models import Robot, Site, role_permissions as rp_table
+    from app.db.models import Robot, Site
+    from app.db.models import role_permissions as rp_table
 
     perm_rows = db.scalars(select(Permission).order_by(Permission.code)).all()
     perm_by_code = {p.code: p for p in perm_rows}

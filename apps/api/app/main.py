@@ -11,7 +11,6 @@ from fastapi import FastAPI, HTTPException, Request, WebSocket
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from fastapi.staticfiles import StaticFiles
 
 from app.core.config import get_settings
 from app.core.errors import (
@@ -41,8 +40,8 @@ from app.modules.scene_plans.router import router as scene_plans_router
 from app.modules.scenes.console import router as scene_console_router
 from app.modules.scenes.mapping_sessions import router as mapping_sessions_router
 from app.modules.scenes.missions import router as scene_missions_router
-from app.modules.scenes.parking_rows import router as scene_parking_rows_router
 from app.modules.scenes.operation import router as scene_operation_router
+from app.modules.scenes.parking_rows import router as scene_parking_rows_router
 from app.modules.scenes.router import router as scenes_router
 from app.modules.scenes.versions import router as scene_versions_router
 from app.modules.system.router import router as system_router
@@ -71,6 +70,7 @@ def check_operating_site() -> None:
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     import asyncio
+
     from app.modules.media.session_manager import media_reconciler_loop
 
     check_operating_site()

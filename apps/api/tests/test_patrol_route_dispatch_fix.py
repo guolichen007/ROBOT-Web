@@ -4,15 +4,12 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import create_engine, select
-from sqlalchemy.orm import Session
-
 from app.db.models import (
     AppSetting,
     Base,
     Map,
-    MapVersion,
     MappingSession,
+    MapVersion,
     ParkingSlot,
     Robot,
     Site,
@@ -26,6 +23,9 @@ from app.modules.patrol_routes.router import (
     create_patrol_route_task,
     load_registry,
 )
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import Session
+
 from services.protocol import validate_message
 
 

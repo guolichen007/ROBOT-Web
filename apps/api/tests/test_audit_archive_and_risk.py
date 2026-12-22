@@ -3,9 +3,6 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from sqlalchemy import create_engine
-from sqlalchemy.orm import Session
-
 from app.core.audit import write_audit
 from app.core.audit_archive import (
     classify_audit_risk,
@@ -17,6 +14,8 @@ from app.core.audit_archive import (
     save_retention_policy,
 )
 from app.db.models import AppSetting, AuditLog, Base, Robot, User
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 
 
 def _make_db() -> Session:
@@ -137,9 +136,9 @@ def test_compress_preview_policy_and_expiry(tmp_path: Path) -> None:
 
 def test_password_policy_allows_8_chars_and_rejects_7_chars() -> None:
     import pytest
-    from pydantic import ValidationError
     from app.modules.admin.router import PasswordResetInput, UserInput, _validate_password
     from app.modules.auth.router import ChangePasswordRequest
+    from pydantic import ValidationError
 
     assert _validate_password("Abc12345") == "Abc12345"
     assert UserInput(username="op_test8", display_name="测试员", password="Abc12345").password == "Abc12345"

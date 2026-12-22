@@ -18,7 +18,7 @@ from app.core.dependencies import (
 from app.core.errors import PlatformError
 from app.core.events import append_event, get_redis
 from app.core.idempotency import lookup, store
-from app.core.scope import alarm_visible, scoped_robot_ids, task_scope_clause, task_visible
+from app.core.scope import alarm_visible, task_scope_clause, task_visible
 from app.core.serialization import serialize_model
 from app.core.vehicle_mode import assert_legacy_task_allowed
 from app.db.models import (

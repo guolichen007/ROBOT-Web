@@ -9,7 +9,6 @@ from sqlalchemy import select
 
 from app.core.audit import write_audit
 from app.core.config import get_settings
-from app.core.errors import PlatformError
 from app.core.events import EVENT_STREAM, decode_stream_event, get_redis
 from app.core.metrics import ws_connection_total, ws_resync_total
 from app.core.scope import allowed_site_ids
