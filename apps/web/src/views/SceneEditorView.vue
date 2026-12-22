@@ -1,5 +1,36 @@
 <template>
   <section class="scene-editor" data-testid="scene-editor">
+    <div class="se-mode-switcher" data-testid="se-workspace-mode-bar">
+      <div class="se-mode-intro">
+        <strong>场景与巡逻路线编辑器</strong>
+        <span>可视化点选车位/通道生成车端巡检路线并下发操作员权限；底图替换与多边形微调可切至高级模式。</span>
+      </div>
+      <div class="se-mode-tabs" role="group" aria-label="编辑器工作模式">
+        <button
+          type="button"
+          class="se-mode-tab"
+          :class="{ active: editorWorkspaceMode === 'patrol' }"
+          data-testid="se-mode-patrol"
+          @click="editorWorkspaceMode = 'patrol'"
+        >
+          巡逻路线可视化编辑（实车直通）
+        </button>
+        <button
+          type="button"
+          class="se-mode-tab"
+          :class="{ active: editorWorkspaceMode === 'advanced' }"
+          data-testid="se-mode-advanced"
+          @click="editorWorkspaceMode = 'advanced'"
+        >
+          底图与场景版本管理（YAML / PGM）
+        </button>
+        <RouterLink to="/parking" class="se-mode-link">地图与点位总览 →</RouterLink>
+      </div>
+    </div>
+
+    <PatrolRouteStudio v-if="editorWorkspaceMode === 'patrol'" />
+
+    <template v-else>
     <header class="se-bar">
       <div class="se-title">
         <h1>地图场景编辑器</h1>
@@ -1826,6 +1857,7 @@
         </div>
       </template>
     </section>
+    </template>
   </section>
   <!-- B2 导入 dry-run 预览 -->
   <div
@@ -1922,6 +1954,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, triggerRef, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import EditorRemoteTeachDrawer from '@/components/editor/EditorRemoteTeachDrawer.vue'
+import PatrolRouteStudio from '@/components/editor/PatrolRouteStudio.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useMonitorStore } from '@/stores/monitor'
 import { api } from '@/lib/api'
@@ -2000,6 +2033,9 @@ import {
 
 const route = useRoute()
 const router = useRouter()
+const editorWorkspaceMode = ref<'patrol' | 'advanced'>(
+  route.query.scene || route.query.mode || route.query.tab === 'advanced' ? 'advanced' : 'patrol',
+)
 const sceneId = ref<string | null>(null)
 const serverRevision = ref(0)
 const saving = ref(false)
@@ -5318,5 +5354,65 @@ input:focus-visible {
 .se-diff-list li[data-kind='MODIFIED'] {
   border-left-color: #c98a00;
   background: #fff9ec;
+}
+.se-mode-switcher {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-bottom: 8px;
+  background: #ffffff;
+  border: 1px solid #dbe4f0;
+  border-radius: 10px;
+}
+.se-mode-intro {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.se-mode-intro strong {
+  font-size: 15px;
+  color: #0f172a;
+}
+.se-mode-intro span {
+  font-size: 12px;
+  color: #64748b;
+}
+.se-mode-tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.se-mode-tab {
+  height: 31px;
+  padding: 0 12px;
+  border-radius: 7px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.se-mode-tab.active {
+  border-color: #2563eb;
+  background: #2563eb;
+  color: #ffffff;
+}
+.se-mode-link {
+  height: 31px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #1d4ed8;
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
 }
 </style>

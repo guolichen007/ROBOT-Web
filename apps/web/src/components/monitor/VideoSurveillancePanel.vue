@@ -6,6 +6,7 @@ import { trackUiClick } from '@/lib/ui-audit'
 import type { StreamInfo } from '@/types'
 
 type SecondaryCameraType = 'depth_lidar' | 'roof_thermal'
+type DepthLidarView = 'front' | 'rear'
 
 const props = defineProps<{
   streams: StreamInfo[]
@@ -22,6 +23,7 @@ const emit = defineEmits<{
 }>()
 
 const userSelectedSecondary = ref<SecondaryCameraType | null>(null)
+const depthLidarView = ref<DepthLidarView>('front')
 
 const byType = computed(() => Object.fromEntries(props.streams.map((item) => [item.camera_type, item])))
 const floating = computed(() => new Set(props.floatingTypes ?? []))
@@ -35,7 +37,11 @@ const activeSecondaryType = computed<SecondaryCameraType>(() => {
 })
 
 const secondaryLabel = computed(() =>
-  activeSecondaryType.value === 'depth_lidar' ? '雷达深度图' : '红外热成像',
+  activeSecondaryType.value === 'depth_lidar'
+    ? depthLidarView.value === 'rear'
+      ? '后雷达深度图'
+      : '前雷达深度图'
+    : '红外热成像',
 )
 
 const rgbStream = computed(() => byType.value.roof_rgb)
@@ -44,15 +50,22 @@ const secondaryStream = computed(() => byType.value[activeSecondaryType.value])
 const secondaryConnectedStreamId = ref<string | null>(null)
 let secondaryKeepaliveTimer = 0
 
-function requestSecondaryDemand(streamId: string | undefined, enabled: boolean, keepalive = false): void {
+function requestSecondaryDemand(
+  streamId: string | undefined,
+  enabled: boolean,
+  keepalive = false,
+  viewOverride?: DepthLidarView,
+): void {
   if (!streamId) return
-  void api
-    .post(`/media/streams/${encodeURIComponent(streamId)}/demand`, {
-      enabled,
-      ttl_s: 300,
-      keepalive,
-    })
-    .catch(() => undefined)
+  const body: Record<string, unknown> = {
+    enabled,
+    ttl_s: 300,
+    keepalive,
+  }
+  if (activeSecondaryType.value === 'depth_lidar' || viewOverride) {
+    body.view = viewOverride ?? depthLidarView.value
+  }
+  void api.post(`/media/streams/${encodeURIComponent(streamId)}/demand`, body).catch(() => undefined)
 }
 
 function stopSecondaryDemand(): void {
@@ -87,6 +100,26 @@ function selectSecondary(mode: SecondaryCameraType): void {
     target: mode === 'depth_lidar' ? '雷达深度图' : '红外热成像',
     detail: { mode },
   })
+}
+
+function selectDepthView(view: DepthLidarView): void {
+  const modeChanged = activeSecondaryType.value !== 'depth_lidar'
+  const viewChanged = depthLidarView.value !== view
+  depthLidarView.value = view
+  if (modeChanged) {
+    selectSecondary('depth_lidar')
+    return
+  }
+  if (viewChanged && secondaryConnectedStreamId.value) {
+    requestSecondaryDemand(secondaryConnectedStreamId.value, true, false, view)
+  }
+  if (viewChanged) {
+    trackUiClick('SWITCH_DEPTH_LIDAR_VIEW', {
+      target: `admin:${view}`,
+      label: `切换雷达深度视角（${view === 'rear' ? '后雷达' : '前雷达'}）`,
+      detail: { view },
+    })
+  }
 }
 
 onUnmounted(() => {
@@ -128,24 +161,32 @@ onUnmounted(() => {
         <div class="hmi-camera-top">
           <div class="hmi-camera-head">
             <h3>{{ secondaryLabel }}</h3>
-            <div class="camera-mode-switch" role="tablist" aria-label="深度与红外窗口切换">
+            <div class="camera-mode-switch" role="group" aria-label="深度与红外窗口切换">
               <button
                 type="button"
-                role="tab"
                 class="camera-switch-btn"
-                :class="{ active: activeSecondaryType === 'depth_lidar' }"
-                :aria-selected="activeSecondaryType === 'depth_lidar'"
+                :class="{ active: activeSecondaryType === 'depth_lidar' && depthLidarView === 'front' }"
+                :aria-pressed="activeSecondaryType === 'depth_lidar' && depthLidarView === 'front'"
                 data-testid="video-switch-depth"
-                @click="selectSecondary('depth_lidar')"
+                @click="selectDepthView('front')"
               >
-                雷达深度
+                深度:前
               </button>
               <button
                 type="button"
-                role="tab"
+                class="camera-switch-btn"
+                :class="{ active: activeSecondaryType === 'depth_lidar' && depthLidarView === 'rear' }"
+                :aria-pressed="activeSecondaryType === 'depth_lidar' && depthLidarView === 'rear'"
+                data-testid="video-switch-depth-rear"
+                @click="selectDepthView('rear')"
+              >
+                深度:后
+              </button>
+              <button
+                type="button"
                 class="camera-switch-btn"
                 :class="{ active: activeSecondaryType === 'roof_thermal' }"
-                :aria-selected="activeSecondaryType === 'roof_thermal'"
+                :aria-pressed="activeSecondaryType === 'roof_thermal'"
                 data-testid="video-switch-thermal"
                 @click="selectSecondary('roof_thermal')"
               >

@@ -1462,6 +1462,94 @@ const onlineRobotCount = computed(
   () => monitor.snapshot.robots.filter((r) => r.online_state === 'ONLINE').length,
 )
 
+// 管理员控制台与操作员工作台同步的实车状态、单键启停、停止任务与主动底盘模式切换
+const adminRs = computed<Record<string, unknown>>(
+  () => ((robot.value?.robot_status as Record<string, unknown> | null | undefined) ?? {}),
+)
+const adminSupportsR002Control = computed(() =>
+  Boolean(robot.value?.supported_commands?.includes('start_vehicle')),
+)
+const adminVehicleStarting = computed(
+  () => adminRs.value.vehicle_starting === true || busyCommand.value === 'start_vehicle',
+)
+const adminVehicleShuttingDown = computed(() => busyCommand.value === 'shutdown_vehicle')
+const adminVehicleStarted = computed(() => {
+  if (adminVehicleStarting.value) return false
+  if (typeof adminRs.value.vehicle_started === 'boolean') return adminRs.value.vehicle_started
+  return adminRs.value.chassis_alive === true && adminRs.value.nav_alive === true
+})
+const adminCurrentTaskLabel = computed(() => {
+  const lbl = typeof adminRs.value.current_task_label === 'string' ? adminRs.value.current_task_label.trim() : ''
+  if (lbl) return lbl
+  if (robot.value?.online_state !== 'ONLINE') return '离线'
+  if (adminVehicleStarting.value) return '正在启动底盘与导航…'
+  return adminVehicleStarted.value ? '待命就绪' : '车辆未启动'
+})
+const adminChassisModeNum = computed<number | null>(() => {
+  const raw = adminRs.value.chassis_control_mode
+  return typeof raw === 'number' && Number.isFinite(raw) ? raw : null
+})
+const adminChassisModeLabel = computed(() => {
+  const m = adminChassisModeNum.value
+  if (m === 3) return 'ROS自动'
+  if (m === 0) return '手动模式'
+  return adminVehicleStarted.value ? '待同步' : '未启动'
+})
+const adminWheelFaultCount = computed(() => {
+  const faults = adminRs.value.wheel_faults
+  return Array.isArray(faults) ? faults.filter((c) => Number(c) !== 0).length : 0
+})
+const adminPatrolRouteLabel = computed(() => {
+  const taskRoute = (activeTask.value as Record<string, any> | undefined)?.route_name
+  if (typeof taskRoute === 'string' && taskRoute.trim()) return taskRoute.trim()
+  const rno = Number(adminRs.value.patrol_route_no)
+  if (Number.isFinite(rno) && rno >= 1) return `实车路线 ${rno}`
+  return adminSupportsR002Control.value ? '按车端当前选定路线' : '右侧全覆盖 S 型'
+})
+const adminPatrolWaypointProgress = computed(() => {
+  const nextIdx = Number(adminRs.value.patrol_next_index)
+  const total = Number(adminRs.value.patrol_count)
+  if (Number.isFinite(nextIdx) && Number.isFinite(total) && total > 0) {
+    return `${Math.min(total, Math.max(0, nextIdx))} / ${total}`
+  }
+  return ''
+})
+
+async function onAdminMergedVehiclePower(): Promise<void> {
+  if (!robot.value || adminVehicleStarting.value || adminVehicleShuttingDown.value) return
+  if (!adminVehicleStarted.value) {
+    await dispatchOperatorAction('start_vehicle', '启动车辆')
+    return
+  }
+  const outcome = await confirmDangerousAction({
+    action: 'ADMIN_SHUTDOWN_VEHICLE',
+    title: '确认关闭车辆系统',
+    riskLevel: 'DANGEROUS',
+    label: '关闭车辆',
+    targetName: robot.value.vehicle_id,
+    robotId: robot.value.vehicle_id,
+    category: 'DEVICE',
+    consequences: [
+      '将停止当前巡逻或导航任务并下发零速指令。',
+      '将关闭车端底盘与导航进程，关闭后需重新启动才可执行运动控制。',
+    ],
+    confirmText: '确认关闭车辆',
+  })
+  if (!outcome.confirmed) return
+  await dispatchOperatorAction('shutdown_vehicle', '关闭车辆')
+}
+
+async function onAdminSwitchChassisMode(targetMode: 'ROS_AUTO' | 'MANUAL'): Promise<void> {
+  if (!robot.value || !adminVehicleStarted.value) return
+  const modeVal = targetMode === 'ROS_AUTO' ? 3 : 0
+  if (adminChassisModeNum.value === modeVal) return
+  await dispatchOperatorAction(
+    'chassis_mode',
+    targetMode === 'ROS_AUTO' ? '切换底盘为 ROS自动' : '切换底盘为 手动模式',
+    { mode: modeVal },
+  )
+}
+
 async function onAdminToggleCloudLink(): Promise<void> {
   if (!canManageCloudLink.value || monitor.cloudLinkBusy) return
   const nextEnabled = !cloudLinkEnabled.value
@@ -1576,10 +1664,77 @@ onUnmounted(() => {
                   : '已冻结'
             }}</b>
           </span>
+          <template v-if="adminSupportsR002Control">
+            <span class="admin-strip-meta" data-testid="admin-current-task-pill">
+              运行状态：<b>{{ adminCurrentTaskLabel }}</b>
+            </span>
+            <span class="admin-strip-meta" data-testid="admin-chassis-wheel-pill">
+              底盘：<b>{{ adminChassisModeLabel }}</b> · 舵轮：<b :class="{ warn: adminWheelFaultCount > 0 }">{{
+                adminWheelFaultCount > 0 ? `${adminWheelFaultCount}路故障` : adminVehicleStarted ? '4轮正常' : '--'
+              }}</b>
+            </span>
+          </template>
         </div>
         <div class="admin-strip-actions">
+          <template v-if="adminSupportsR002Control">
+            <button
+              type="button"
+              class="admin-veh-btn"
+              :class="adminVehicleStarted ? 'is-shutdown' : 'is-start'"
+              :disabled="
+                !cloudLinkEnabled ||
+                opsReadiness?.control_frozen !== false ||
+                robot?.online_state !== 'ONLINE' ||
+                adminVehicleStarting ||
+                adminVehicleShuttingDown
+              "
+              data-testid="admin-merged-power-btn"
+              @click="onAdminMergedVehiclePower"
+            >
+              {{
+                adminVehicleStarting
+                  ? '启动中…'
+                  : adminVehicleShuttingDown
+                    ? '关闭中…'
+                    : adminVehicleStarted
+                      ? '关闭车辆'
+                      : '启动车辆'
+              }}
+            </button>
+            <button
+              type="button"
+              class="admin-veh-btn is-stop-task"
+              :disabled="!stopReady || Boolean(busyCommand)"
+              data-testid="admin-stop-task-btn"
+              title="立即取消当前巡逻/导航任务并下发零速锁死，清除残余速度"
+              @click="stop"
+            >
+              停止任务
+            </button>
+            <div class="admin-mode-seg" role="group" aria-label="底盘控制模式切换" data-testid="admin-chassis-mode-switch">
+              <button
+                type="button"
+                :class="{ active: adminChassisModeNum === 3 }"
+                :disabled="!adminVehicleStarted || Boolean(busyCommand)"
+                @click="onAdminSwitchChassisMode('ROS_AUTO')"
+              >
+                ROS自动
+              </button>
+              <button
+                type="button"
+                :class="{ active: adminChassisModeNum === 0 }"
+                :disabled="!adminVehicleStarted || Boolean(busyCommand)"
+                @click="onAdminSwitchChassisMode('MANUAL')"
+              >
+                手动
+              </button>
+            </div>
+          </template>
+          <RouterLink v-if="auth.can('map.read')" to="/parking" class="admin-quick-link">
+            地图与点位
+          </RouterLink>
           <RouterLink v-if="auth.can('map.edit')" to="/maps/editor" class="admin-quick-link">
-            场景编辑
+            巡逻路线编辑
           </RouterLink>
           <RouterLink v-if="auth.can('robot.read')" to="/robots" class="admin-quick-link">
             车队设备
@@ -2117,7 +2272,10 @@ onUnmounted(() => {
                   }}</span>
                 </div>
                 <div class="yd-patrol-meta">
-                  <div><span>巡检路线</span><b>右侧全覆盖 S 型</b></div>
+                  <div><span>巡检路线</span><b>{{ adminPatrolRouteLabel }}</b></div>
+                  <div v-if="adminPatrolWaypointProgress">
+                    <span>航点进度</span><b>{{ adminPatrolWaypointProgress }}</b>
+                  </div>
                   <div v-if="liveCheckpoint">
                     <span>当前巡检</span><b>{{ liveCheckpoint.current_slot_code || '--' }}</b>
                   </div>
@@ -2373,6 +2531,73 @@ onUnmounted(() => {
   border-color: #146cff;
   background: #eff6ff;
   color: #146cff;
+}
+.admin-veh-btn {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.14s ease;
+}
+.admin-veh-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.admin-veh-btn.is-start {
+  border: 1px solid #059669;
+  background: #ecfdf5;
+  color: #047857;
+}
+.admin-veh-btn.is-start:hover:not(:disabled) {
+  background: #059669;
+  color: #ffffff;
+}
+.admin-veh-btn.is-shutdown {
+  border: 1px solid #d97706;
+  background: #fffbeb;
+  color: #b45309;
+}
+.admin-veh-btn.is-shutdown:hover:not(:disabled) {
+  background: #d97706;
+  color: #ffffff;
+}
+.admin-veh-btn.is-stop-task {
+  border: 1px solid #dc2626;
+  background: #fff1f2;
+  color: #be123c;
+}
+.admin-veh-btn.is-stop-task:hover:not(:disabled) {
+  background: #e11d48;
+  color: #ffffff;
+}
+.admin-mode-seg {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #f8fafc;
+}
+.admin-mode-seg button {
+  height: 26px;
+  padding: 0 8px;
+  border: none;
+  background: transparent;
+  color: #475569;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.admin-mode-seg button.active {
+  background: #1d4ed8;
+  color: #ffffff;
+}
+.admin-mode-seg button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 .admin-cloud-toggle-btn {
   height: 30px;

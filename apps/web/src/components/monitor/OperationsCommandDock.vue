@@ -65,10 +65,31 @@ const emit = defineEmits<{
 const slots = useSlots()
 const hold = useHoldToConfirm(() => {
   if (props.estopActive) emit('resetEstop')
-  else emit('estop')
 })
+
+function onEstopButtonClick(): void {
+  if (holdDisabled.value) return
+  // ISO 13850：触发急停零延迟、一键直发；解除急停才要求按住 0.8s 确认复位
+  if (!props.estopActive) {
+    emit('estop')
+  }
+}
+
+function onEstopPointerDown(): void {
+  if (holdDisabled.value) return
+  if (props.estopActive) {
+    hold.start()
+  }
+}
+
 function keyDown(event: KeyboardEvent): void {
-  if (!event.repeat && ['Enter', ' '].includes(event.key)) hold.start()
+  if (event.repeat || !['Enter', ' '].includes(event.key) || holdDisabled.value) return
+  if (!props.estopActive) {
+    event.preventDefault()
+    emit('estop')
+  } else {
+    hold.start()
+  }
 }
 
 const motionLocked = computed(() => props.estopActive || props.vehicleState === 'ERROR_STOP_UNCONFIRMED')
@@ -218,27 +239,28 @@ const homeDisabled = computed(
           :disabled="holdDisabled"
           :title="
             estopActive
-              ? '解除软件急停锁存，不替代物理急停按钮的人工复位'
-              : '按住 0.8 秒确认；不替代车辆物理急停'
+              ? '按住 0.8 秒解除软件急停锁存（不替代物理急停复位）'
+              : '一键立即触发软件急停并锁零（无需二次确认）'
           "
-          @pointerdown="hold.start"
+          @click="onEstopButtonClick"
+          @pointerdown="onEstopPointerDown"
           @pointerup="hold.cancel"
           @pointercancel="hold.cancel"
           @pointerleave="hold.cancel"
           @keydown="keyDown"
           @keyup="hold.cancel"
         >
-          <span :style="{ width: `${hold.progress.value}%` }"></span>
+          <span :style="{ width: `${estopActive ? hold.progress.value : 0}%` }"></span>
           <strong>{{
             busy === 'reset-estop'
               ? '正在解除…'
               : busy === 'estop'
                 ? '正在急停…'
                 : estopActive
-                  ? '解除急停'
-                  : '软件急停'
+                  ? '⚠ 解除急停'
+                  : '■ 紧急停止'
           }}</strong>
-          <small>{{ estopActive ? '按住 0.8 秒复位' : '按住 0.8 秒确认' }}</small>
+          <small>{{ estopActive ? '按住 0.8 秒复位' : '一键立即锁零' }}</small>
         </button>
         <slot name="safety-extra" />
       </div>

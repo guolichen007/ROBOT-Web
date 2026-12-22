@@ -33,6 +33,11 @@ const dispatchBusyId = ref('')
 const robots = computed(() => monitor.snapshot.robots)
 const exportAllowed = computed(() => canExport(auth.user?.permissions, 'tasks'))
 const canDispatchTask = computed(() => auth.can('robot.control.task'))
+const liveVehicleRouteNo = computed<number | null>(() => {
+  const rs = (monitor.robot?.robot_status as Record<string, unknown> | null | undefined) ?? {}
+  const rno = Number(rs.patrol_route_no)
+  return Number.isFinite(rno) && rno >= 1 ? rno : null
+})
 
 async function loadPatrolCatalog(): Promise<void> {
   try {
@@ -123,14 +128,25 @@ onMounted(async () => {
         <strong>可用巡检路径与计划（R002 车端同步）</strong>
         <span class="task-dispatch-hint">共 {{ patrolRoutes.length }} 条已授权路径 · {{ patrolSchedules.length }} 条关联计划</span>
       </div>
-      <RouterLink to="/patrol" class="secondary-button compact">管理路径与计划</RouterLink>
+      <div class="task-dispatch-actions">
+        <RouterLink v-if="auth.can('map.edit')" to="/maps/editor" class="primary-button compact">
+          可视化编辑巡逻线
+        </RouterLink>
+        <RouterLink to="/patrol" class="secondary-button compact">管理路径与计划</RouterLink>
+      </div>
     </div>
     <div class="task-dispatch-cards">
-      <div v-for="route in patrolRoutes" :key="route.id" class="task-route-item">
+      <div
+        v-for="route in patrolRoutes"
+        :key="route.id"
+        class="task-route-item"
+        :class="{ 'is-active-route': liveVehicleRouteNo === route.route_no }"
+      >
         <div class="task-route-info">
           <div class="task-route-title">
             <span class="task-route-no">路线 {{ route.route_no }}</span>
             <strong>{{ route.name }}</strong>
+            <span v-if="liveVehicleRouteNo === route.route_no" class="task-route-live">车端当前路线</span>
           </div>
           <small>
             {{ route.robot_vehicle_id }} · {{ route.waypoint_count }} 航点 · 约 {{ route.total_length_m }} m
@@ -419,6 +435,24 @@ onMounted(async () => {
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 10px;
+}
+.task-dispatch-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.task-route-item.is-active-route {
+  border-color: #3b82f6;
+  background: #eff6ff;
+}
+.task-route-live {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #047857;
+  background: #d1fae5;
+  border: 1px solid #6ee7b7;
 }
 .task-dispatch-hint {
   margin-left: 10px;

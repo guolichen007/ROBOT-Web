@@ -455,6 +455,7 @@ def vehicle_action_command(
                 cmd_params.get("sync_waypoints")
                 or int(resolved_route.get("route_no") or 1) >= 3
                 or not resolved_route.get("preset")
+                or int(resolved_route.get("revision") or 1) > 1
             )
             cmd_params["waypoints"] = wps
         linked_task_row = create_patrol_route_task(

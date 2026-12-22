@@ -18,13 +18,20 @@ import {
   type VehiclePatrolSchedule,
 } from '@/lib/patrol-routes'
 import { useAuthStore } from '@/stores/auth'
+import { useMonitorStore } from '@/stores/monitor'
 
 const emit = defineEmits<{
   dispatched: [payload: { task_code?: string; route_name: string }]
 }>()
 
 const auth = useAuthStore()
+const monitor = useMonitorStore()
 const canDispatch = computed(() => auth.can('robot.control.task'))
+const liveVehicleRouteNo = computed<number | null>(() => {
+  const rs = (monitor.robot?.robot_status as Record<string, unknown> | null | undefined) ?? {}
+  const rno = Number(rs.patrol_route_no)
+  return Number.isFinite(rno) && rno >= 1 ? rno : null
+})
 
 const loading = ref(false)
 const loadError = ref('')
@@ -430,6 +437,14 @@ onMounted(() => {
         <button class="secondary-button compact" type="button" :disabled="loading" @click="refreshAll">
           刷新
         </button>
+        <RouterLink
+          v-if="auth.can('map.edit')"
+          to="/maps/editor"
+          class="secondary-button compact"
+          data-testid="vpr-open-visual-studio"
+        >
+          地图可视化编辑路线 →
+        </RouterLink>
         <button
           v-if="canManage"
           class="primary-button compact"
@@ -437,7 +452,7 @@ onMounted(() => {
           data-testid="vpr-create-route-btn"
           @click="openCreateRoute"
         >
-          新增巡检路径
+          表单新增路径
         </button>
       </div>
     </div>
@@ -460,6 +475,9 @@ onMounted(() => {
             <h3>{{ route.name }}</h3>
           </div>
           <div class="vpr-route-badges">
+            <span v-if="liveVehicleRouteNo === route.route_no" class="vpr-tag ok" data-testid="vpr-live-active-badge">
+              车端当前路线
+            </span>
             <span v-if="route.preset" class="vpr-tag preset">车端预置</span>
             <span class="vpr-tag" :class="route.enabled ? 'ok' : 'muted'">
               {{ route.enabled ? '已启用' : '已停用' }}
@@ -525,6 +543,14 @@ onMounted(() => {
           >
             立即按此路线巡检
           </button>
+          <RouterLink
+            v-if="auth.can('map.edit')"
+            :to="{ path: '/maps/editor', query: { route_id: route.id } }"
+            class="secondary-button compact"
+            :data-testid="`vpr-visual-edit-${route.route_no}`"
+          >
+            地图可视化调整
+          </RouterLink>
           <button
             v-if="canManage"
             type="button"
@@ -532,7 +558,7 @@ onMounted(() => {
             :data-testid="`vpr-edit-route-${route.route_no}`"
             @click="openEditRoute(route)"
           >
-            调整路径
+            坐标表微调
           </button>
           <button
             v-if="canManage"

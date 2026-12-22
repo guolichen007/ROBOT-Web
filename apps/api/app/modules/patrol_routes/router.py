@@ -916,7 +916,12 @@ def dispatch_patrol_route(
         "route_id": route["id"],
         "route_no": int(route.get("route_no") or 1),
         "route_name": route.get("name"),
-        "sync_waypoints": bool(payload.sync_waypoints or int(route.get("route_no") or 1) >= 3 or not route.get("preset")),
+        "sync_waypoints": bool(
+            payload.sync_waypoints
+            or int(route.get("route_no") or 1) >= 3
+            or not route.get("preset")
+            or int(route.get("revision") or 1) > 1
+        ),
         "waypoints": wps,
     }
     command = create_durable_command(
