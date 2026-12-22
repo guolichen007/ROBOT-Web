@@ -1,0 +1,33 @@
+# Firebot pre-commit quality gates
+# 安装方式：pip install pre-commit && pre-commit install
+# 也可直接执行：bash scripts/pre-commit-check.sh
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: check-merge-conflict
+      - id: check-yaml
+        exclude: ^apps/web/src/assets/
+      - id: check-json
+      - id: check-added-large-files
+        args: ["--maxkb=2048"]
+      - id: end-of-file-fixer
+        exclude: \.(png|jpg|jpeg|webp|pgm|pcd|docx|pdf|zip|lock)$
+      - id: trailing-whitespace
+        exclude: \.(md|png|jpg|jpeg|webp|pgm|pcd|docx|pdf|zip|lock)$
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.11.2
+    hooks:
+      - id: ruff
+        args: ["--fix", "--ignore=E501"]
+        files: ^(apps/api|services)/.*\.py$
+
+  - repo: local
+    hooks:
+      - id: firebot-web-typecheck
+        name: Firebot Web TypeScript check (vue-tsc)
+        entry: bash -c 'cd apps/web && npx vue-tsc -b --pretty false'
+        language: system
+        files: ^apps/web/src/.*\.(ts|vue)$
+        pass_filenames: false
