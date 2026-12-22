@@ -18,7 +18,7 @@ from app.core.events import append_event
 from app.core.idempotency import lookup, store
 from app.core.scope import robot_visible, scoped_robot_ids
 from app.core.serialization import serialize_model
-from app.db.models import AppSetting, Robot, Task, TaskEvent, User
+from app.db.models import AppSetting, MapVersion, Robot, Task, TaskEvent, User
 from app.modules.admin.authz_service import is_user_visible_to_admin
 from app.modules.commands.service import (
     assert_robot_can_execute,
@@ -287,6 +287,111 @@ def _route_authorized_for_user(auth: AuthContext, route: dict[str, Any]) -> bool
     if not route.get("enabled", True):
         return False
     return auth.user.id in (route.get("assigned_user_ids") or [])
+
+
+def _resolve_semantic_revision(db: Session, robot: Robot) -> int:
+    if robot.current_map_id and robot.current_map_version:
+        mv = db.scalar(
+            select(MapVersion).where(
+                MapVersion.map_id == robot.current_map_id,
+                MapVersion.version == robot.current_map_version,
+            )
+        )
+        if mv is not None and mv.semantic_revision is not None:
+            return int(mv.semantic_revision)
+    return 1
+
+
+def cancel_open_route_patrol_tasks(
+    db: Session, robot_id: str, *, phase: str = "STOPPED_BY_OPERATOR"
+) -> int:
+    """将同一车辆上由云端巡检路径入口创建的未结束 PATROL 任务收口，避免遗留 QUEUED 阻塞后续操作。"""
+    open_tasks = db.scalars(
+        select(Task).where(
+            Task.robot_id == robot_id,
+            Task.type == "PATROL",
+            Task.status.in_(("CREATED", "QUEUED", "ACCEPTED", "EXECUTING")),
+        )
+    ).all()
+    now = datetime.now(UTC)
+    cancelled = 0
+    for t in open_tasks:
+        params = t.parameters_json or {}
+        if not (params.get("route_id") or params.get("source") in {"OPERATOR_WORKSTATION", "TASKS_DISPATCH_VIEW", "CLOUD_WEB"}):
+            continue
+        t.status = "CANCELLED"
+        t.phase = phase[:64]
+        t.completed_at = now
+        db.add(
+            TaskEvent(
+                task_id=t.id,
+                status="CANCELLED",
+                phase=phase[:64],
+                progress=float(t.progress or 0),
+            )
+        )
+        cancelled += 1
+    if cancelled:
+        db.flush()
+    return cancelled
+
+
+def create_patrol_route_task(
+    db: Session,
+    *,
+    robot: Robot,
+    actor_id: str,
+    source: str,
+    route_id: str | None,
+    route_code: str | None,
+    route_no: int | None,
+    route_name: str,
+    waypoints: list[dict[str, Any]] | None,
+    total_length_m: float | None = None,
+    schedule_id: str | None = None,
+) -> Task:
+    """统一创建巡检路径任务并补齐所有 NOT NULL 快照字段（含 semantic_revision_snapshot）。"""
+    cancel_open_route_patrol_tasks(db, robot.id, phase="SUPERSEDED_BY_NEW_PATROL")
+    wps = waypoints if isinstance(waypoints, list) else None
+    event_phase = f"已下发 {route_name}"[:64]
+    task_row = Task(
+        task_code=task_code("P"),
+        robot_id=robot.id,
+        type="PATROL",
+        status="QUEUED",
+        phase="COMMAND_QUEUED",
+        progress=0,
+        target_pose_snapshot_json={},
+        map_id_snapshot=robot.current_map_id or "UNASSIGNED",
+        map_version_snapshot=robot.current_map_version or "OUTDOOR_2D",
+        semantic_revision_snapshot=_resolve_semantic_revision(db, robot),
+        trajectory_snapshot_json=wps,
+        parameters_json={
+            "source": source,
+            "route_id": route_id,
+            "route_code": route_code,
+            "route_no": route_no,
+            "route_name": route_name,
+            "waypoint_count": len(wps) if wps is not None else None,
+            "total_length_m": total_length_m,
+            "schedule_id": schedule_id,
+        },
+        created_by=actor_id,
+        site_id_snapshot=robot.site_id,
+        mapping_session_id_snapshot=robot.current_mapping_session_id,
+        attribution_state="FROZEN",
+    )
+    db.add(task_row)
+    db.flush()
+    db.add(
+        TaskEvent(
+            task_id=task_row.id,
+            status="QUEUED",
+            phase=event_phase,
+            progress=0,
+        )
+    )
+    return task_row
 
 
 def resolve_authorized_route(
@@ -793,40 +898,18 @@ def dispatch_patrol_route(
     assert_robot_can_execute(db, robot, "patrol_start")
 
     wps = route.get("waypoints") or []
-    task_row = Task(
-        task_code=task_code("P"),
-        robot_id=robot.id,
-        type="PATROL",
-        status="CREATED",
-        phase="PATROL_ROUTE_SELECTED",
-        progress=0,
-        map_id_snapshot=robot.current_map_id,
-        map_version_snapshot=robot.current_map_version or "OUTDOOR_2D",
-        trajectory_snapshot_json=wps,
-        parameters_json={
-            "source": payload.source,
-            "route_id": route["id"],
-            "route_code": route.get("code"),
-            "route_no": route.get("route_no"),
-            "route_name": route.get("name"),
-            "waypoint_count": len(wps),
-            "total_length_m": route.get("total_length_m"),
-            "schedule_id": payload.schedule_id,
-        },
-        created_by=auth.user.id,
-        site_id_snapshot=robot.site_id,
-        mapping_session_id_snapshot=robot.current_mapping_session_id,
-        attribution_state="FROZEN",
-    )
-    db.add(task_row)
-    db.flush()
-    db.add(
-        TaskEvent(
-            task_id=task_row.id,
-            status="QUEUED",
-            phase=f"已下发 {route.get('name')}",
-            progress=0,
-        )
+    task_row = create_patrol_route_task(
+        db,
+        robot=robot,
+        actor_id=auth.user.id,
+        source=payload.source,
+        route_id=route["id"],
+        route_code=route.get("code"),
+        route_no=route.get("route_no"),
+        route_name=str(route.get("name") or f"巡检路线 {route.get('route_no') or 1}"),
+        waypoints=wps,
+        total_length_m=route.get("total_length_m"),
+        schedule_id=payload.schedule_id,
     )
 
     cmd_params: dict[str, Any] = {
@@ -846,8 +929,6 @@ def dispatch_patrol_route(
         ttl_ms=30_000,
         priority=60,
     )
-    task_row.status = "QUEUED"
-    task_row.phase = "COMMAND_QUEUED"
 
     # 同步更新关联计划的最近触发时间与任务编号
     now_iso = datetime.now(UTC).isoformat()

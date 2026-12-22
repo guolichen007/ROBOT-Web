@@ -21,16 +21,19 @@ from app.core.idempotency import lookup, store
 from app.core.scope import scoped_robot_ids
 from app.core.serialization import serialize_model
 from app.core.vehicle_mode import assert_legacy_task_allowed
-from app.db.models import Command, Robot, RobotMotionProfile, Task, TaskEvent
+from app.db.models import Command, Robot, RobotMotionProfile, Task
 from app.modules.commands.service import (
     assert_robot_can_execute,
     build_command_payload,
     create_durable_command,
     create_safety_command,
     enqueue_safety_command,
-    task_code,
 )
-from app.modules.patrol_routes.router import resolve_authorized_route
+from app.modules.patrol_routes.router import (
+    cancel_open_route_patrol_tasks,
+    create_patrol_route_task,
+    resolve_authorized_route,
+)
 from app.modules.robots.router import active_lease, end_lease, find_robot
 
 router = APIRouter(prefix="/api/v1", tags=["commands"])
@@ -236,6 +239,12 @@ def safety_command(
         priority=priority,
     )
     should_enqueue = robot.online_state not in {"STALE", "OFFLINE"}
+    if cmd in {"stop_motion", "emergency_stop"}:
+        cancel_open_route_patrol_tasks(
+            db,
+            robot.id,
+            phase="ESTOP_CANCELLED" if cmd == "emergency_stop" else "STOPPED_BY_OPERATOR",
+        )
     if cmd == "emergency_stop":
         lease = active_lease(get_redis(), robot)
         if lease:
@@ -448,37 +457,17 @@ def vehicle_action_command(
                 or not resolved_route.get("preset")
             )
             cmd_params["waypoints"] = wps
-        linked_task_row = Task(
-            task_code=task_code("P"),
-            robot_id=robot.id,
-            type="PATROL",
-            status="QUEUED",
-            phase="COMMAND_QUEUED",
-            progress=0,
-            map_id_snapshot=robot.current_map_id,
-            map_version_snapshot=robot.current_map_version or "OUTDOOR_2D",
-            trajectory_snapshot_json=cmd_params.get("waypoints") if isinstance(cmd_params.get("waypoints"), list) else None,
-            parameters_json={
-                "source": "OPERATOR_WORKSTATION",
-                "route_id": cmd_params.get("route_id"),
-                "route_no": cmd_params.get("route_no"),
-                "route_name": cmd_params.get("route_name") or "默认巡检路线",
-                "waypoint_count": len(cmd_params.get("waypoints") or []) if isinstance(cmd_params.get("waypoints"), list) else None,
-            },
-            created_by=auth.user.id,
-            site_id_snapshot=robot.site_id,
-            mapping_session_id_snapshot=robot.current_mapping_session_id,
-            attribution_state="FROZEN",
-        )
-        db.add(linked_task_row)
-        db.flush()
-        db.add(
-            TaskEvent(
-                task_id=linked_task_row.id,
-                status="QUEUED",
-                phase=f"已下发 {cmd_params.get('route_name') or '巡检任务'}",
-                progress=0,
-            )
+        linked_task_row = create_patrol_route_task(
+            db,
+            robot=robot,
+            actor_id=auth.user.id,
+            source="OPERATOR_WORKSTATION",
+            route_id=cmd_params.get("route_id"),
+            route_code=resolved_route.get("code") if resolved_route else None,
+            route_no=cmd_params.get("route_no"),
+            route_name=str(cmd_params.get("route_name") or "默认巡检路线"),
+            waypoints=cmd_params.get("waypoints") if isinstance(cmd_params.get("waypoints"), list) else None,
+            total_length_m=resolved_route.get("total_length_m") if resolved_route else None,
         )
 
     command = create_durable_command(

@@ -1264,6 +1264,36 @@ def handle_ack(db, robot: Robot, msg: dict, received: datetime) -> None:
     else:
         command.lifecycle_status = "ACK_REJECTED"
         command.terminal_at = received
+    if command.task_id:
+        linked_task = db.get(Task, command.task_id)
+        if linked_task and linked_task.robot_id == robot.id and linked_task.status in {"CREATED", "QUEUED"}:
+            if msg["status"] == "accepted":
+                linked_task.status = "ACCEPTED"
+                linked_task.phase = "VEHICLE_ACCEPTED"
+                linked_task.accepted_at = received
+                db.add(
+                    TaskEvent(
+                        task_id=linked_task.id,
+                        status="ACCEPTED",
+                        phase=str(msg.get("reason") or "车端已接收")[:64],
+                        progress=float(linked_task.progress or 0),
+                    )
+                )
+            else:
+                linked_task.status = "FAILED"
+                linked_task.phase = "VEHICLE_REJECTED"
+                linked_task.failure_code = msg.get("reason_code")
+                linked_task.failure_message = msg.get("reason")
+                linked_task.completed_at = received
+                db.add(
+                    TaskEvent(
+                        task_id=linked_task.id,
+                        status="FAILED",
+                        phase=str(msg.get("reason") or "车端拒绝执行")[:64],
+                        progress=float(linked_task.progress or 0),
+                    )
+                )
+            queue_event(db, "task.updated", serialize_model(linked_task))
     if command.published_at:
         command_ack_latency.observe((received - command.published_at).total_seconds())
     queue_event(db, "command.updated", serialize_model(command))
