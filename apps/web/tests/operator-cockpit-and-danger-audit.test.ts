@@ -184,7 +184,19 @@ describe('DangerousActionModal & OperatorWorkstation', () => {
     expect((wrapper.find('[data-testid="op-left-tab-manual"]').element as HTMLButtonElement).disabled).toBe(true)
     expect((wrapper.find('[data-testid="op-left-tab-mechanisms"]').element as HTMLButtonElement).disabled).toBe(true)
 
-    // Start vehicle -> controls unlock & live running task state renders from robot_status
+    // Online but STARTING -> still locked (no button flashing mid-startup)
+    ;(wrapper.vm as unknown as { robotObj: Record<string, unknown> }).robotObj = {
+      ...startedRobot,
+      robot_status: { vehicle_started: false, vehicle_starting: true },
+    }
+    await nextTick()
+    expect(wrapper.find('[data-testid="op-vehicle-started-badge"]').text()).toContain('启动中')
+    expect(wrapper.find('[data-testid="op-start-vehicle"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="op-shutdown-vehicle"]').exists()).toBe(false)
+    expect((wrapper.find('[data-testid="op-left-tab-manual"]').element as HTMLButtonElement).disabled).toBe(true)
+    expect((wrapper.find('[data-testid="op-left-tab-mechanisms"]').element as HTMLButtonElement).disabled).toBe(true)
+
+    // Start vehicle completed -> controls unlock, merged power button becomes 关闭车辆, live task renders
     ;(wrapper.vm as unknown as { robotObj: Record<string, unknown> }).robotObj = {
       ...startedRobot,
       robot_status: {
@@ -196,11 +208,28 @@ describe('DangerousActionModal & OperatorWorkstation', () => {
     }
     await nextTick()
     expect(wrapper.find('[data-testid="op-vehicle-started-badge"]').text()).toContain('已启动')
+    expect(wrapper.find('[data-testid="op-shutdown-vehicle"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="op-start-vehicle"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="op-stop-all-tasks"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="op-deck-mode-auto"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="op-deck-mode-manual"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="op-live-task-badge"]').text()).toContain('巡检中 · 路线 2（第 3/8 点）')
-    expect(wrapper.find('[data-testid="op-live-task-strip"]').text()).toContain('巡检中 · 路线 2（第 3/8 点）')
-    expect(wrapper.find('[data-testid="op-live-task-strip"]').classes()).toContain('tone-running')
     expect((wrapper.find('[data-testid="op-left-tab-manual"]').element as HTMLButtonElement).disabled).toBe(false)
     expect((wrapper.find('[data-testid="op-left-tab-mechanisms"]').element as HTMLButtonElement).disabled).toBe(false)
+
+    // ISO 13850: 1-click E-Stop triggers immediately with NO modal and switches to 解除急停
+    expect(wrapper.find('[data-testid="op-estop-btn"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="op-reset-estop-btn"]').exists()).toBe(false)
+    await wrapper.find('[data-testid="op-estop-btn"]').trigger('click')
+    await nextTick()
+    expect(document.body.querySelector('[data-testid="dangerous-action-modal"]')).toBeNull()
+    expect(wrapper.find('[data-testid="op-reset-estop-btn"]').exists()).toBe(true)
+    // Clicking 解除急停 opens safety check modal (cancelled here to restore state cleanly)
+    await wrapper.find('[data-testid="op-reset-estop-btn"]').trigger('click')
+    await nextTick()
+    expect(document.body.querySelector('[data-testid="dangerous-action-modal"]')).toBeTruthy()
+    ;(document.body.querySelector('[data-testid="danger-cancel-btn"]') as HTMLButtonElement).click()
+    await flushPromises()
 
     // Clicking quick fire blanket opens modal with 7.5s timed winch description and does not fire event when cancelled
     await wrapper.find('[data-testid="op-blanket-deploy"]').trigger('click')
@@ -218,8 +247,14 @@ describe('DangerousActionModal & OperatorWorkstation', () => {
     expect(wrapper.find('[data-testid="op-video-standby-topRight"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="op-video-standby-bottomRight"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="op-slot-primary-roof_rgb"]').classes()).toContain('active')
-    expect(wrapper.find('[data-testid="op-slot-topRight-depth_lidar"]').classes()).toContain('active')
+    expect(wrapper.find('[data-testid="op-slot-topRight-depth_front"]').classes()).toContain('active')
     expect(wrapper.find('[data-testid="op-slot-bottomRight-roof_thermal"]').classes()).toContain('active')
+
+    // Switching depth view to rear updates active chip & title
+    await wrapper.find('[data-testid="op-slot-topRight-depth_rear"]').trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-testid="op-slot-topRight-depth_rear"]').classes()).toContain('active')
+    expect(wrapper.find('[data-testid="op-video-slot-topRight"]').text()).toContain('后雷达深度图')
 
     // On-demand enable and disable of depth stream updates active count & logs audit
     await wrapper.find('[data-testid="op-video-enable-topRight"]').trigger('click')

@@ -22,6 +22,7 @@ import type { ActionState } from '@/composables/useOperationReadiness'
 import type { Alarm, CommandReceipt, RobotState, StreamInfo, Task } from '@/types'
 
 type VideoSourceType = 'roof_rgb' | 'depth_lidar' | 'roof_thermal'
+type DepthLidarView = 'front' | 'rear'
 type VideoSlotKey = 'primary' | 'topRight' | 'bottomRight'
 type LeftPanelTab = 'logs' | 'schedules' | 'alarms' | 'manual' | 'mechanisms'
 type ChassisMode = 'ROS_AUTO' | 'MANUAL'
@@ -152,6 +153,7 @@ const sensorEnabled = reactive<Record<VideoSourceType, boolean>>({
   depth_lidar: false,
   roof_thermal: false,
 })
+const depthLidarView = ref<DepthLidarView>('front')
 
 const streamsByType = computed(() =>
   Object.fromEntries(props.streams.map((item) => [item.camera_type, item])),
@@ -166,6 +168,9 @@ function sensorOption(id: VideoSourceType) {
 }
 
 function sensorLabel(id: VideoSourceType): string {
+  if (id === 'depth_lidar') {
+    return depthLidarView.value === 'rear' ? '后雷达深度图' : '前雷达深度图'
+  }
   return sensorOption(id).label
 }
 
@@ -173,18 +178,46 @@ async function sendStreamDemand(
   source: VideoSourceType,
   enabled: boolean,
   keepalive = false,
+  viewOverride?: DepthLidarView,
 ): Promise<void> {
   if (!ON_DEMAND_VIDEO_SOURCES.has(source)) return
   const streamId = streamsByType.value[source]?.stream_id
   if (!streamId) return
+  const reqBody: Record<string, unknown> = {
+    enabled,
+    ttl_s: ON_DEMAND_TTL_S,
+    keepalive,
+  }
+  if (source === 'depth_lidar') {
+    reqBody.view = viewOverride ?? depthLidarView.value
+  }
   try {
-    await api.post(`/media/streams/${encodeURIComponent(streamId)}/demand`, {
-      enabled,
-      ttl_s: ON_DEMAND_TTL_S,
-      keepalive,
-    })
+    await api.post(`/media/streams/${encodeURIComponent(streamId)}/demand`, reqBody)
   } catch {
     /* 离线或无权限时静默忽略，交由 VideoCard 显示实际流状态 */
+  }
+}
+
+function selectDepthLidarView(slot: VideoSlotKey, view: DepthLidarView): void {
+  const switchedSlot = videoSlots[slot] !== 'depth_lidar'
+  const switchedView = depthLidarView.value !== view
+  depthLidarView.value = view
+  if (switchedSlot) {
+    assignVideoSlot(slot, 'depth_lidar')
+  }
+  if (sensorEnabled.depth_lidar) {
+    lastDemandWakeAt.depth_lidar = Date.now()
+    void sendStreamDemand('depth_lidar', true, false, view)
+  }
+  if (switchedView || switchedSlot) {
+    trackUiClick('SWITCH_DEPTH_LIDAR_VIEW', {
+      target: `${slot}:depth_lidar:${view}`,
+      label: `切换雷达深度视角（${view === 'rear' ? '后雷达' : '前雷达'}）`,
+      category: 'VIDEO',
+      robotId: props.robot?.vehicle_id,
+      detail: { slot, view, enabled: sensorEnabled.depth_lidar },
+    })
+    emit('toast', `雷达深度已切换为：${view === 'rear' ? '后雷达 (5.7m 倒车刹停走廊)' : '前雷达 (6.0m 刹停走廊)'}`)
   }
 }
 
@@ -336,8 +369,14 @@ function setChassisMode(mode: ChassisMode): void {
   )
 }
 
+const isVehicleStarting = computed<boolean>(
+  () => robotStatusRaw.value.vehicle_starting === true || startVehicleBusy.value,
+)
+
 const isVehicleStarted = computed<boolean>(() => {
   if (props.robot?.online_state !== 'ONLINE') return false
+  // 启动过渡期（底盘/导航未全部就绪）严格保持未启动，防止控制机构与手动遥控按钮闪亮后熄灭
+  if (robotStatusRaw.value.vehicle_starting === true) return false
   if (typeof robotStatusRaw.value.vehicle_started === 'boolean') {
     return robotStatusRaw.value.vehicle_started
   }
@@ -346,6 +385,33 @@ const isVehicleStarted = computed<boolean>(() => {
   }
   return chassisMode.value === 'ROS_AUTO' || chassisMode.value === 'MANUAL'
 })
+
+const optimisticEstopLatched = ref(false)
+const isEstopActive = computed<boolean>(() => {
+  if (props.robot?.estop_active === true || robotStatusRaw.value.current_task_state === 'ESTOP') {
+    return true
+  }
+  return optimisticEstopLatched.value
+})
+watch(
+  () => [props.robot?.estop_active, robotStatusRaw.value.current_task_state],
+  ([estop, state]) => {
+    if (estop === true || state === 'ESTOP') {
+      optimisticEstopLatched.value = true
+    } else if (estop === false && state !== 'ESTOP') {
+      optimisticEstopLatched.value = false
+    }
+  },
+)
+watch(
+  () => robotStatusRaw.value.depth_lidar_view,
+  (val) => {
+    if (val === 'front' || val === 'rear') {
+      depthLidarView.value = val
+    }
+  },
+  { immediate: true },
+)
 
 const obstacleDistanceM = computed<number | null>(() => {
   const val = robotStatusRaw.value.path_obstacle_distance ?? robotStatusRaw.value.obstacle_distance_m
@@ -1001,10 +1067,66 @@ const previewRobotSprite = computed(() => {
   return { u: uv.u, v: uv.v, rotDeg, w, h }
 })
 
-// ==================== 管理员下发的已授权巡检路径（操作员严格只读选择，不可增删改） ====================
+// ==================== 管理员下发的已授权巡检路径（操作员严格只读选择，跨刷新持久化 + 同步车端运行路线） ====================
 const authorizedRoutes = ref<VehiclePatrolRoute[]>([])
 const cloudSchedules = ref<VehiclePatrolSchedule[]>([])
 const selectedPatrolRouteId = ref('')
+const userManuallyPickedRoute = ref(false)
+
+function patrolRouteStorageKey(vid?: string): string {
+  return `firebot:op-patrol-route:${vid || props.robot?.vehicle_id || 'default'}`
+}
+
+function readStoredPatrolRouteId(vid?: string): string {
+  try {
+    return window.localStorage.getItem(patrolRouteStorageKey(vid)) || ''
+  } catch {
+    return ''
+  }
+}
+
+function writeStoredPatrolRouteId(routeId: string, vid?: string): void {
+  try {
+    if (routeId) window.localStorage.setItem(patrolRouteStorageKey(vid), routeId)
+  } catch {
+    /* ignore storage quota/privacy mode */
+  }
+}
+
+const vehicleActivePatrolRouteNo = computed<number | null>(() => {
+  const raw = robotStatusRaw.value.patrol_route_no
+  return typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? Math.trunc(raw) : null
+})
+
+const vehiclePatrolRunningOrPaused = computed<boolean>(
+  () => robotStatusRaw.value.patrol_running === true || robotStatusRaw.value.patrol_paused === true,
+)
+
+function resolvePreferredPatrolRouteId(enabledRoutes: VehiclePatrolRoute[], vid?: string): string {
+  if (!enabledRoutes.length) return ''
+  // 1) 若车端正在巡逻或暂停于某条路线，优先对齐车端真实路线
+  if (vehiclePatrolRunningOrPaused.value && vehicleActivePatrolRouteNo.value != null) {
+    const liveMatch = enabledRoutes.find((r) => r.route_no === vehicleActivePatrolRouteNo.value)
+    if (liveMatch) return liveMatch.id
+  }
+  // 2) 若当前页面已有合法选中路线，保留当前选择
+  if (selectedPatrolRouteId.value && enabledRoutes.some((r) => r.id === selectedPatrolRouteId.value)) {
+    return selectedPatrolRouteId.value
+  }
+  // 3) 恢复浏览器持久化记录（刷新页面不再回退为路线 1）
+  const storedId = readStoredPatrolRouteId(vid)
+  if (storedId) {
+    const storedMatch = enabledRoutes.find((r) => r.id === storedId)
+    if (storedMatch) return storedMatch.id
+  }
+  // 4) 对齐车端 patrol_route.json 记录的最近使用路线
+  if (vehicleActivePatrolRouteNo.value != null) {
+    const vehicleMatch = enabledRoutes.find((r) => r.route_no === vehicleActivePatrolRouteNo.value)
+    if (vehicleMatch) return vehicleMatch.id
+  }
+  // 5) 兜底使用第一条已授权路线
+  return enabledRoutes[0].id
+}
 
 const selectedPatrolRoute = computed<VehiclePatrolRoute | null>(() => {
   if (!authorizedRoutes.value.length) return null
@@ -1021,18 +1143,33 @@ async function loadAuthorizedPatrolCatalog(): Promise<void> {
     const enabledRoutes = (rRes?.routes ?? []).filter((r) => r.enabled)
     authorizedRoutes.value = enabledRoutes
     cloudSchedules.value = sRes?.schedules ?? []
-    if (enabledRoutes.length && !enabledRoutes.some((r) => r.id === selectedPatrolRouteId.value)) {
-      selectedPatrolRouteId.value = enabledRoutes[0].id
-    } else if (!enabledRoutes.length) {
-      selectedPatrolRouteId.value = ''
-    }
+    const resolved = resolvePreferredPatrolRouteId(enabledRoutes, vid)
+    selectedPatrolRouteId.value = resolved
+    if (resolved) writeStoredPatrolRouteId(resolved, vid)
   } catch {
     /* keep existing state on transient error */
   }
 }
 
+watch(
+  [vehicleActivePatrolRouteNo, vehiclePatrolRunningOrPaused],
+  ([rno, active]) => {
+    if (!authorizedRoutes.value.length || rno == null) return
+    // 当车端正在执行或暂停巡逻，或尚未手动选择时，同步选中车端真实路线
+    if (active || !userManuallyPickedRoute.value) {
+      const match = authorizedRoutes.value.find((r) => r.route_no === rno)
+      if (match && selectedPatrolRouteId.value !== match.id) {
+        selectedPatrolRouteId.value = match.id
+        writeStoredPatrolRouteId(match.id)
+      }
+    }
+  },
+)
+
 function selectPatrolRoute(routeId: string): void {
+  userManuallyPickedRoute.value = true
   selectedPatrolRouteId.value = routeId
+  writeStoredPatrolRouteId(routeId)
   const route = authorizedRoutes.value.find((r) => r.id === routeId)
   if (!route) return
   trackUiClick('SELECT_PATROL_ROUTE', {
@@ -1586,24 +1723,30 @@ async function onStopPatrol(): Promise<void> {
   emit('patrolStop')
 }
 
-async function onEmergencyStop(): Promise<void> {
-  const outcome = await confirmDangerousAction({
-    action: 'EMERGENCY_STOP',
-    title: '紧急停止 (E-STOP) 立即触发确认',
-    riskLevel: 'CRITICAL',
-    label: '紧急停止 (E-STOP)',
-    targetName: props.robot?.vehicle_id || '当前消防车',
-    robotId: props.robot?.vehicle_id,
+function onEmergencyStop(): void {
+  // ISO 13850 工业急停原则：急停触发零确认、零阻塞，一键立即锁零
+  optimisticEstopLatched.value = true
+  trackUiClick('EMERGENCY_STOP', {
+    target: props.robot?.vehicle_id || '当前消防车',
+    label: '一键紧急停止 (E-STOP)',
     category: 'SAFETY',
-    consequences: [
-      '立即触发软件急停并锁止车辆运动，所有进行中的导航、巡检与手动遥控将被强制终止。',
-      '急停后必须由授权人员排查现场并执行「解除急停」方可恢复运行。',
-    ],
-    confirmText: '立即执行紧急停止',
-    requireSafetyCheck: false,
+    riskLevel: 'CRITICAL',
+    robotId: props.robot?.vehicle_id,
   })
-  if (!outcome.confirmed) return
   emit('estop')
+}
+
+function onStopAllTasks(): void {
+  // 一键停止全部运行任务并清除残存速度（巡逻/返航/定点/遥控统一清零锁止）
+  trackUiClick('STOP_ALL_TASKS', {
+    target: props.robot?.vehicle_id || '当前消防车',
+    label: '停止任务并清除速度指令',
+    category: 'SAFETY',
+    riskLevel: 'DANGEROUS',
+    robotId: props.robot?.vehicle_id,
+    detail: { active_route_no: vehicleActivePatrolRouteNo.value },
+  })
+  emit('patrolStop')
 }
 
 async function onResetEstop(): Promise<void> {
@@ -1616,7 +1759,7 @@ async function onResetEstop(): Promise<void> {
     robotId: props.robot?.vehicle_id,
     category: 'SAFETY',
     consequences: [
-      '解除急停后车辆将恢复待命与受控运行资格。',
+      '解除急停后车辆保持零速待命，不会自动恢复急停前的旧任务。',
       '操作前请务必确认触发急停的现场隐患已彻底排除。',
     ],
     confirmText: '确认解除急停',
@@ -1624,20 +1767,31 @@ async function onResetEstop(): Promise<void> {
     safetyCheckLabel: '我已确认现场急停原因已排查消除，确认解除急停',
   })
   if (!outcome.confirmed) return
+  optimisticEstopLatched.value = false
   emit('resetEstop')
 }
 
 const startVehicleBusy = ref(false)
 let startVehicleBusyTimer: number | null = null
 
+watch(isVehicleStarted, (started) => {
+  if (started && startVehicleBusy.value) {
+    startVehicleBusy.value = false
+    if (startVehicleBusyTimer !== null) {
+      window.clearTimeout(startVehicleBusyTimer)
+      startVehicleBusyTimer = null
+    }
+  }
+})
+
 function onStartVehicle(): void {
-  if (startVehicleBusy.value) return
+  if (startVehicleBusy.value || isVehicleStarted.value) return
   startVehicleBusy.value = true
   if (startVehicleBusyTimer !== null) window.clearTimeout(startVehicleBusyTimer)
   startVehicleBusyTimer = window.setTimeout(() => {
     startVehicleBusy.value = false
     startVehicleBusyTimer = null
-  }, 6000)
+  }, 15000)
   trackUiClick('START_VEHICLE', {
     target: props.robot?.vehicle_id || 'vehicle',
     label: '启动智能车',
@@ -1646,6 +1800,14 @@ function onStartVehicle(): void {
     robotId: props.robot?.vehicle_id,
   })
   emit('startVehicle')
+}
+
+function onToggleVehiclePower(): void {
+  if (isVehicleStarted.value) {
+    void onShutdownVehicle()
+  } else {
+    onStartVehicle()
+  }
 }
 
 function onStartPatrol(): void {
@@ -1670,12 +1832,16 @@ function onStartPatrol(): void {
 }
 
 function onResumePatrol(): void {
+  const activeRno = vehicleActivePatrolRouteNo.value
+  const matched = activeRno != null ? authorizedRoutes.value.find((r) => r.route_no === activeRno) : selectedPatrolRoute.value
+  const label = matched ? `恢复巡逻（${matched.name}）` : '恢复巡逻'
   trackUiClick('RESUME_PATROL', {
-    target: fixedRouteName.value,
-    label: '恢复巡逻',
+    target: matched?.id || fixedRouteName.value,
+    label,
     category: 'NAVIGATION',
     riskLevel: 'WARNING',
     robotId: props.robot?.vehicle_id,
+    detail: { route_no: activeRno ?? matched?.route_no ?? null },
   })
   emit('patrolResume')
 }
@@ -1772,7 +1938,20 @@ const combinedTaskRows = computed(() => {
   if (props.tasks.length > 0) {
     return props.tasks.slice(0, 8).map((t) => {
       const raw = t as unknown as Record<string, unknown>
-      const rName = typeof raw.route_name === 'string' && raw.route_name ? raw.route_name : fixedRouteName.value
+      const pjson = (t.parameters_json ?? raw.parameters_json ?? {}) as Record<string, unknown>
+      const rawRouteName =
+        (typeof raw.route_name === 'string' && raw.route_name) ||
+        (typeof pjson.route_name === 'string' && pjson.route_name) ||
+        ''
+      const rawRouteNo = typeof pjson.route_no === 'number' ? pjson.route_no : null
+      const matchedByNo =
+        rawRouteNo != null ? authorizedRoutes.value.find((r) => r.route_no === rawRouteNo)?.name : ''
+      const slotCode = typeof pjson.slot_code === 'string' ? pjson.slot_code : ''
+      const rName =
+        rawRouteName ||
+        matchedByNo ||
+        (rawRouteNo != null ? `巡检路线 ${rawRouteNo}` : '') ||
+        (slotCode ? `车位 ${slotCode}` : '—')
       return {
         id: t.id,
         name: taskTypeLabel(t.type),
@@ -1945,8 +2124,9 @@ const combinedTaskRows = computed(() => {
                   <text
                     v-if="showSlotLabels"
                     :x="slot.cx"
-                    :y="slot.cy + 8"
+                    :y="slot.cy"
                     text-anchor="middle"
+                    dominant-baseline="central"
                     class="op-fallback-slot-label"
                     :class="{ selected: slot.code === selectedSlotCode }"
                   >
@@ -2080,13 +2260,14 @@ const combinedTaskRows = computed(() => {
                   type="button"
                   role="radio"
                   class="op-route-pill-btn"
-                  :class="{ active: selectedPatrolRoute?.id === r.id }"
+                  :class="{ active: selectedPatrolRoute?.id === r.id, running: vehiclePatrolRunningOrPaused && vehicleActivePatrolRouteNo === r.route_no }"
                   :aria-checked="selectedPatrolRoute?.id === r.id"
                   :data-testid="`op-route-pick-${r.route_no}`"
                   data-audit-ignore
                   @click="selectPatrolRoute(r.id)"
                 >
                   路线 {{ r.route_no }} · {{ r.name.replace(/^巡检路线\s*\d+\s*/, '') }}
+                  <em v-if="vehiclePatrolRunningOrPaused && vehicleActivePatrolRouteNo === r.route_no" class="op-route-live-tag">运行中</em>
                   <small>{{ r.waypoint_count }}点/{{ r.total_length_m }}m</small>
                 </button>
               </div>
@@ -2414,16 +2595,47 @@ const combinedTaskRows = computed(() => {
                   </button>
                   <div class="op-vslot-chips" role="group" aria-label="主画面切换传感器">
                     <button
-                      v-for="opt in VIDEO_SENSOR_OPTIONS"
-                      :key="opt.id"
                       type="button"
                       class="op-vchip"
-                      :class="{ active: videoSlots.primary === opt.id }"
-                      :data-testid="`op-slot-primary-${opt.id}`"
+                      :class="{ active: videoSlots.primary === 'roof_rgb' }"
+                      data-testid="op-slot-primary-roof_rgb"
                       data-audit-ignore
-                      @click="assignVideoSlot('primary', opt.id)"
+                      @click="assignVideoSlot('primary', 'roof_rgb')"
                     >
-                      {{ opt.shortLabel }}
+                      RGB
+                    </button>
+                    <span class="op-depth-chip-group" :class="{ active: videoSlots.primary === 'depth_lidar' }">
+                      <span class="op-depth-chip-lbl">深度:</span>
+                      <button
+                        type="button"
+                        class="op-vchip sub"
+                        :class="{ active: videoSlots.primary === 'depth_lidar' && depthLidarView === 'front' }"
+                        data-testid="op-slot-primary-depth_front"
+                        data-audit-ignore
+                        @click="selectDepthLidarView('primary', 'front')"
+                      >
+                        前
+                      </button>
+                      <button
+                        type="button"
+                        class="op-vchip sub"
+                        :class="{ active: videoSlots.primary === 'depth_lidar' && depthLidarView === 'rear' }"
+                        data-testid="op-slot-primary-depth_rear"
+                        data-audit-ignore
+                        @click="selectDepthLidarView('primary', 'rear')"
+                      >
+                        后
+                      </button>
+                    </span>
+                    <button
+                      type="button"
+                      class="op-vchip"
+                      :class="{ active: videoSlots.primary === 'roof_thermal' }"
+                      data-testid="op-slot-primary-roof_thermal"
+                      data-audit-ignore
+                      @click="assignVideoSlot('primary', 'roof_thermal')"
+                    >
+                      红外
                     </button>
                   </div>
                 </div>
@@ -2482,16 +2694,47 @@ const combinedTaskRows = computed(() => {
                     </button>
                     <div class="op-vslot-chips" role="group" aria-label="右上画面切换传感器">
                       <button
-                        v-for="opt in VIDEO_SENSOR_OPTIONS"
-                        :key="opt.id"
                         type="button"
                         class="op-vchip"
-                        :class="{ active: videoSlots.topRight === opt.id }"
-                        :data-testid="`op-slot-topRight-${opt.id}`"
+                        :class="{ active: videoSlots.topRight === 'roof_rgb' }"
+                        data-testid="op-slot-topRight-roof_rgb"
                         data-audit-ignore
-                        @click="assignVideoSlot('topRight', opt.id)"
+                        @click="assignVideoSlot('topRight', 'roof_rgb')"
                       >
-                        {{ opt.shortLabel }}
+                        RGB
+                      </button>
+                      <span class="op-depth-chip-group" :class="{ active: videoSlots.topRight === 'depth_lidar' }">
+                        <span class="op-depth-chip-lbl">深度:</span>
+                        <button
+                          type="button"
+                          class="op-vchip sub"
+                          :class="{ active: videoSlots.topRight === 'depth_lidar' && depthLidarView === 'front' }"
+                          data-testid="op-slot-topRight-depth_front"
+                          data-audit-ignore
+                          @click="selectDepthLidarView('topRight', 'front')"
+                        >
+                          前
+                        </button>
+                        <button
+                          type="button"
+                          class="op-vchip sub"
+                          :class="{ active: videoSlots.topRight === 'depth_lidar' && depthLidarView === 'rear' }"
+                          data-testid="op-slot-topRight-depth_rear"
+                          data-audit-ignore
+                          @click="selectDepthLidarView('topRight', 'rear')"
+                        >
+                          后
+                        </button>
+                      </span>
+                      <button
+                        type="button"
+                        class="op-vchip"
+                        :class="{ active: videoSlots.topRight === 'roof_thermal' }"
+                        data-testid="op-slot-topRight-roof_thermal"
+                        data-audit-ignore
+                        @click="assignVideoSlot('topRight', 'roof_thermal')"
+                      >
+                        红外
                       </button>
                     </div>
                   </div>
@@ -2548,16 +2791,47 @@ const combinedTaskRows = computed(() => {
                     </button>
                     <div class="op-vslot-chips" role="group" aria-label="右下画面切换传感器">
                       <button
-                        v-for="opt in VIDEO_SENSOR_OPTIONS"
-                        :key="opt.id"
                         type="button"
                         class="op-vchip"
-                        :class="{ active: videoSlots.bottomRight === opt.id }"
-                        :data-testid="`op-slot-bottomRight-${opt.id}`"
+                        :class="{ active: videoSlots.bottomRight === 'roof_rgb' }"
+                        data-testid="op-slot-bottomRight-roof_rgb"
                         data-audit-ignore
-                        @click="assignVideoSlot('bottomRight', opt.id)"
+                        @click="assignVideoSlot('bottomRight', 'roof_rgb')"
                       >
-                        {{ opt.shortLabel }}
+                        RGB
+                      </button>
+                      <span class="op-depth-chip-group" :class="{ active: videoSlots.bottomRight === 'depth_lidar' }">
+                        <span class="op-depth-chip-lbl">深度:</span>
+                        <button
+                          type="button"
+                          class="op-vchip sub"
+                          :class="{ active: videoSlots.bottomRight === 'depth_lidar' && depthLidarView === 'front' }"
+                          data-testid="op-slot-bottomRight-depth_front"
+                          data-audit-ignore
+                          @click="selectDepthLidarView('bottomRight', 'front')"
+                        >
+                          前
+                        </button>
+                        <button
+                          type="button"
+                          class="op-vchip sub"
+                          :class="{ active: videoSlots.bottomRight === 'depth_lidar' && depthLidarView === 'rear' }"
+                          data-testid="op-slot-bottomRight-depth_rear"
+                          data-audit-ignore
+                          @click="selectDepthLidarView('bottomRight', 'rear')"
+                        >
+                          后
+                        </button>
+                      </span>
+                      <button
+                        type="button"
+                        class="op-vchip"
+                        :class="{ active: videoSlots.bottomRight === 'roof_thermal' }"
+                        data-testid="op-slot-bottomRight-roof_thermal"
+                        data-audit-ignore
+                        @click="assignVideoSlot('bottomRight', 'roof_thermal')"
+                      >
+                        红外
                       </button>
                     </div>
                   </div>
@@ -2810,65 +3084,96 @@ const combinedTaskRows = computed(() => {
 
             <!-- 下排：三列紧凑均衡控制矩阵（所有按钮 38px 高度对齐，消除空旷感） -->
             <div class="op-deck-grid op-deck-3col">
-              <div class="op-deck-group">
-                <div class="op-deck-head">
+              <div class="op-deck-group op-deck-vehicle">
+                <div class="op-deck-head op-vehicle-head-compact">
                   <h3>智能车状态</h3>
-                  <span
-                    class="op-deck-mini-status"
-                    :class="{ on: isVehicleStarted }"
-                    data-testid="op-vehicle-started-badge"
-                  >
-                    {{
-                      robot?.online_state !== 'ONLINE'
-                        ? '待连'
-                        : isVehicleStarted
-                          ? '已启动'
-                          : '未启动'
-                    }}
-                  </span>
+                  <div class="op-vehicle-mini-pills">
+                    <span
+                      class="op-head-mini-pill"
+                      :class="`chassis-${chassisModeDisplay.tone}`"
+                      data-testid="op-chassis-mode-badge"
+                    >
+                      底盘:{{ chassisModeDisplay.text }}
+                    </span>
+                    <span
+                      class="op-head-mini-pill"
+                      :class="{ fault: activeWheelFaults.length > 0 }"
+                      data-testid="op-wheel-fault-badge"
+                    >
+                      舵轮:{{ activeWheelFaults.length ? `${activeWheelFaults.length}故障` : '8路正常' }}
+                    </span>
+                    <span
+                      class="op-deck-mini-status"
+                      :class="{ on: isVehicleStarted, starting: isVehicleStarting }"
+                      data-testid="op-vehicle-started-badge"
+                    >
+                      {{
+                        robot?.online_state !== 'ONLINE'
+                          ? '待连'
+                          : isVehicleStarting
+                            ? '启动中'
+                            : isVehicleStarted
+                              ? '已启动'
+                              : '未启动'
+                      }}
+                    </span>
+                  </div>
                 </div>
                 <div class="op-btn-row-2">
                   <button
                     type="button"
-                    class="op-ind-btn green"
-                    :disabled="startVehicleBusy"
-                    data-testid="op-start-vehicle"
+                    class="op-ind-btn"
+                    :class="isVehicleStarted ? 'primary' : 'green'"
+                    :disabled="isVehicleStarting && !isVehicleStarted"
+                    :data-testid="isVehicleStarted ? 'op-shutdown-vehicle' : 'op-start-vehicle'"
                     data-audit-ignore
-                    @click="onStartVehicle"
+                    @click="onToggleVehiclePower"
                   >
-                    {{ startVehicleBusy ? '启动中...' : '启动车辆' }}
+                    {{
+                      isVehicleStarted
+                        ? '关闭车辆'
+                        : isVehicleStarting
+                          ? '启动中...'
+                          : '启动车辆'
+                    }}
                   </button>
                   <button
                     type="button"
-                    class="op-ind-btn primary"
-                    data-testid="op-shutdown-vehicle"
+                    class="op-ind-btn amber"
+                    :disabled="!isVehicleStarted"
+                    :title="isVehicleStarted ? '立即停止当前任务并清除全部残存速度指令' : '请先启动车辆'"
+                    data-testid="op-stop-all-tasks"
                     data-audit-ignore
-                    @click="onShutdownVehicle"
+                    @click="onStopAllTasks"
                   >
-                    关闭车辆
+                    停止任务
                   </button>
                 </div>
-                <div class="op-vehicle-status-row">
-                  <span
-                    class="op-mini-kv"
-                    :class="`chassis-${chassisModeDisplay.tone}`"
-                    data-testid="op-chassis-mode-badge"
+                <div class="op-mode-switch-row" role="group" aria-label="主动切换底盘模式">
+                  <button
+                    type="button"
+                    class="op-mode-toggle-btn"
+                    :class="{ active: chassisMode === 'ROS_AUTO' }"
+                    :disabled="!isVehicleStarted"
+                    :title="isVehicleStarted ? '清除残存速度并切换为 ROS 自动模式 (0x0190=3)' : '请先启动车辆'"
+                    data-testid="op-deck-mode-auto"
+                    data-audit-ignore
+                    @click="setChassisMode('ROS_AUTO')"
                   >
-                    底盘：<b>{{ chassisModeDisplay.text }}</b>
-                  </span>
-                  <span class="op-mini-kv" :class="{ fault: activeWheelFaults.length > 0 }">
-                    舵轮：<b>{{ activeWheelFaults.length ? `${activeWheelFaults.length}故障` : '8路正常' }}</b>
-                  </span>
-                </div>
-                <div
-                  class="op-live-task-strip"
-                  :class="`tone-${liveRunningTask.tone}`"
-                  :title="liveRunningTask.detail"
-                  data-testid="op-live-task-strip"
-                >
-                  <i class="op-task-live-dot" />
-                  <strong class="op-live-task-label">{{ liveRunningTask.label }}</strong>
-                  <span class="op-live-task-detail">{{ liveRunningTask.detail }}</span>
+                    ROS 自动
+                  </button>
+                  <button
+                    type="button"
+                    class="op-mode-toggle-btn"
+                    :class="{ active: chassisMode === 'MANUAL' }"
+                    :disabled="!isVehicleStarted"
+                    :title="isVehicleStarted ? '停止自动任务并切换为手动/手柄模式 (0x0190=0)' : '请先启动车辆'"
+                    data-testid="op-deck-mode-manual"
+                    data-audit-ignore
+                    @click="setChassisMode('MANUAL')"
+                  >
+                    手动模式
+                  </button>
                 </div>
               </div>
 
@@ -2978,24 +3283,26 @@ const combinedTaskRows = computed(() => {
             </div>
           </div>
 
-          <footer class="op-safety-bar">
+          <footer class="op-safety-bar" :class="{ latched: isEstopActive }">
             <button
+              v-if="!isEstopActive"
               type="button"
               class="op-estop-btn"
               data-testid="op-estop-btn"
               data-audit-ignore
               @click="onEmergencyStop"
             >
-              ■ 紧急停止 (E-STOP)
+              ■ 紧急停止 (E-STOP) · 一键立即锁零
             </button>
             <button
+              v-else
               type="button"
-              class="op-reset-estop-btn"
+              class="op-reset-estop-btn is-latched"
               data-testid="op-reset-estop-btn"
               data-audit-ignore
               @click="onResetEstop"
             >
-              解除急停
+              ⚠ 急停已锁存 · 点击解除急停
             </button>
           </footer>
         </section>
@@ -3365,17 +3672,19 @@ const combinedTaskRows = computed(() => {
 }
 
 .op-fallback-slot-label {
-  font-size: 24px;
+  font-size: 32px;
   font-weight: 800;
-  fill: #1e3a8a;
+  fill: #ffffff;
   pointer-events: none;
   paint-order: stroke;
-  stroke: #ffffff;
-  stroke-width: 5px;
+  stroke: rgba(15, 23, 42, 0.92);
+  stroke-width: 7px;
+  stroke-linejoin: round;
 }
 
 .op-fallback-slot-label.selected {
-  fill: #0f172a;
+  fill: #fef08a;
+  stroke: #0f172a;
 }
 
 .op-map-head {
@@ -4783,8 +5092,13 @@ const combinedTaskRows = computed(() => {
   gap: 10px;
 }
 
+.op-safety-bar.latched {
+  border-top-color: #fcd34d;
+  background: linear-gradient(180deg, #fffbeb, #fef3c7);
+}
+
 .op-estop-btn {
-  flex: 1.5;
+  flex: 1;
   height: 36px;
   border-radius: 8px;
   border: 2px solid #dc2626;
@@ -4798,15 +5112,138 @@ const combinedTaskRows = computed(() => {
 }
 
 .op-reset-estop-btn {
-  flex: 0.85;
+  flex: 1;
   height: 36px;
   border-radius: 8px;
-  border: 1.5px solid #f59e0b;
+  border: 2px solid #d97706;
+  background: linear-gradient(135deg, #f59e0b, #d97706);
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  box-shadow: 0 3px 10px rgba(217, 119, 6, 0.28);
+}
+
+.op-depth-chip-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 3px;
+  border-radius: 5px;
+  background: rgba(15, 23, 42, 0.45);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+}
+
+.op-depth-chip-group.active {
+  border-color: rgba(56, 189, 248, 0.65);
+  background: rgba(30, 58, 138, 0.42);
+}
+
+.op-depth-chip-lbl {
+  font-size: 10px;
+  font-weight: 700;
+  color: #cbd5e1;
+  padding: 0 2px;
+  white-space: nowrap;
+}
+
+.op-vchip.sub {
+  min-width: 20px;
+  padding: 0 5px;
+}
+
+.op-vehicle-head-compact {
+  flex-wrap: nowrap;
+  gap: 4px;
+}
+
+.op-vehicle-head-compact h3 {
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.op-vehicle-mini-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+.op-head-mini-pill {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid #cbd5e1;
   background: #ffffff;
+  color: #334155;
+  white-space: nowrap;
+}
+
+.op-head-mini-pill.chassis-auto {
+  border-color: #93c5fd;
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.op-head-mini-pill.chassis-manual,
+.op-head-mini-pill.chassis-rc {
+  border-color: #fcd34d;
+  background: #fffbeb;
   color: #b45309;
-  font-size: 13px;
+}
+
+.op-head-mini-pill.fault {
+  border-color: #fca5a5;
+  background: #fef2f2;
+  color: #dc2626;
+}
+
+.op-deck-mini-status.starting {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.op-mode-switch-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.op-mode-toggle-btn {
+  height: 32px;
+  border-radius: 7px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  font-size: 12px;
   font-weight: 700;
   cursor: pointer;
+}
+
+.op-mode-toggle-btn.active {
+  border-color: #2563eb;
+  background: #eff6ff;
+  color: #1d4ed8;
+  box-shadow: inset 0 0 0 1px rgba(37, 99, 235, 0.2);
+}
+
+.op-mode-toggle-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.op-route-live-tag {
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #16a34a;
+  color: #ffffff;
+  margin-left: 3px;
 }
 
 /* 已授权巡检路径选择条（操作员只读选择，无增删改入口） */

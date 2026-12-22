@@ -316,24 +316,52 @@ const operatorSignalInfo = computed(() => {
   return { text: monitor.connected ? '良好' : '重连中', sev: monitor.connected ? 'ok' : 'warn' }
 })
 
-const operatorTaskInfo = computed(() => {
+const operatorVehicleStatus = computed(() => {
+  const online = robot.value?.online_state
+  if (online === 'OFFLINE' || !robot.value) {
+    return { label: '离线', detail: '车辆当前离线', sev: 'danger' as const }
+  }
+  if (online === 'STALE') {
+    return { label: '信号陈旧', detail: '车辆遥测更新延迟', sev: 'warn' as const }
+  }
   const status = robot.value?.robot_status as Record<string, unknown> | null | undefined
   const rawState = typeof status?.current_task_state === 'string' ? status.current_task_state.trim() : ''
   const rawLabel = typeof status?.current_task_label === 'string' ? status.current_task_label.trim() : ''
   const rawDetail = typeof status?.current_task_detail === 'string' ? status.current_task_detail.trim() : ''
-  if (robot.value?.online_state === 'ONLINE' && rawState && rawLabel) {
+  if (rawState && rawLabel) {
     let sev: 'ok' | 'active' | 'warn' | 'danger' | 'muted' = 'ok'
+    let shortLabel = rawLabel
     if (rawState === 'ESTOP' || rawState === 'OBSTACLE_TAKEOVER') sev = 'danger'
-    else if (rawState === 'OBSTACLE_WAIT' || rawState === 'PAUSED' || rawState === 'RC_MANUAL' || rawState === 'CLOUD_MANUAL') sev = 'warn'
-    else if (rawState === 'PATROL' || rawState === 'HOMING' || rawState === 'SPOT_RETURN' || rawState === 'NAV_SLOT' || rawState === 'ACTUATOR') sev = 'active'
-    else if (rawState === 'OFFLINE_STANDBY') sev = 'muted'
-    return { label: rawLabel, detail: rawDetail || rawLabel, sev }
+    else if (
+      rawState === 'OBSTACLE_WAIT' ||
+      rawState === 'PAUSED' ||
+      rawState === 'RC_MANUAL' ||
+      rawState === 'CLOUD_MANUAL' ||
+      rawState === 'STARTING'
+    ) {
+      sev = 'warn'
+    } else if (
+      rawState === 'PATROL' ||
+      rawState === 'HOMING' ||
+      rawState === 'SPOT_RETURN' ||
+      rawState === 'NAV_SLOT' ||
+      rawState === 'ACTUATOR'
+    ) {
+      sev = 'active'
+    } else if (rawState === 'OFFLINE_STANDBY') {
+      sev = 'muted'
+      shortLabel = '在线·未启动'
+    } else if (rawState === 'IDLE') {
+      sev = 'ok'
+      shortLabel = '在线·待命'
+    }
+    return { label: shortLabel, detail: rawDetail || rawLabel, sev }
   }
   if (activeTask.value) {
     const label = taskTypeLabel(activeTask.value.type)
-    return { label, detail: label, sev: 'active' as const }
+    return { label: `工作中·${label}`, detail: label, sev: 'active' as const }
   }
-  return { label: '空闲', detail: '当前无执行中任务', sev: 'muted' as const }
+  return { label: '在线', detail: '车辆在线', sev: 'ok' as const }
 })
 
 const userInitial = computed(() => (auth.user?.display_name || auth.user?.username || '?').slice(0, 1))
@@ -495,9 +523,13 @@ function onUserMenuClick(data: { value?: unknown }): void {
         <div v-if="isMonitor" class="hmi-title">
           <img v-if="isOperatorCockpitActive" class="operator-brand-mini" :src="brandLogo" alt="友道智造" />
           <div v-if="isOperatorCockpitActive" class="operator-top-pills" data-testid="operator-telemetry-pills">
-            <span class="op-top-pill" :class="sevLabel(sevClass.robot)">
-              车辆：<b>{{ robot?.vehicle_id || '待连' }}</b>
-              ({{ robot?.online_state === 'ONLINE' ? '在线' : robot?.online_state === 'STALE' ? '陈旧' : '离线' }})
+            <span
+              class="op-top-pill"
+              :class="operatorVehicleStatus.sev"
+              :title="operatorVehicleStatus.detail"
+              data-testid="op-pill-vehicle"
+            >
+              车辆：<b>{{ robot?.vehicle_id || '待连' }}</b>（{{ operatorVehicleStatus.label }}）
             </span>
             <span class="op-top-pill" :class="sevLabel(sevClass.battery)" data-testid="op-pill-battery">
               电量：<b>{{ operatorBatteryMeta }}</b>
@@ -510,14 +542,6 @@ function onUserMenuClick(data: { value?: unknown }): void {
             </span>
             <span class="op-top-pill" :class="operatorSignalInfo.sev" data-testid="op-pill-signal">
               信号：<b>{{ operatorSignalInfo.text }}</b>
-            </span>
-            <span
-              class="op-top-pill"
-              :class="operatorTaskInfo.sev"
-              :title="operatorTaskInfo.detail"
-              data-testid="op-pill-task"
-            >
-              状态：<b>{{ operatorTaskInfo.label }}</b>
             </span>
           </div>
         </div>
@@ -540,9 +564,9 @@ function onUserMenuClick(data: { value?: unknown }): void {
                 ><i v-for="(on, index) in batteryBars" :key="index" :class="{ full: on }"></i
               ></span>
             </span>
-            <span class="status-cell" :title="operatorTaskInfo.detail"
+            <span class="status-cell" :title="operatorVehicleStatus.detail"
               ><TaskIcon class="status-icon" /><span>当前任务</span
-              ><b :class="operatorTaskInfo.sev">{{ operatorTaskInfo.label }}</b></span
+              ><b :class="operatorVehicleStatus.sev">{{ operatorVehicleStatus.label }}</b></span
             >
             <span class="status-cell"
               ><LocationIcon class="status-icon" /><span>定位状态</span

@@ -45,6 +45,7 @@ class StreamDemandRequest(BaseModel):
     enabled: bool
     ttl_s: int = 300
     keepalive: bool = False
+    view: str | None = None
 
 
 ON_DEMAND_CAMERA_TYPES = frozenset({"depth_lidar", "roof_thermal"})
@@ -235,18 +236,24 @@ def stream_demand(
             "ttl_s": 0,
         }
     ttl_s = max(30, min(600, int(payload.ttl_s or 300))) if payload.enabled else 0
+    view_norm = payload.view.strip().lower() if isinstance(payload.view, str) else None
+    if view_norm not in {"front", "rear"}:
+        view_norm = None
+    cmd_params: dict = {
+        "camera": stream.camera_type,
+        "enabled": bool(payload.enabled),
+        "ttl_s": ttl_s if payload.enabled else 300,
+        "keepalive": bool(payload.keepalive),
+    }
+    if view_norm and stream.camera_type == "depth_lidar":
+        cmd_params["view"] = view_norm
     try:
         cmd = create_durable_command(
             db,
             robot=owner,
             operator_id=auth.user.id,
             cmd="media_stream_control",
-            params={
-                "camera": stream.camera_type,
-                "enabled": bool(payload.enabled),
-                "ttl_s": ttl_s if payload.enabled else 300,
-                "keepalive": bool(payload.keepalive),
-            },
+            params=cmd_params,
             ttl_ms=15_000,
             priority=40,
         )

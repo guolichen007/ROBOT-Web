@@ -1020,8 +1020,9 @@ defineExpose({
           <text
             v-if="showSlotLabels"
             :x="item.center.u"
-            :y="item.center.v - 7"
+            :y="item.center.v"
             text-anchor="middle"
+            dominant-baseline="central"
             class="slot-label"
           >
             {{ formatSlotLabel(item.slot.code) }}
@@ -1503,11 +1504,23 @@ defineExpose({
 }
 .slot-label {
   pointer-events: none;
-  font: 600 11px var(--yd-mono);
-  fill: #1f3254;
+  font: 800 32px var(--yd-mono);
+  fill: #0f172a;
   paint-order: stroke;
-  stroke: rgba(255, 255, 255, 0.92);
-  stroke-width: 3px;
+  stroke: rgba(255, 255, 255, 0.96);
+  stroke-width: 7px;
+  stroke-linejoin: round;
+  letter-spacing: -0.02em;
+}
+.scene-map.has-site-visual .slot-label {
+  fill: #ffffff;
+  stroke: rgba(15, 23, 42, 0.92);
+  stroke-width: 7.5px;
+}
+.scene-slot.selected .slot-label {
+  fill: #fef08a;
+  stroke: #0f172a;
+  stroke-width: 8px;
 }
 .scene-point {
   cursor: pointer;

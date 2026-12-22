@@ -22,12 +22,20 @@ const activeDirection = ref('')
 const seq = ref(0)
 const busy = ref(false)
 const acquiringLease = ref(false)
+const lastRttMs = ref<number | null>(null)
+const signalDegraded = ref(false)
+const signalTripReason = ref('')
 let pulseTimer = 0
 let jogStopTimer = 0
+let pulseInFlight = false
+let consecutiveErrors = 0
 let pointerHeld = false
 let pressStartedAt = 0
 const TAP_JOG_THRESHOLD_MS = 320
 const TAP_JOG_DURATION_MS = 750
+const HIGH_RTT_WARN_MS = 350
+const HIGH_RTT_CUTOFF_MS = 900
+const MAX_CONSECUTIVE_ERRORS = 2
 
 const DIRECTION_LABELS: Record<string, string> = {
   forward: '前进',
@@ -83,12 +91,27 @@ async function acquire(): Promise<boolean> {
   }
 }
 
+const signalBadge = computed(() => {
+  if (signalTripReason.value) {
+    return { text: signalTripReason.value, tone: 'bad' as const }
+  }
+  if (lastRttMs.value == null) {
+    return { text: '链路待测', tone: 'muted' as const }
+  }
+  if (lastRttMs.value >= HIGH_RTT_WARN_MS || signalDegraded.value) {
+    return { text: `延迟 ${lastRttMs.value}ms · 降速保护`, tone: 'warn' as const }
+  }
+  return { text: `链路 ${lastRttMs.value}ms · 稳定`, tone: 'ok' as const }
+})
+
 function vector(direction: string): { linear: number; lateral: number; angular: number } {
   const profile = props.robot?.motion_profile
-  const forward = profile?.max_manual_forward_mps ?? 0
-  const reverse = profile?.reverse_allowed ? (profile.max_manual_reverse_mps ?? 0) : 0
-  const lateral = Math.min(0.4, forward || 0.4)
-  const angular = profile?.max_manual_angular_radps ?? 0
+  // 工业遥操安全：高延迟 (>350ms) 时自动降速至 55%，防止延迟导致刹停距离拉长
+  const speedScale = signalDegraded.value ? 0.55 : 1.0
+  const forward = (profile?.max_manual_forward_mps ?? 0) * speedScale
+  const reverse = (profile?.reverse_allowed ? (profile.max_manual_reverse_mps ?? 0) : 0) * speedScale
+  const lateral = Math.min(0.4, (profile?.max_manual_forward_mps ?? 0) || 0.4) * speedScale
+  const angular = (profile?.max_manual_angular_radps ?? 0) * speedScale
   return (
     {
       forward: { linear: forward, lateral: 0, angular: 0 },
@@ -107,7 +130,11 @@ async function pulse(): Promise<void> {
   if (!lease.value || !activeDirection.value) return
   // 资格在租约期间失效（服务端 readiness 或权限变化）→ 不再发送任何控制帧
   if (!available.value || !auth.can('robot.control.manual')) return
+  // 防止慢网络下请求并发堆积乱序到达
+  if (pulseInFlight) return
+  pulseInFlight = true
   seq.value += 1
+  const t0 = performance.now()
   try {
     await api.post(`/robots/${props.robot?.vehicle_id}/commands/manual`, {
       lease_id: lease.value.lease_id,
@@ -115,9 +142,28 @@ async function pulse(): Promise<void> {
       seq: seq.value,
       ...vector(activeDirection.value),
     })
+    const rtt = Math.round(performance.now() - t0)
+    lastRttMs.value = rtt
+    consecutiveErrors = 0
+    signalTripReason.value = ''
+    signalDegraded.value = rtt >= HIGH_RTT_WARN_MS
+    if (rtt >= HIGH_RTT_CUTOFF_MS) {
+      signalTripReason.value = `高延迟 ${rtt}ms 已锁零`
+      emit('notice', `遥控链路延迟高达 ${rtt}ms（>900ms 安全阈值），已自动锁零停车`, 'danger')
+      await stopAndRelease('遥控链路高延迟安全锁零')
+    }
   } catch (error) {
-    emit('notice', errorMessage(error), 'danger')
-    await safeRelease('控制脉冲失败')
+    consecutiveErrors += 1
+    if (consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
+      signalTripReason.value = '信号中断已锁零'
+      emit('notice', `控制信号连续异常（${errorMessage(error)}），已自动锁零并释放租约`, 'danger')
+      await stopAndRelease('控制信号中断安全锁零')
+    } else {
+      signalDegraded.value = true
+      emit('notice', `遥控脉冲波动（重试中）：${errorMessage(error)}`, 'warn')
+    }
+  } finally {
+    pulseInFlight = false
   }
 }
 
@@ -178,7 +224,8 @@ function handlePointerUp(): void {
   pointerHeld = false
   if (!activeDirection.value) return
   const heldMs = Date.now() - pressStartedAt
-  if (heldMs < TAP_JOG_THRESHOLD_MS) {
+  // 高延迟/信号降级时禁用点动惯性续行：松键即停，遵循 ISO 3691-4 Hold-to-Run 原则
+  if (!signalDegraded.value && heldMs < TAP_JOG_THRESHOLD_MS) {
     // 短按点动：补足一小段受控步进后自动回零停车（可随时点「停止」立即中断）
     const remaining = Math.max(200, TAP_JOG_DURATION_MS - heldMs)
     window.clearTimeout(jogStopTimer)
@@ -345,10 +392,15 @@ onUnmounted(() => {
       <span class="lease-state" :class="lease ? 'held' : ''">{{ lease ? '租约 HELD' : '无租约' }}</span>
     </div>
     <div v-else class="compact-manual-head">
-      <strong>全向手动遥控（点按步进 / 长按连续）</strong>
-      <span class="lease-state" :class="lease ? 'held' : ''">
-        {{ activeDirection ? `移动中：${DIRECTION_LABELS[activeDirection] || activeDirection}` : lease ? '租约就绪' : '无租约' }}
-      </span>
+      <strong>全向手动遥控（松键即停 / 信号保护）</strong>
+      <div class="compact-manual-pills">
+        <span class="signal-pill" :class="`sig-${signalBadge.tone}`" data-testid="manual-signal-badge">
+          {{ signalBadge.text }}
+        </span>
+        <span class="lease-state" :class="lease ? 'held' : ''">
+          {{ activeDirection ? `移动中：${DIRECTION_LABELS[activeDirection] || activeDirection}` : lease ? '租约就绪' : '无租约' }}
+        </span>
+      </div>
     </div>
     <div
       class="control-grid control-grid--omni"
@@ -427,7 +479,7 @@ onUnmounted(() => {
         ↓<small>后退</small>
       </button>
     </div>
-    <p class="safety-note">150 ms 脉冲 · TTL 500 ms · 松键/失焦自动停止（车端 watchdog 兜底）</p>
+    <p class="safety-note">150 ms 脉冲 · 650 ms 车端 watchdog 锁零 · &gt;350 ms 自动降速 · &gt;900 ms 自动停机</p>
     <div v-if="showSafety" class="estop-row">
       <button
         v-if="!robot?.estop_active"
@@ -459,3 +511,37 @@ onUnmounted(() => {
     </div>
   </section>
 </template>
+
+<style scoped>
+.compact-manual-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.signal-pill {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid #cbd5e1;
+  background: #f1f5f9;
+  color: #475569;
+  white-space: nowrap;
+}
+.signal-pill.sig-ok {
+  border-color: #86efac;
+  background: #ecfdf5;
+  color: #15803d;
+}
+.signal-pill.sig-warn {
+  border-color: #fcd34d;
+  background: #fffbeb;
+  color: #b45309;
+}
+.signal-pill.sig-bad {
+  border-color: #fca5a5;
+  background: #fef2f2;
+  color: #dc2626;
+}
+</style>
