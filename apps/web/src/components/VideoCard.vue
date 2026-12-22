@@ -45,11 +45,13 @@ let disposed = false
 const MAX_RECONNECT_ATTEMPTS = 6
 const RECONNECT_BASE_DELAY_MS = 1000
 const RECONNECT_MAX_DELAY_MS = 10_000
-const ON_DEMAND_WAKE_MAX_ATTEMPTS = 8
+const ON_DEMAND_WAKE_MAX_ATTEMPTS = 12
 const ON_DEMAND_WAKE_DELAY_MS = 1200
+const ON_DEMAND_REWAKE_THROTTLE_MS = 4500
 let hadLiveSession = false
 let reconnectAttempts = 0
 let wakeAttempts = 0
+let lastWakeEmitAt = 0
 let reconnectTimer: number | undefined
 
 // 首帧门控 + 画面停滞看门狗（G3-R1）：
@@ -307,10 +309,21 @@ function resetReconnect(): void {
   hadLiveSession = false
 }
 
+function emitDemandWakeIfNeeded(streamId: string, force = false): void {
+  if (!props.demandStream) return
+  const nowMs = performance.now()
+  if (!force && nowMs - lastWakeEmitAt < ON_DEMAND_REWAKE_THROTTLE_MS) return
+  lastWakeEmitAt = nowMs
+  emit('connect-request', streamId)
+}
+
 function scheduleOnDemandWakeRetry(epoch: number, streamId: string): boolean {
   if (!props.demandStream || hadLiveSession || wakeAttempts >= ON_DEMAND_WAKE_MAX_ATTEMPTS) return false
   if (reconnectTimer !== undefined) return true
   wakeAttempts += 1
+  if (wakeAttempts >= 2) {
+    emitDemandWakeIfNeeded(streamId)
+  }
   state.value = 'CONNECTING'
   detail.value = `正在唤醒车端画面，等待流就绪 (${wakeAttempts}/${ON_DEMAND_WAKE_MAX_ATTEMPTS})…`
   reconnectTimer = window.setTimeout(() => {
@@ -366,6 +379,7 @@ async function disconnect(): Promise<void> {
 async function connect(): Promise<void> {
   resetReconnect()
   if (props.stream?.stream_id) {
+    lastWakeEmitAt = performance.now()
     emit('connect-request', props.stream.stream_id)
   }
   await startSession(false)
@@ -455,6 +469,9 @@ async function startSession(isReconnect: boolean): Promise<void> {
     peer = null
     if (video.value) video.value.srcObject = null
     if (isReconnect && hadLiveSession) {
+      if (props.demandStream && String(reason).includes('404')) {
+        emitDemandWakeIfNeeded(streamId)
+      }
       state.value = 'CONNECTING'
       detail.value = '重连失败，正在重试…'
       scheduleReconnect(epoch, streamId)

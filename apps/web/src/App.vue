@@ -316,6 +316,26 @@ const operatorSignalInfo = computed(() => {
   return { text: monitor.connected ? '良好' : '重连中', sev: monitor.connected ? 'ok' : 'warn' }
 })
 
+const operatorTaskInfo = computed(() => {
+  const status = robot.value?.robot_status as Record<string, unknown> | null | undefined
+  const rawState = typeof status?.current_task_state === 'string' ? status.current_task_state.trim() : ''
+  const rawLabel = typeof status?.current_task_label === 'string' ? status.current_task_label.trim() : ''
+  const rawDetail = typeof status?.current_task_detail === 'string' ? status.current_task_detail.trim() : ''
+  if (robot.value?.online_state === 'ONLINE' && rawState && rawLabel) {
+    let sev: 'ok' | 'active' | 'warn' | 'danger' | 'muted' = 'ok'
+    if (rawState === 'ESTOP' || rawState === 'OBSTACLE_TAKEOVER') sev = 'danger'
+    else if (rawState === 'OBSTACLE_WAIT' || rawState === 'PAUSED' || rawState === 'RC_MANUAL' || rawState === 'CLOUD_MANUAL') sev = 'warn'
+    else if (rawState === 'PATROL' || rawState === 'HOMING' || rawState === 'SPOT_RETURN' || rawState === 'NAV_SLOT' || rawState === 'ACTUATOR') sev = 'active'
+    else if (rawState === 'OFFLINE_STANDBY') sev = 'muted'
+    return { label: rawLabel, detail: rawDetail || rawLabel, sev }
+  }
+  if (activeTask.value) {
+    const label = taskTypeLabel(activeTask.value.type)
+    return { label, detail: label, sev: 'active' as const }
+  }
+  return { label: '空闲', detail: '当前无执行中任务', sev: 'muted' as const }
+})
+
 const userInitial = computed(() => (auth.user?.display_name || auth.user?.username || '?').slice(0, 1))
 
 watch(
@@ -491,6 +511,14 @@ function onUserMenuClick(data: { value?: unknown }): void {
             <span class="op-top-pill" :class="operatorSignalInfo.sev" data-testid="op-pill-signal">
               信号：<b>{{ operatorSignalInfo.text }}</b>
             </span>
+            <span
+              class="op-top-pill"
+              :class="operatorTaskInfo.sev"
+              :title="operatorTaskInfo.detail"
+              data-testid="op-pill-task"
+            >
+              状态：<b>{{ operatorTaskInfo.label }}</b>
+            </span>
           </div>
         </div>
         <div v-else class="status-area">
@@ -512,11 +540,9 @@ function onUserMenuClick(data: { value?: unknown }): void {
                 ><i v-for="(on, index) in batteryBars" :key="index" :class="{ full: on }"></i
               ></span>
             </span>
-            <span class="status-cell"
+            <span class="status-cell" :title="operatorTaskInfo.detail"
               ><TaskIcon class="status-icon" /><span>当前任务</span
-              ><b :class="sevLabel(sevClass.task)">{{
-                activeTask ? taskTypeLabel(activeTask.type) : '空闲'
-              }}</b></span
+              ><b :class="operatorTaskInfo.sev">{{ operatorTaskInfo.label }}</b></span
             >
             <span class="status-cell"
               ><LocationIcon class="status-icon" /><span>定位状态</span

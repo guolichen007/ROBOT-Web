@@ -535,6 +535,45 @@ describe('VideoCard bounded auto-reconnect（R2-15）', () => {
     wrapper.unmount()
   })
 
+  it('按需流（demandStream=true）连续 WHEP 404 时按节流间隔自动重发 connect-request 重新唤醒车端', async () => {
+    vi.useFakeTimers()
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'DELETE') {
+        return { ok: true, status: 200, headers: { get: () => null }, text: async () => '' }
+      }
+      return { ok: false, status: 404, headers: { get: () => null }, text: async () => 'not found' }
+    })
+    const wrapper = mount(VideoCard, {
+      props: {
+        stream: makeStream({
+          stream_id: 'firebot-vehicle-01-roof_thermal',
+          camera_type: 'roof_thermal',
+          playback_url: '/media/firebot-vehicle-01-roof_thermal/whep',
+        }),
+        title: '红外热成像',
+        active: true,
+        autoConnect: true,
+        demandStream: true,
+      },
+      global: {
+        stubs: {
+          't-button': { template: '<button class="connect-btn"><slot /></button>' },
+          FullscreenIcon: true,
+          VideoCameraIcon: true,
+        },
+      },
+    })
+    await flushPromises()
+    expect(wrapper.emitted('connect-request')?.length).toBe(1)
+
+    // 推进 6 秒（经过多次 1.2s 404 重试并跨越 4.5s 节流阈值），应自动再发一次唤醒请求
+    await vi.advanceTimersByTimeAsync(6_000)
+    await flushPromises()
+    expect((wrapper.emitted('connect-request')?.length ?? 0)).toBeGreaterThanOrEqual(2)
+    expect(wrapper.emitted('connect-request')?.[1]).toEqual(['firebot-vehicle-01-roof_thermal'])
+    wrapper.unmount()
+  })
+
   it('标签页切后台（document.hidden=true）时不触发停滞断连重连', async () => {
     vi.useFakeTimers()
     const wrapper = await mountCard(makeStream())

@@ -197,9 +197,17 @@ function stopActiveOnDemandStreams(): void {
   }
 }
 
+const ON_DEMAND_REWAKE_COOLDOWN_MS = 3500
+const lastDemandWakeAt: Record<VideoSourceType, number> = {
+  roof_rgb: 0,
+  depth_lidar: 0,
+  roof_thermal: 0,
+}
+
 function toggleSensorStream(source: VideoSourceType, enabled: boolean, slot: VideoSlotKey): void {
   sensorEnabled[source] = enabled
   if (ON_DEMAND_VIDEO_SOURCES.has(source)) {
+    if (enabled) lastDemandWakeAt[source] = Date.now()
     void sendStreamDemand(source, enabled, false)
   }
   trackUiClick(enabled ? 'ENABLE_VIDEO_STREAM' : 'DISABLE_VIDEO_STREAM', {
@@ -223,6 +231,14 @@ function onVideoCardManualDisconnect(source: VideoSourceType, slot: VideoSlotKey
   if (ON_DEMAND_VIDEO_SOURCES.has(source) && sensorEnabled[source]) {
     toggleSensorStream(source, false, slot)
   }
+}
+
+function onVideoCardConnectRequest(source: VideoSourceType): void {
+  if (!ON_DEMAND_VIDEO_SOURCES.has(source) || !sensorEnabled[source] || props.cloudPaused) return
+  const nowMs = Date.now()
+  if (nowMs - (lastDemandWakeAt[source] || 0) < ON_DEMAND_REWAKE_COOLDOWN_MS) return
+  lastDemandWakeAt[source] = nowMs
+  void sendStreamDemand(source, true, false)
 }
 
 function assignVideoSlot(slot: VideoSlotKey, targetSource: VideoSourceType): void {
@@ -388,6 +404,88 @@ const ioInputBits = computed<number>(() => {
 const actuatorStatusText = computed<string>(() => {
   const raw = robotStatusRaw.value.actuator_status
   return typeof raw === 'string' ? raw.trim() : ''
+})
+
+type LiveTaskTone = 'running' | 'warning' | 'danger' | 'manual' | 'paused' | 'idle' | 'muted'
+const liveRunningTask = computed<{
+  state: string
+  label: string
+  detail: string
+  tone: LiveTaskTone
+}>(() => {
+  if (props.robot?.online_state !== 'ONLINE') {
+    return {
+      state: 'OFFLINE',
+      label: '车辆离线待连',
+      detail: '等待车辆上线并回传状态',
+      tone: 'muted',
+    }
+  }
+  const rs = robotStatusRaw.value
+  const rawState = typeof rs.current_task_state === 'string' ? rs.current_task_state.trim() : ''
+  const rawLabel = typeof rs.current_task_label === 'string' ? rs.current_task_label.trim() : ''
+  const rawDetail = typeof rs.current_task_detail === 'string' ? rs.current_task_detail.trim() : ''
+  if (rawState && rawLabel) {
+    let tone: LiveTaskTone = 'idle'
+    if (rawState === 'ESTOP' || rawState === 'OBSTACLE_TAKEOVER') tone = 'danger'
+    else if (rawState === 'OBSTACLE_WAIT') tone = 'warning'
+    else if (rawState === 'RC_MANUAL' || rawState === 'CLOUD_MANUAL') tone = 'manual'
+    else if (
+      rawState === 'PATROL' ||
+      rawState === 'HOMING' ||
+      rawState === 'SPOT_RETURN' ||
+      rawState === 'NAV_SLOT' ||
+      rawState === 'ACTUATOR'
+    ) {
+      tone = 'running'
+    } else if (rawState === 'PAUSED') tone = 'paused'
+    else if (rawState === 'OFFLINE_STANDBY') tone = 'muted'
+    return {
+      state: rawState,
+      label: rawLabel,
+      detail: rawDetail || rawLabel,
+      tone,
+    }
+  }
+  if (!isVehicleStarted.value) {
+    return {
+      state: 'OFFLINE_STANDBY',
+      label: '车辆未启动',
+      detail: '底盘与导航未启动，点击「启动车辆」后可执行任务',
+      tone: 'muted',
+    }
+  }
+  if (chassisMode.value === 'MANUAL') {
+    return {
+      state: 'RC_MANUAL',
+      label: chassisRcOverride.value ? '手柄手动接管' : '底盘手动模式',
+      detail: '当前为物理遥控器/手动模式，自动任务暂停',
+      tone: 'manual',
+    }
+  }
+  if (actuatorStatusText.value && !['空闲', '已停止'].includes(actuatorStatusText.value)) {
+    return {
+      state: 'ACTUATOR',
+      label: '防火机构动作中',
+      detail: actuatorStatusText.value,
+      tone: 'running',
+    }
+  }
+  if (props.activeTask) {
+    const tLabel = taskTypeLabel(props.activeTask.type)
+    return {
+      state: 'ACTIVE_TASK',
+      label: `${tLabel}执行中`,
+      detail: `${tLabel}${props.activeTask.task_code ? ` · ${props.activeTask.task_code}` : ''}`,
+      tone: 'running',
+    }
+  }
+  return {
+    state: 'IDLE',
+    label: '待命空闲',
+    detail: '车辆已启动，等待下发巡检或定点指令',
+    tone: 'idle',
+  }
 })
 
 function isLimitTriggered(bitIndex: number): boolean {
@@ -2340,6 +2438,7 @@ const combinedTaskRows = computed(() => {
                   :auto-connect="true"
                   :demand-stream="videoSlots.primary !== 'roof_rgb'"
                   prominent
+                  @connect-request="onVideoCardConnectRequest(videoSlots.primary)"
                   @manual-disconnect="onVideoCardManualDisconnect(videoSlots.primary, 'primary')"
                 />
                 <div v-else-if="cloudPaused" class="op-video-standby" data-testid="op-video-paused-primary">
@@ -2407,6 +2506,7 @@ const combinedTaskRows = computed(() => {
                     :auto-connect="true"
                     :demand-stream="videoSlots.topRight !== 'roof_rgb'"
                     prominent
+                    @connect-request="onVideoCardConnectRequest(videoSlots.topRight)"
                     @manual-disconnect="onVideoCardManualDisconnect(videoSlots.topRight, 'topRight')"
                   />
                   <div v-else-if="cloudPaused" class="op-video-standby compact">
@@ -2472,6 +2572,7 @@ const combinedTaskRows = computed(() => {
                     :auto-connect="true"
                     :demand-stream="videoSlots.bottomRight !== 'roof_rgb'"
                     prominent
+                    @connect-request="onVideoCardConnectRequest(videoSlots.bottomRight)"
                     @manual-disconnect="onVideoCardManualDisconnect(videoSlots.bottomRight, 'bottomRight')"
                   />
                   <div v-else-if="cloudPaused" class="op-video-standby compact">
@@ -2546,8 +2647,14 @@ const combinedTaskRows = computed(() => {
               >
                 ROS网关：<b>{{ rosGatewayConnected ? '已连接' : '未连接' }}</b>
               </span>
-              <span class="op-status-chip">
-                任务：<b>{{ activeTask ? taskTypeLabel(activeTask.type) : '空闲' }}</b>
+              <span
+                class="op-status-chip op-task-live-chip"
+                :class="`tone-${liveRunningTask.tone}`"
+                :title="liveRunningTask.detail"
+                data-testid="op-live-task-badge"
+              >
+                <i class="op-task-live-dot" />
+                运行状态：<b>{{ liveRunningTask.label }}</b>
               </span>
               <span class="op-status-chip" :class="{ frozen: motionFrozen }">
                 {{ motionFrozen ? '实车控制：已冻结' : '运动准入：就绪' }}
@@ -2752,6 +2859,16 @@ const combinedTaskRows = computed(() => {
                   <span class="op-mini-kv" :class="{ fault: activeWheelFaults.length > 0 }">
                     舵轮：<b>{{ activeWheelFaults.length ? `${activeWheelFaults.length}故障` : '8路正常' }}</b>
                   </span>
+                </div>
+                <div
+                  class="op-live-task-strip"
+                  :class="`tone-${liveRunningTask.tone}`"
+                  :title="liveRunningTask.detail"
+                  data-testid="op-live-task-strip"
+                >
+                  <i class="op-task-live-dot" />
+                  <strong class="op-live-task-label">{{ liveRunningTask.label }}</strong>
+                  <span class="op-live-task-detail">{{ liveRunningTask.detail }}</span>
                 </div>
               </div>
 
@@ -4478,6 +4595,131 @@ const combinedTaskRows = computed(() => {
 
 .op-mini-kv.fault b {
   color: #dc2626;
+}
+
+.op-task-live-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 260px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.op-task-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: #94a3b8;
+}
+
+.op-task-live-chip.tone-running,
+.op-live-task-strip.tone-running {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: #1d4ed8;
+}
+
+.op-task-live-chip.tone-running .op-task-live-dot,
+.op-live-task-strip.tone-running .op-task-live-dot {
+  background: #2563eb;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.22);
+}
+
+.op-task-live-chip.tone-warning,
+.op-live-task-strip.tone-warning {
+  background: #fffbeb;
+  border-color: #fcd34d;
+  color: #b45309;
+}
+
+.op-task-live-chip.tone-warning .op-task-live-dot,
+.op-live-task-strip.tone-warning .op-task-live-dot {
+  background: #f59e0b;
+}
+
+.op-task-live-chip.tone-danger,
+.op-live-task-strip.tone-danger {
+  background: #fef2f2;
+  border-color: #fca5a5;
+  color: #b91c1c;
+}
+
+.op-task-live-chip.tone-danger .op-task-live-dot,
+.op-live-task-strip.tone-danger .op-task-live-dot {
+  background: #dc2626;
+}
+
+.op-task-live-chip.tone-manual,
+.op-live-task-strip.tone-manual {
+  background: #f5f3ff;
+  border-color: #c4b5fd;
+  color: #6d28d9;
+}
+
+.op-task-live-chip.tone-manual .op-task-live-dot,
+.op-live-task-strip.tone-manual .op-task-live-dot {
+  background: #7c3aed;
+}
+
+.op-task-live-chip.tone-paused,
+.op-live-task-strip.tone-paused {
+  background: #fff7ed;
+  border-color: #fdba74;
+  color: #c2410c;
+}
+
+.op-task-live-chip.tone-paused .op-task-live-dot,
+.op-live-task-strip.tone-paused .op-task-live-dot {
+  background: #ea580c;
+}
+
+.op-task-live-chip.tone-idle,
+.op-live-task-strip.tone-idle {
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+  color: #047857;
+}
+
+.op-task-live-chip.tone-idle .op-task-live-dot,
+.op-live-task-strip.tone-idle .op-task-live-dot {
+  background: #10b981;
+}
+
+.op-task-live-chip.tone-muted,
+.op-live-task-strip.tone-muted {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  color: #64748b;
+}
+
+.op-live-task-strip {
+  height: 28px;
+  border-radius: 7px;
+  border: 1px solid #dbe4f0;
+  padding: 0 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  min-width: 0;
+}
+
+.op-live-task-label {
+  font-weight: 700;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.op-live-task-detail {
+  color: inherit;
+  opacity: 0.82;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 
 .op-slot-nav-row {

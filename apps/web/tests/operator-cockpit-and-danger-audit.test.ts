@@ -184,10 +184,21 @@ describe('DangerousActionModal & OperatorWorkstation', () => {
     expect((wrapper.find('[data-testid="op-left-tab-manual"]').element as HTMLButtonElement).disabled).toBe(true)
     expect((wrapper.find('[data-testid="op-left-tab-mechanisms"]').element as HTMLButtonElement).disabled).toBe(true)
 
-    // Start vehicle -> controls unlock
-    ;(wrapper.vm as unknown as { robotObj: Record<string, unknown> }).robotObj = startedRobot
+    // Start vehicle -> controls unlock & live running task state renders from robot_status
+    ;(wrapper.vm as unknown as { robotObj: Record<string, unknown> }).robotObj = {
+      ...startedRobot,
+      robot_status: {
+        ...(startedRobot.robot_status as Record<string, unknown>),
+        current_task_state: 'PATROL',
+        current_task_label: '巡检中 · 路线 2（第 3/8 点）',
+        current_task_detail: '正在沿路线 2自主巡检（第 3/8 点）',
+      },
+    }
     await nextTick()
     expect(wrapper.find('[data-testid="op-vehicle-started-badge"]').text()).toContain('已启动')
+    expect(wrapper.find('[data-testid="op-live-task-badge"]').text()).toContain('巡检中 · 路线 2（第 3/8 点）')
+    expect(wrapper.find('[data-testid="op-live-task-strip"]').text()).toContain('巡检中 · 路线 2（第 3/8 点）')
+    expect(wrapper.find('[data-testid="op-live-task-strip"]').classes()).toContain('tone-running')
     expect((wrapper.find('[data-testid="op-left-tab-manual"]').element as HTMLButtonElement).disabled).toBe(false)
     expect((wrapper.find('[data-testid="op-left-tab-mechanisms"]').element as HTMLButtonElement).disabled).toBe(false)
 
