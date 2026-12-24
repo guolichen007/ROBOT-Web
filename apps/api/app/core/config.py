@@ -58,6 +58,8 @@ class Settings(BaseSettings):
     mqtt_reconnect_max_delay: float = Field(default=30.0, ge=1.0)
     media_publish_token: str = "dev-media-publisher-token"
     media_publish_token_file: str | None = None
+    asr_service_url: str = "http://10.240.1.1:18090"
+    asr_timeout_seconds: float = Field(default=12.0, ge=1.0, le=60.0)
 
     jwt_secret: str = "dev-only-jwt-secret-change-before-server"
     jwt_secret_file: str | None = None

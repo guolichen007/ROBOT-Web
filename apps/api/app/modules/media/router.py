@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import asyncio
 import hmac
+import json
 import logging
+import urllib.error
+import urllib.request
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import jwt
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 from sqlalchemy import or_, select
 
@@ -287,6 +291,60 @@ def stream_demand(
         "queued": True,
         "ttl_s": ttl_s,
         "command_id": cmd.command_id,
+    }
+
+
+def _call_asr_service(url: str, wav_bytes: bytes, timeout_s: float) -> dict:
+    req = urllib.request.Request(
+        url,
+        data=wav_bytes,
+        headers={"Content-Type": "audio/wav"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+        raw = resp.read().decode("utf-8", errors="replace")
+        return json.loads(raw)
+
+
+@router.post("/voice/transcribe")
+async def transcribe_voice(
+    request: Request,
+    _auth: AuthContext = Depends(require_permission("robot.read")),
+) -> dict:
+    wav_bytes = await request.body()
+    if len(wav_bytes) < 44:
+        raise PlatformError("INVALID_AUDIO", "音频内容过短，请按住麦克风说话后再松开", status_code=400)
+    if len(wav_bytes) > 2_500_000:
+        raise PlatformError("AUDIO_TOO_LARGE", "单次语音录制过长，请控制在 30 秒以内", status_code=413)
+    if wav_bytes[:4] != b"RIFF" or wav_bytes[8:12] != b"WAVE":
+        raise PlatformError("INVALID_AUDIO", "仅支持 16kHz WAV 音频格式", status_code=400)
+
+    settings = get_settings()
+    asr_base = (settings.asr_service_url or "").strip().rstrip("/")
+    if not asr_base:
+        raise PlatformError("ASR_UNAVAILABLE", "云端语音识别服务未配置", status_code=503)
+
+    try:
+        result = await asyncio.to_thread(
+            _call_asr_service,
+            f"{asr_base}/transcribe",
+            wav_bytes,
+            float(settings.asr_timeout_seconds),
+        )
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+        logger.warning("Cloud ASR request failed: %s", exc)
+        raise PlatformError(
+            "ASR_UNAVAILABLE",
+            "云端语音识别服务暂不可用，可直接输入文字播报",
+            status_code=503,
+        ) from exc
+
+    text = str(result.get("text") or "").strip()
+    latency_ms = int(result.get("latency_ms") or 0)
+    return {
+        "text": text,
+        "engine": "cloud_asr",
+        "latency_ms": latency_ms,
     }
 
 

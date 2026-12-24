@@ -6,6 +6,7 @@ import StateChip from '@/components/StateChip.vue'
 import VideoCard from '@/components/VideoCard.vue'
 import { confirmDangerousAction } from '@/composables/useDangerousAction'
 import { api } from '@/lib/api'
+import { encodePcmToWav16k } from '@/lib/audioWav'
 import {
   fetchPatrolRoutes,
   fetchPatrolSchedules,
@@ -1251,7 +1252,8 @@ function onPreviewSlotClick(code: string): void {
   })
 }
 
-// ==================== 方案 A：真实麦克风拉取音频 (getUserMedia+实时音量条) + 语音转文字 + 车端 /voice/speak ====================
+// ==================== 方案 A：USB 麦克风真实录音 (16kHz WAV) + 云端离线中文转写 + 车端 /voice/speak ====================
+const MIC_STORAGE_KEY = 'firebot_selected_mic_id'
 const voiceText = ref('')
 const voiceLoop = ref(false)
 const voicePlaying = ref(false)
@@ -1260,17 +1262,35 @@ const pttSeconds = ref(0)
 const sttStatusText = ref('')
 const micLevel = ref(0)
 const micDevices = ref<Array<{ deviceId: string; label: string }>>([])
-const selectedMicId = ref('')
+const selectedMicId = ref(
+  typeof window !== 'undefined' ? window.localStorage.getItem(MIC_STORAGE_KEY) || '' : '',
+)
 let pttTimer = 0
 let recognition: SpeechRecognitionLike | null = null
 let micStream: MediaStream | null = null
 let micAudioCtx: AudioContext | null = null
+let micProcessorNode: ScriptProcessorNode | null = null
+let micZeroGainNode: GainNode | null = null
+let micSourceNode: MediaStreamAudioSourceNode | null = null
 let micRafId = 0
+let recordedPcmChunks: Float32Array[] = []
+let recordedSampleRate = 16_000
+let maxMicLevelDuringPtt = 0
 let sttFinalText = ''
 let sttInterimText = ''
 let sttHadError = ''
 let sttFinishTimer = 0
 let pttSessionId = 0
+
+watch(selectedMicId, (val) => {
+  if (typeof window === 'undefined') return
+  try {
+    if (val) window.localStorage.setItem(MIC_STORAGE_KEY, val)
+    else window.localStorage.removeItem(MIC_STORAGE_KEY)
+  } catch {
+    /* ignore storage unavailable */
+  }
+})
 
 const QUICK_BROADCASTS = [
   { code: 'obstacle', label: '前方有障碍物', text: '前方检测到障碍物，请注意避让' },
@@ -1287,6 +1307,14 @@ function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
   return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null
 }
 
+function isPreferredUsbMic(label: string): boolean {
+  return /usb|usbaudio/i.test(label) && !/virtual|todesk|loopback/i.test(label)
+}
+
+function isVirtualMic(label: string): boolean {
+  return /virtual|todesk|loopback|vb-audio/i.test(label)
+}
+
 async function refreshMicDevices(): Promise<void> {
   if (!navigator.mediaDevices?.enumerateDevices) return
   try {
@@ -1298,19 +1326,53 @@ async function refreshMicDevices(): Promise<void> {
         label: d.label || `麦克风 ${idx + 1}`,
       }))
     micDevices.value = inputs
-    if (!selectedMicId.value && inputs.length > 0) {
-      const usb = inputs.find((d) => /usb/i.test(d.label))
-      selectedMicId.value = usb ? usb.deviceId : inputs[0].deviceId
+    if (inputs.length === 0) return
+
+    const usb = inputs.find((d) => isPreferredUsbMic(d.label))
+    const current = inputs.find((d) => d.deviceId === selectedMicId.value)
+    // 优先自动锁定实体 USB 麦克风，避免 ToDesk 等虚拟麦克风抢占默认设备
+    if (!current || (usb && isVirtualMic(current.label))) {
+      const physical = usb ?? inputs.find((d) => !isVirtualMic(d.label)) ?? inputs[0]
+      selectedMicId.value = physical.deviceId
     }
   } catch {
     /* ignore until permission granted */
   }
 }
 
+function handleMicDeviceChange(): void {
+  void refreshMicDevices()
+}
+
 function stopMicVolumeCapture(): void {
   if (micRafId) {
     window.cancelAnimationFrame(micRafId)
     micRafId = 0
+  }
+  if (micProcessorNode) {
+    try {
+      micProcessorNode.onaudioprocess = null
+      micProcessorNode.disconnect()
+    } catch {
+      /* ignore */
+    }
+    micProcessorNode = null
+  }
+  if (micZeroGainNode) {
+    try {
+      micZeroGainNode.disconnect()
+    } catch {
+      /* ignore */
+    }
+    micZeroGainNode = null
+  }
+  if (micSourceNode) {
+    try {
+      micSourceNode.disconnect()
+    } catch {
+      /* ignore */
+    }
+    micSourceNode = null
   }
   if (micStream) {
     for (const track of micStream.getTracks()) {
@@ -1338,10 +1400,24 @@ async function startMicVolumeCapture(): Promise<{ ok: boolean; error?: string }>
     return { ok: false, error: secureHint }
   }
   try {
-    const constraints = {
+    recordedPcmChunks = []
+    recordedSampleRate = 16_000
+    maxMicLevelDuringPtt = 0
+    const constraints: MediaStreamConstraints = {
       audio: selectedMicId.value
-        ? { deviceId: { ideal: selectedMicId.value }, echoCancellation: true, noiseSuppression: true }
-        : { echoCancellation: true, noiseSuppression: true },
+        ? {
+            deviceId: { ideal: selectedMicId.value },
+            channelCount: 1,
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          }
+        : {
+            channelCount: 1,
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
     }
     const stream = await navigator.mediaDevices.getUserMedia(constraints)
     if (!pttActive.value) {
@@ -1354,11 +1430,40 @@ async function startMicVolumeCapture(): Promise<{ ok: boolean; error?: string }>
       window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
     if (AudioCtx) {
       const ctx = new AudioCtx()
+      if (ctx.state === 'suspended') {
+        try {
+          await ctx.resume()
+        } catch {
+          /* ignore */
+        }
+      }
       micAudioCtx = ctx
+      recordedSampleRate = ctx.sampleRate || 48_000
       const analyser = ctx.createAnalyser()
       analyser.fftSize = 256
       const src = ctx.createMediaStreamSource(stream)
+      micSourceNode = src
       src.connect(analyser)
+
+      // 同步录制原始 mono Float32 PCM，松开后打包 16kHz WAV 发给云端离线中文识别（国内免 VPN 全浏览器通用）
+      if (typeof ctx.createScriptProcessor === 'function') {
+        const processor = ctx.createScriptProcessor(4096, 1, 1)
+        const zeroGain = ctx.createGain()
+        zeroGain.gain.value = 0
+        processor.onaudioprocess = (event: AudioProcessingEvent) => {
+          if (!pttActive.value) return
+          const input = event.inputBuffer.getChannelData(0)
+          if (input && input.length > 0) {
+            recordedPcmChunks.push(new Float32Array(input))
+          }
+        }
+        src.connect(processor)
+        processor.connect(zeroGain)
+        zeroGain.connect(ctx.destination)
+        micProcessorNode = processor
+        micZeroGainNode = zeroGain
+      }
+
       const buf = new Uint8Array(analyser.frequencyBinCount)
       const tick = () => {
         if (!pttActive.value || !micAudioCtx) return
@@ -1366,7 +1471,9 @@ async function startMicVolumeCapture(): Promise<{ ok: boolean; error?: string }>
         let sum = 0
         for (let i = 0; i < buf.length; i += 1) sum += buf[i]
         const avg = sum / (buf.length || 1)
-        micLevel.value = Math.min(100, Math.round(avg * 2.4))
+        const level = Math.min(100, Math.round(avg * 2.4))
+        micLevel.value = level
+        if (level > maxMicLevelDuringPtt) maxMicLevelDuringPtt = level
         micRafId = window.requestAnimationFrame(tick)
       }
       tick()
@@ -1378,7 +1485,7 @@ async function startMicVolumeCapture(): Promise<{ ok: boolean; error?: string }>
       return { ok: false, error: '浏览器拒绝了麦克风权限，请在地址栏左侧开启麦克风后重试' }
     }
     if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-      return { ok: false, error: '未检测到可用麦克风设备，请插入麦克风或直接输入文字播报' }
+      return { ok: false, error: '未检测到可用麦克风设备，请插入 USB 麦克风或直接输入文字播报' }
     }
     return { ok: false, error: '麦克风初始化失败，请检查系统录音权限或直接输入文字' }
   }
@@ -1462,57 +1569,114 @@ async function startPttStt(): Promise<void> {
     return
   }
 
-  // 2) 同时启动浏览器语音识别（SpeechRecognition）将采集声音实时转为文字
+  // 2) 优先使用云端离线中文识别（支持任意浏览器+USB麦克风+免VPN）；浏览器内置识别仅作实时预览与兜底
+  sttStatusText.value = '正在收音…（松开自动识别并播报）'
   const Ctor = getSpeechRecognitionCtor()
-  if (!Ctor) {
-    sttStatusText.value = '麦克风已采集声音（当前浏览器无内置转写引擎，可直接输入文字播报）'
-    return
+  if (Ctor) {
+    try {
+      const rec = new Ctor()
+      rec.lang = 'zh-CN'
+      rec.continuous = true
+      rec.interimResults = true
+      rec.onresult = (event) => {
+        if (sessionId !== pttSessionId) return
+        let finalPart = ''
+        let interimPart = ''
+        const startIdx = typeof event.resultIndex === 'number' ? event.resultIndex : 0
+        for (let i = startIdx; i < event.results.length; i += 1) {
+          const res = event.results[i]
+          const text = res?.[0]?.transcript ?? ''
+          if (res?.isFinal) finalPart += text
+          else interimPart += text
+        }
+        if (finalPart) sttFinalText += finalPart
+        sttInterimText = interimPart
+        const merged = (sttFinalText + sttInterimText).trim()
+        if (merged) {
+          voiceText.value = merged
+        }
+      }
+      rec.onerror = (err) => {
+        if (sessionId !== pttSessionId) return
+        const code = err?.error || ''
+        sttHadError = code
+        // 若已有本地 PCM 录音，忽略浏览器 network 报错，松开后由云端离线模型完成转写
+        if (recordedPcmChunks.length === 0) {
+          if (code === 'not-allowed' || code === 'service-not-allowed') {
+            sttStatusText.value = '语音识别权限被拒绝，请在浏览器地址栏允许麦克风'
+          }
+        }
+      }
+      rec.onend = () => {
+        if (recognition === rec) recognition = null
+      }
+      recognition = rec
+      rec.start()
+    } catch {
+      /* 云端 ASR 兜底，不阻塞录音 */
+    }
   }
-  sttStatusText.value = '正在收音并转文字…（松开自动结束并播报）'
+}
+
+async function transcribeRecordedPcm(
+  chunks: Float32Array[],
+  sampleRate: number,
+  duration: number,
+  peakLevel: number,
+  sessionId: number,
+): Promise<void> {
+  if (sessionId !== pttSessionId) return
+  sttStatusText.value = '云端语音识别中…'
   try {
-    const rec = new Ctor()
-    rec.lang = 'zh-CN'
-    rec.continuous = true
-    rec.interimResults = true
-    rec.onresult = (event) => {
-      if (sessionId !== pttSessionId) return
-      let finalPart = ''
-      let interimPart = ''
-      const startIdx = typeof event.resultIndex === 'number' ? event.resultIndex : 0
-      for (let i = startIdx; i < event.results.length; i += 1) {
-        const res = event.results[i]
-        const text = res?.[0]?.transcript ?? ''
-        if (res?.isFinal) finalPart += text
-        else interimPart += text
-      }
-      if (finalPart) sttFinalText += finalPart
-      sttInterimText = interimPart
-      const merged = (sttFinalText + sttInterimText).trim()
-      if (merged) {
-        voiceText.value = merged
-      }
+    const wavBlob = encodePcmToWav16k(chunks, sampleRate)
+    const { data } = await api.post<{ text?: string; engine?: string; latency_ms?: number }>(
+      '/media/voice/transcribe',
+      wavBlob,
+      {
+        headers: { 'Content-Type': 'audio/wav' },
+        timeout: 15_000,
+      },
+    )
+    if (sessionId !== pttSessionId) return
+    const cloudText = (data?.text || '').trim()
+    const fallbackBrowserText = (sttFinalText + sttInterimText).trim()
+    const recognized = cloudText || fallbackBrowserText
+    trackUiClick('VOICE_PTT', {
+      target: 'voice-stt',
+      label: `语音收音转文字（${duration}s）`,
+      category: 'VOICE',
+      riskLevel: 'INFO',
+      robotId: props.robot?.vehicle_id,
+      detail: {
+        duration_s: duration,
+        recognized: Boolean(recognized),
+        engine: cloudText ? 'cloud_asr' : fallbackBrowserText ? 'browser_stt' : 'none',
+        latency_ms: data?.latency_ms ?? null,
+        peak_level: peakLevel,
+      },
+    })
+    if (recognized) {
+      voiceText.value = recognized
+      sttStatusText.value = '已识别完成，已填入播报框并下发'
+      sendVoiceSpeak(recognized, voiceLoop.value, cloudText ? 'ptt_cloud_asr' : 'ptt_stt')
+    } else if (peakLevel < 3) {
+      sttStatusText.value = '未检测到人声，请确认 USB 麦克风红灯闪烁（绿灯为静音）'
+      emit('toast', '未检测到人声，请确认 USB 麦克风红灯闪烁（绿灯为静音）')
+    } else {
+      sttStatusText.value = '未识别到清晰文字，请靠近麦克风重试或直接输入文字播报'
+      emit('toast', '未识别到清晰文字，请靠近麦克风重试或直接输入文字播报')
     }
-    rec.onerror = (err) => {
-      if (sessionId !== pttSessionId) return
-      const code = err?.error || ''
-      sttHadError = code
-      if (code === 'not-allowed' || code === 'service-not-allowed') {
-        sttStatusText.value = '语音识别权限被拒绝，请在浏览器地址栏允许麦克风'
-      } else if (code === 'network') {
-        sttStatusText.value = '麦克风已收音，但在线语音转写网络受限（建议改用 Edge 浏览器或直接输入文字）'
-      } else if (code === 'no-speech') {
-        sttStatusText.value = '麦克风收音中，未检测到清晰人声，请靠近麦克风说话'
-      } else if (code && code !== 'aborted') {
-        sttStatusText.value = `语音转写提示：${code}`
-      }
-    }
-    rec.onend = () => {
-      if (recognition === rec) recognition = null
-    }
-    recognition = rec
-    rec.start()
   } catch {
-    sttStatusText.value = '麦克风已拉取音频，语音转写初始化失败，可直接输入文字播报'
+    if (sessionId !== pttSessionId) return
+    const fallbackBrowserText = (sttFinalText + sttInterimText).trim()
+    if (fallbackBrowserText) {
+      voiceText.value = fallbackBrowserText
+      sttStatusText.value = '已识别完成，已填入播报框并下发'
+      sendVoiceSpeak(fallbackBrowserText, voiceLoop.value, 'ptt_stt')
+    } else {
+      sttStatusText.value = '云端语音识别暂不可用，可直接输入文字播报'
+      emit('toast', '云端语音识别暂不可用，可直接输入文字点击「播报」')
+    }
   }
 }
 
@@ -1533,7 +1697,7 @@ function finalizePttResult(duration: number, sessionId: number): void {
     sttStatusText.value = '已识别完成，已填入播报框并下发'
     sendVoiceSpeak(recognized, voiceLoop.value, 'ptt_stt')
   } else if (sttHadError === 'network') {
-    emit('toast', '麦克风已收音，但 Chrome 在线转写服务不可达；建议使用 Edge 浏览器或直接输入文字点击「播报」')
+    emit('toast', '麦克风已收音，但在线转写服务不可达；请稍后重试或直接输入文字点击「播报」')
   } else {
     sttStatusText.value = '收音已结束，未识别到文字（可直接输入后点击播报）'
     emit('toast', '未识别到文字，请靠近麦克风重试或直接输入文字播报')
@@ -1547,7 +1711,26 @@ function stopPttStt(): void {
   window.clearInterval(pttTimer)
   const duration = Number(pttSeconds.value.toFixed(1))
   pttSeconds.value = 0
+  const chunks = recordedPcmChunks
+  const sampleRate = recordedSampleRate
+  const peakLevel = maxMicLevelDuringPtt
+  recordedPcmChunks = []
   stopMicVolumeCapture()
+
+  if (chunks.length > 0 && duration >= 0.2) {
+    if (recognition) {
+      const activeRec = recognition
+      recognition = null
+      activeRec.onend = null
+      try {
+        activeRec.stop()
+      } catch {
+        /* ignore */
+      }
+    }
+    void transcribeRecordedPcm(chunks, sampleRate, duration, peakLevel, sessionId)
+    return
+  }
 
   if (recognition) {
     const activeRec = recognition
@@ -1889,6 +2072,7 @@ watch(
 
 onMounted(() => {
   void refreshMicDevices()
+  navigator.mediaDevices?.addEventListener?.('devicechange', handleMicDeviceChange)
   void loadAuthorizedPatrolCatalog()
   window.addEventListener('blur', stopPttStt)
   onDemandKeepaliveTimer = window.setInterval(() => {
@@ -1902,6 +2086,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  navigator.mediaDevices?.removeEventListener?.('devicechange', handleMicDeviceChange)
   window.removeEventListener('blur', stopPttStt)
   window.clearInterval(onDemandKeepaliveTimer)
   window.clearInterval(obstacleDurationTimer)
@@ -2939,10 +3124,11 @@ const combinedTaskRows = computed(() => {
                   </div>
                   <div class="op-voice-head-right">
                     <select
-                      v-if="micDevices.length > 1"
+                      v-if="micDevices.length >= 1"
                       v-model="selectedMicId"
                       class="op-mic-select"
                       aria-label="选择麦克风"
+                      title="当前收音麦克风（插拔 USB 麦克风自动优先选中）"
                       data-testid="op-mic-select"
                     >
                       <option v-for="m in micDevices" :key="m.deviceId" :value="m.deviceId">
