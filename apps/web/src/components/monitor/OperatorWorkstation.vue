@@ -67,13 +67,23 @@ interface LocalScheduleItem {
   doneCount: number
 }
 
+interface R002MechanismAction {
+  key: string
+  label: string
+  reg: string
+  regs: Array<[number, number]>
+  kind?: 'run' | 'stop'
+  limitBitIndex?: number
+  limitBlockedLabel?: string
+}
+
 interface R002MechanismSpec {
   id: 'lift' | 'winch' | 'doors' | 'frame' | 'water_valve'
   label: string
   modbusRange: string
   note: string
   limits: Array<{ key: string; label: string; bitIndex: number }>
-  actions: Array<{ key: string; label: string; reg: string; regs: Array<[number, number]> }>
+  actions: R002MechanismAction[]
 }
 
 const props = withDefaults(
@@ -150,7 +160,7 @@ let onDemandKeepaliveTimer = 0
 const videoSlots = reactive<Record<VideoSlotKey, VideoSourceType>>({
   primary: 'roof_rgb',
   topRight: 'depth_lidar',
-  bottomRight: 'roof_thermal',
+  bottomRight: 'depth_lidar_rear',
 })
 
 // 按需开启状态：四路独立控制（RGB 默认开；前雷达深度、后雷达深度、红外热成像各自独立按需开启与 300s 自动停流）
@@ -280,29 +290,20 @@ function assignVideoSlot(slot: VideoSlotKey, targetSource: VideoSourceType): voi
   })
 }
 
-function applyRgbDualDepthLayout(): void {
+function ensureManualVideoStreams(): void {
+  // 进入手动遥控时，自动布局为 RGB + 前雷达深度 + 后雷达深度，并自动拉起三路画面保障遥控视野
   videoSlots.primary = 'roof_rgb'
   videoSlots.topRight = 'depth_lidar'
   videoSlots.bottomRight = 'depth_lidar_rear'
   sensorEnabled.roof_rgb = true
-  emit('toast', '已切换至 RGB + 前雷达深度 + 后雷达深度 布局（前/后深度可分别按需开启）')
-}
-
-function resetDefaultVideoLayout(): void {
-  const wasFrontDepth = sensorEnabled.depth_lidar
-  const wasRearDepth = sensorEnabled.depth_lidar_rear
-  const wasThermal = sensorEnabled.roof_thermal
-  videoSlots.primary = 'roof_rgb'
-  videoSlots.topRight = 'depth_lidar'
-  videoSlots.bottomRight = 'roof_thermal'
-  sensorEnabled.roof_rgb = true
-  sensorEnabled.depth_lidar = false
-  sensorEnabled.depth_lidar_rear = false
-  sensorEnabled.roof_thermal = false
-  if (wasFrontDepth) void sendStreamDemand('depth_lidar', false, false)
-  if (wasRearDepth) void sendStreamDemand('depth_lidar_rear', false, false)
-  if (wasThermal) void sendStreamDemand('roof_thermal', false, false)
-  emit('toast', '已恢复默认视频布局（仅开启 RGB，前/后深度与红外按需开启）')
+  const needFront = !sensorEnabled.depth_lidar
+  const needRear = !sensorEnabled.depth_lidar_rear
+  sensorEnabled.depth_lidar = true
+  sensorEnabled.depth_lidar_rear = true
+  if (!props.cloudPaused) {
+    if (needFront) void sendStreamDemand('depth_lidar', true, false)
+    if (needRear) void sendStreamDemand('depth_lidar_rear', true, false)
+  }
 }
 
 // ==================== 车端实时状态派生（底盘模式 / 障碍距离 / 8路舵轮故障 / 8路限位） ====================
@@ -898,6 +899,13 @@ async function switchLeftTab(next: LeftPanelTab): Promise<void> {
     }
   }
   leftPanelTab.value = next
+  if (next === 'manual') {
+    ensureManualVideoStreams()
+    // 点击打开手动遥控后，自动切换底盘至云端可遥控模式（ROS 模式 3）
+    if (chassisMode.value !== 'ROS_AUTO') {
+      setChassisMode('ROS_AUTO')
+    }
+  }
   trackUiClick(next === 'manual' ? 'OPEN_MANUAL_CONTROL' : 'SWITCH_LEFT_PANEL_TAB', {
     target: next,
     label:
@@ -917,60 +925,60 @@ const R002_MECHANISMS: R002MechanismSpec[] = [
     id: 'lift',
     label: '前后升降',
     modbusRange: '0x019B / 0x019C',
-    note: '到上下限位自动停止并读回确认',
+    note: '到达上限 In2 / 下限 In1 自动停机并锁定同向按钮',
     limits: [
       { key: 'in2', label: '上限 In2', bitIndex: 2 },
       { key: 'in1', label: '下限 In1', bitIndex: 1 },
     ],
     actions: [
-      { key: 'lift_up', label: '上升', reg: '0x019B=1', regs: [[0x019b, 1]] },
-      { key: 'lift_stop', label: '停止', reg: '0x019B/C=2', regs: [[0x019b, 2], [0x019c, 2]] },
-      { key: 'lift_down', label: '下降', reg: '0x019C=1', regs: [[0x019c, 1]] },
+      { key: 'lift_up', label: '上升', reg: '0x019B=1', regs: [[0x019b, 1]], kind: 'run', limitBitIndex: 2, limitBlockedLabel: '已到上限' },
+      { key: 'lift_stop', label: '停止', reg: '0x019B/C=2', regs: [[0x019b, 2], [0x019c, 2]], kind: 'stop' },
+      { key: 'lift_down', label: '下降', reg: '0x019C=1', regs: [[0x019c, 1]], kind: 'run', limitBitIndex: 1, limitBlockedLabel: '已到下限' },
     ],
   },
   {
     id: 'winch',
     label: '钢丝绳',
     modbusRange: '0x0198 / 0x0199',
-    note: '放绳监测下限位 In8 自动停 / 收绳监测上限位 In7 自动停',
+    note: '到达放限 In8 / 收限 In7 自动停机并锁定同向按钮',
     limits: [
       { key: 'in8', label: '放限 In8', bitIndex: 8 },
       { key: 'in7', label: '收限 In7', bitIndex: 7 },
     ],
     actions: [
-      { key: 'winch_release', label: '放绳 (In8)', reg: '0x0198=1', regs: [[0x0198, 1]] },
-      { key: 'winch_stop', label: '停止', reg: '0x0198/9=2', regs: [[0x0198, 2], [0x0199, 2]] },
-      { key: 'winch_pull', label: '收绳 (In7)', reg: '0x0199=1', regs: [[0x0199, 1]] },
+      { key: 'winch_release', label: '放绳 (In8)', reg: '0x0198=1', regs: [[0x0198, 1]], kind: 'run', limitBitIndex: 8, limitBlockedLabel: '已到放限' },
+      { key: 'winch_stop', label: '停止', reg: '0x0198/9=2', regs: [[0x0198, 2], [0x0199, 2]], kind: 'stop' },
+      { key: 'winch_pull', label: '收绳 (In7)', reg: '0x0199=1', regs: [[0x0199, 1]], kind: 'run', limitBitIndex: 7, limitBlockedLabel: '已到收限' },
     ],
   },
   {
     id: 'doors',
     label: '左右门',
     modbusRange: '0x019D / 0x019E',
-    note: '6s 定时自动停止（不依赖门限位）',
+    note: '6s 定时自动停机；触发限位时自动锁定同向按钮',
     limits: [
       { key: 'in6', label: '门开 In6', bitIndex: 6 },
       { key: 'in5', label: '门闭 In5', bitIndex: 5 },
     ],
     actions: [
-      { key: 'doors_open', label: '开门 (6s)', reg: '0x019D=1', regs: [[0x019d, 1]] },
-      { key: 'doors_stop', label: '停止', reg: '0x019D/E=2', regs: [[0x019d, 2], [0x019e, 2]] },
-      { key: 'doors_close', label: '关门 (6s)', reg: '0x019E=1', regs: [[0x019e, 1]] },
+      { key: 'doors_open', label: '开门 (6s)', reg: '0x019D=1', regs: [[0x019d, 1]], kind: 'run', limitBitIndex: 6, limitBlockedLabel: '已门开' },
+      { key: 'doors_stop', label: '停止', reg: '0x019D/E=2', regs: [[0x019d, 2], [0x019e, 2]], kind: 'stop' },
+      { key: 'doors_close', label: '关门 (6s)', reg: '0x019E=1', regs: [[0x019e, 1]], kind: 'run', limitBitIndex: 5, limitBlockedLabel: '已门闭' },
     ],
   },
   {
     id: 'frame',
     label: '伸缩架',
     modbusRange: '0x0196 / 0x0197',
-    note: '伸出监测 In16 / 收回监测 In15，到位自动停',
+    note: '到达前限 In16 / 后限 In15 自动停机并锁定同向按钮',
     limits: [
       { key: 'in16', label: '前限 In16', bitIndex: 16 },
       { key: 'in15', label: '后限 In15', bitIndex: 15 },
     ],
     actions: [
-      { key: 'frame_extend', label: '伸出', reg: '0x0196=1', regs: [[0x0196, 1]] },
-      { key: 'frame_stop', label: '停止', reg: '0x0196/7=2', regs: [[0x0196, 2], [0x0197, 2]] },
-      { key: 'frame_retract', label: '收回', reg: '0x0197=1', regs: [[0x0197, 1]] },
+      { key: 'frame_extend', label: '伸出', reg: '0x0196=1', regs: [[0x0196, 1]], kind: 'run', limitBitIndex: 16, limitBlockedLabel: '已到前限' },
+      { key: 'frame_stop', label: '停止', reg: '0x0196/7=2', regs: [[0x0196, 2], [0x0197, 2]], kind: 'stop' },
+      { key: 'frame_retract', label: '收回', reg: '0x0197=1', regs: [[0x0197, 1]], kind: 'run', limitBitIndex: 15, limitBlockedLabel: '已到后限' },
     ],
   },
   {
@@ -980,8 +988,8 @@ const R002_MECHANISMS: R002MechanismSpec[] = [
     note: '展开第 4 步开启喷淋（1=开 / 2=关）',
     limits: [],
     actions: [
-      { key: 'valve_open', label: '打开水阀', reg: '0x019A=1', regs: [[0x019a, 1]] },
-      { key: 'valve_close', label: '关闭水阀', reg: '0x019A=2', regs: [[0x019a, 2]] },
+      { key: 'valve_open', label: '打开水阀', reg: '0x019A=1', regs: [[0x019a, 1]], kind: 'run' },
+      { key: 'valve_close', label: '关闭水阀', reg: '0x019A=2', regs: [[0x019a, 2]], kind: 'stop' },
     ],
   },
 ]
@@ -990,7 +998,6 @@ const shieldActions = computed(() =>
   [
     { action: 'fire_shield_open', label: '一键展开' },
     { action: 'fire_shield_stop', label: '停止' },
-    { action: 'fire_shield_close', label: '一键回收' },
   ].map((item) => ({ ...item, state: props.actionState(item.action) })),
 )
 
@@ -1002,23 +1009,175 @@ const mechanismControlsAllowed = computed(
       Boolean(props.robot?.supported_commands?.includes('mechanism_regs'))),
 )
 
-function onMechanismAction(
-  mech: R002MechanismSpec,
-  action: { key: string; label: string; reg: string; regs: Array<[number, number]> },
-): void {
+// ==================== 机构防连点 + 混合点击串行节拍队列 + 限位自动灰锁 ====================
+const MECH_SAME_CLICK_COOLDOWN_MS = 1200
+const MECH_REVERSE_COOLDOWN_MS = 950
+const MECH_BUS_PACE_MS = 450
+
+interface QueuedMechCommand {
+  mechId: R002MechanismSpec['id']
+  actionKey: string
+  label: string
+  reg: string
+  regs: Array<[number, number]>
+}
+
+const mechLastDispatchedAt = new Map<string, number>()
+const mechGroupLastRun = reactive<Record<string, { key: string; at: number }>>({})
+const mechActiveRunKeys = reactive<Record<string, string>>({})
+const mechPendingQueue = ref<QueuedMechCommand[]>([])
+let mechQueueTimer = 0
+let mechLastBusDispatchAt = 0
+
+const serverActiveMechGroups = computed<Record<string, string>>(() => {
+  const raw = robotStatusRaw.value.active_mechanism_groups
+  if (!raw || typeof raw !== 'object') return {}
+  return raw as Record<string, string>
+})
+
+watch(
+  () => [ioInputBits.value, serverActiveMechGroups.value],
+  () => {
+    for (const mech of R002_MECHANISMS) {
+      const activeKey = mechActiveRunKeys[mech.id]
+      if (!activeKey) continue
+      const act = mech.actions.find((a) => a.key === activeKey)
+      if (act?.limitBitIndex != null && isLimitTriggered(act.limitBitIndex)) {
+        delete mechActiveRunKeys[mech.id]
+      }
+    }
+  },
+)
+
+function isMechanismActionAtLimit(act: R002MechanismAction): boolean {
+  if (act.kind === 'stop' || act.limitBitIndex == null) return false
+  return isLimitTriggered(act.limitBitIndex)
+}
+
+function isMechanismActionDisabled(_mech: R002MechanismSpec, act: R002MechanismAction): boolean {
+  if (!isVehicleStarted.value || props.motionFrozen) return true
+  if (act.kind === 'stop') return false
+  if (!mechanismControlsAllowed.value) return true
+  return isMechanismActionAtLimit(act)
+}
+
+function isMechanismActionRunning(mech: R002MechanismSpec, act: R002MechanismAction): boolean {
+  if (act.kind === 'stop') return false
+  return mechActiveRunKeys[mech.id] === act.key && !isMechanismActionAtLimit(act)
+}
+
+function isMechanismActionQueued(act: R002MechanismAction): boolean {
+  return mechPendingQueue.value.some((item) => item.actionKey === act.key)
+}
+
+function clearMechQueueForGroup(mechId?: string): void {
+  if (!mechId) {
+    mechPendingQueue.value = []
+    window.clearTimeout(mechQueueTimer)
+    mechQueueTimer = 0
+    for (const key of Object.keys(mechActiveRunKeys)) delete mechActiveRunKeys[key]
+    return
+  }
+  mechPendingQueue.value = mechPendingQueue.value.filter((item) => item.mechId !== mechId)
+  delete mechActiveRunKeys[mechId]
+}
+
+function dispatchMechanismNow(item: QueuedMechCommand): void {
+  mechLastBusDispatchAt = Date.now()
+  mechLastDispatchedAt.set(item.actionKey, mechLastBusDispatchAt)
+  trackUiClick(`MECH_${item.actionKey.toUpperCase()}`, {
+    target: `${props.robot?.vehicle_id || 'R002'} (${item.reg})`,
+    label: item.label,
+    category: 'DEVICE',
+    riskLevel: 'DANGEROUS',
+    robotId: props.robot?.vehicle_id,
+    detail: { modbus_reg: item.reg, regs: JSON.stringify(item.regs) },
+  })
+  emit('mechanismRegs', { label: item.label, regs: item.regs })
+}
+
+function drainMechQueue(): void {
+  if (mechPendingQueue.value.length === 0) return
+  const elapsed = Date.now() - mechLastBusDispatchAt
+  if (elapsed < MECH_BUS_PACE_MS) {
+    window.clearTimeout(mechQueueTimer)
+    mechQueueTimer = window.setTimeout(drainMechQueue, MECH_BUS_PACE_MS - elapsed)
+    return
+  }
+  const next = mechPendingQueue.value.shift()
+  if (!next) return
+  mechActiveRunKeys[next.mechId] = next.actionKey
+  dispatchMechanismNow(next)
+  if (mechPendingQueue.value.length > 0) {
+    window.clearTimeout(mechQueueTimer)
+    mechQueueTimer = window.setTimeout(drainMechQueue, MECH_BUS_PACE_MS)
+  }
+}
+
+function onMechanismAction(mech: R002MechanismSpec, action: R002MechanismAction): void {
   if (!isVehicleStarted.value) {
     emit('toast', '请先启动车辆后再操作执行机构')
     return
   }
-  trackUiClick(`MECH_${action.key.toUpperCase()}`, {
-    target: `${props.robot?.vehicle_id || 'R002'} (${action.reg})`,
-    label: `${mech.label}-${action.label}`,
-    category: 'DEVICE',
-    riskLevel: 'DANGEROUS',
-    robotId: props.robot?.vehicle_id,
-    detail: { modbus_reg: action.reg, regs: JSON.stringify(action.regs) },
-  })
-  emit('mechanismRegs', { label: `${mech.label} · ${action.label}`, regs: action.regs })
+  const now = Date.now()
+  const label = `${mech.label} · ${action.label}`
+
+  // 1) 停止类指令拥有最高抢占权：立即清空该组待发队列并零延迟发送停机
+  if (action.kind === 'stop') {
+    clearMechQueueForGroup(mech.id)
+    delete mechGroupLastRun[mech.id]
+    dispatchMechanismNow({
+      mechId: mech.id,
+      actionKey: action.key,
+      label,
+      reg: action.reg,
+      regs: action.regs,
+    })
+    return
+  }
+
+  // 2) 限位已到达：硬拦截防重复冲顶/反卷
+  if (isMechanismActionAtLimit(action)) {
+    emit('toast', `${mech.label}已到达${action.limitBlockedLabel || '限位'}，自动锁定防误触`)
+    return
+  }
+
+  // 3) 同动作防连点去重（1.2s 内重复点击拦截）
+  const lastSameAt = mechLastDispatchedAt.get(action.key) || 0
+  if (now - lastSameAt < MECH_SAME_CLICK_COOLDOWN_MS || isMechanismActionQueued(action)) {
+    emit('toast', `${label} 已在下发/排队中，防重复点击已自动拦截`)
+    return
+  }
+
+  // 4) 同组正反转混点保护（如正在上升突点下降）：清除同组旧排队并保护换向冷却
+  const prevRun = mechGroupLastRun[mech.id]
+  const isReverseSwitch = Boolean(prevRun && prevRun.key !== action.key && now - prevRun.at < MECH_REVERSE_COOLDOWN_MS)
+  if (isReverseSwitch) {
+    emit('toast', `${mech.label} 正在换向保护中，请稍候 1 秒后再切换反向动作`)
+    return
+  }
+
+  mechPendingQueue.value = mechPendingQueue.value.filter((q) => q.mechId !== mech.id)
+  mechGroupLastRun[mech.id] = { key: action.key, at: now }
+
+  const cmdItem: QueuedMechCommand = {
+    mechId: mech.id,
+    actionKey: action.key,
+    label,
+    reg: action.reg,
+    regs: action.regs,
+  }
+
+  // 5) 跨组混点串行节拍队列：若 450ms 内刚发过其他机构指令，自动排队平滑送达 485 总线
+  if (now - mechLastBusDispatchAt < MECH_BUS_PACE_MS || mechPendingQueue.value.length > 0) {
+    mechPendingQueue.value.push(cmdItem)
+    emit('toast', `${label} 已加入 485 串行防冲突队列（排队第 ${mechPendingQueue.value.length} 项）`)
+    drainMechQueue()
+    return
+  }
+
+  mechActiveRunKeys[mech.id] = action.key
+  dispatchMechanismNow(cmdItem)
 }
 
 function onMechFireBlanketDeploy(): void {
@@ -1026,9 +1185,10 @@ function onMechFireBlanketDeploy(): void {
     emit('toast', '请先启动车辆后再操作防火布')
     return
   }
+  clearMechQueueForGroup()
   trackUiClick('FIRE_BLANKET_DEPLOY', {
     target: props.robot?.vehicle_id || '当前消防车',
-    label: '展开防火布（机构详情）',
+    label: '一键展开防火布（机构详情）',
     category: 'DEVICE',
     riskLevel: 'CRITICAL',
     robotId: props.robot?.vehicle_id,
@@ -1041,6 +1201,7 @@ function onMechFireBlanketStop(): void {
     emit('toast', '请先启动车辆后再停止机构')
     return
   }
+  clearMechQueueForGroup()
   trackUiClick('FIRE_BLANKET_STOP', {
     target: props.robot?.vehicle_id || '当前消防车',
     label: '机构全部急停',
@@ -1052,6 +1213,7 @@ function onMechFireBlanketStop(): void {
 }
 
 function onFireBlanketResume(): void {
+  clearMechQueueForGroup()
   trackUiClick('FIRE_BLANKET_RESUME', {
     target: props.robot?.vehicle_id || '当前消防车',
     label: '故障已排查·恢复继续展开防火布',
@@ -1070,21 +1232,6 @@ function onFireBlanketResume(): void {
 function openMechanismsForBlanketFix(): void {
   blanketPauseMinimized.value = true
   void switchLeftTab('mechanisms')
-}
-
-function onMechFireBlanketRetract(): void {
-  if (!isVehicleStarted.value) {
-    emit('toast', '请先启动车辆后再操作防火布')
-    return
-  }
-  trackUiClick('FIRE_BLANKET_RETRACT', {
-    target: props.robot?.vehicle_id || '当前消防车',
-    label: '收起防火布（机构详情）',
-    category: 'DEVICE',
-    riskLevel: 'CRITICAL',
-    robotId: props.robot?.vehicle_id,
-  })
-  emit('fireBlanketRetract')
 }
 
 // ==================== 左侧美化地图（紧贴比例适配，无多余两侧留白） ====================
@@ -1978,29 +2125,10 @@ async function onFireBlanketDeploy(): Promise<void> {
     safetyCheckLabel: '我已通过视频监控确认车辆周边安全，确认展开防火布',
   })
   if (!outcome.confirmed) return
+  clearMechQueueForGroup()
+  // 点击一键展开防火布后，自动切入机构详情页，实时观测 5 组执行器与 8 路限位状态
+  leftPanelTab.value = 'mechanisms'
   emit('fireBlanketDeploy')
-}
-
-async function onFireBlanketRetract(): Promise<void> {
-  const outcome = await confirmDangerousAction({
-    action: 'FIRE_BLANKET_RETRACT',
-    title: '高危确认：收起防火布（4步逆向收回）',
-    riskLevel: 'CRITICAL',
-    label: '收起防火布',
-    targetName: props.robot?.vehicle_id || '当前消防车',
-    robotId: props.robot?.vehicle_id,
-    category: 'DEVICE',
-    consequences: [
-      '将按实车 4 步逆向时序执行：水阀关闭 → 伸缩架收回(In15) → 收绳(In7限位)+左右门关(6s定时) → 前后升降上升(In2)。',
-      '收起机构前请确认火情已有效受控，避免提前撤除覆盖导致复燃风险。',
-      '确认防火布折叠路径内无缠绕异物或人员接触。',
-    ],
-    confirmText: '确认收起防火布',
-    requireSafetyCheck: true,
-    safetyCheckLabel: '我已确认现场安全且无人员接触机构，确认收起防火布',
-  })
-  if (!outcome.confirmed) return
-  emit('fireBlanketRetract')
 }
 
 async function onShutdownVehicle(): Promise<void> {
@@ -2059,6 +2187,7 @@ function onEmergencyStop(): void {
 function onStopAllTasks(): void {
   // 高优先级全局任务清除：停止导航/巡逻/返航/机构/遥控，释放残留租约，保证运行态彻底归零
   blanketPauseMinimized.value = false
+  clearMechQueueForGroup()
   trackUiClick('STOP_ALL_TASKS', {
     target: props.robot?.vehicle_id || '当前消防车',
     label: '高优先级停止并清除全部任务（运行态归零）',
@@ -2245,6 +2374,7 @@ onUnmounted(() => {
   window.clearInterval(obstacleDurationTimer)
   window.clearInterval(pttTimer)
   window.clearTimeout(sttFinishTimer)
+  window.clearTimeout(mechQueueTimer)
   stopActiveOnDemandStreams()
   stopMicVolumeCapture()
   if (recognition) {
@@ -2705,6 +2835,19 @@ const combinedTaskRows = computed(() => {
                 机构详情 (6)
               </button>
             </div>
+            <!-- 左侧任务栏右侧空白位：独立运行状态胶囊（充分利用页签右侧空间，直观展示当前任务/运行状态） -->
+            <div
+              class="op-task-runtime-pill"
+              :class="`tone-${liveRunningTask.tone}`"
+              :title="`${liveRunningTask.label}：${liveRunningTask.detail}`"
+              data-testid="op-live-task-badge"
+            >
+              <span class="op-runtime-pulse" :class="`tone-${liveRunningTask.tone}`" />
+              <span class="op-task-runtime-tag">运行状态</span>
+              <strong class="op-task-runtime-label">{{ liveRunningTask.label }}</strong>
+              <span class="op-task-runtime-sep" aria-hidden="true">·</span>
+              <span class="op-task-runtime-detail">{{ liveRunningTask.detail }}</span>
+            </div>
           </header>
 
           <!-- 页签 L2-1：已授权巡检路径选择（只读）与执行日志 -->
@@ -2806,7 +2949,7 @@ const combinedTaskRows = computed(() => {
             </table>
           </div>
 
-          <!-- 页签 L2-4：全向 7 键手动遥控（含真实左右横移 + 底盘自动/手动模式切换） -->
+          <!-- 页签 L2-4：全向 7 键手动遥控（极简布局：全向遥控 + 当前模式显示 + 关闭遥控自动返回任务与日志） -->
           <div v-else-if="leftPanelTab === 'manual'" class="op-left-pane" data-testid="op-manual-panel">
             <div class="op-manual-live" data-testid="op-manual-live-pad">
               <div class="op-manual-live-left">
@@ -2820,72 +2963,54 @@ const combinedTaskRows = computed(() => {
                 />
               </div>
               <div class="op-manual-live-right">
-                <div class="op-manual-mode-card">
+                <div class="op-manual-mode-card op-manual-mode-display">
                   <div class="op-manual-mode-head">
-                    <h4>云端遥控运行模式</h4>
-                    <span class="op-reg-tag">ROS(3) 生效</span>
+                    <h4>当前运行模式</h4>
+                    <span class="op-reg-tag">0x0190</span>
                   </div>
                   <div
-                    v-if="chassisMode === 'MANUAL'"
-                    class="op-manual-ros-warn"
-                    data-testid="op-manual-ros-warn"
+                    class="op-manual-mode-status"
+                    :class="`chassis-${chassisModeDisplay.tone}`"
+                    data-testid="op-manual-current-mode"
                   >
-                    当前为硬件遥控器手动(0)，云端遥控需在 <b>ROS模式(3)</b> 下操作
+                    <i class="op-manual-mode-dot" />
+                    <div class="op-manual-mode-copy">
+                      <strong>{{
+                        chassisMode === 'ROS_AUTO'
+                          ? 'ROS 自动模式 (3)'
+                          : chassisMode === 'MANUAL'
+                            ? chassisRcOverride
+                              ? '硬件手柄接管 (0)'
+                              : '硬件手动模式 (0)'
+                            : '正在同步可遥控模式…'
+                      }}</strong>
+                      <span>{{
+                        chassisMode === 'ROS_AUTO'
+                          ? '已就绪 · 支持云端全向遥控'
+                          : '请切换为 ROS(3) 恢复云端遥控'
+                      }}</span>
+                    </div>
                   </div>
-                  <div class="op-mode-switch-grid">
-                    <button
-                      type="button"
-                      class="op-mode-btn"
-                      :class="{ active: chassisMode === 'ROS_AUTO' }"
-                      data-testid="op-chassis-mode-auto"
-                      data-audit-ignore
-                      @click="setChassisMode('ROS_AUTO')"
-                    >
-                      ROS 模式 (3 · 云端遥控)
-                    </button>
-                    <button
-                      type="button"
-                      class="op-mode-btn"
-                      :class="{ active: chassisMode === 'MANUAL' }"
-                      data-testid="op-chassis-mode-manual"
-                      data-audit-ignore
-                      @click="setChassisMode('MANUAL')"
-                    >
-                      硬件遥控器 (0)
-                    </button>
-                  </div>
-                </div>
-
-                <div class="op-manual-telemetry-card">
-                  <div class="op-mt-row">
-                    <span>前方障碍距离</span>
-                    <b :class="obstacleDistanceM != null && obstacleDistanceM <= 2.0 ? 'danger-txt' : ''">
-                      {{ obstacleDistanceM != null ? `${obstacleDistanceM.toFixed(2)} m` : '无障碍' }}
-                    </b>
-                  </div>
-                  <div class="op-mt-row" data-testid="op-manual-rear-obstacle">
-                    <span>后方障碍距离</span>
-                    <b :class="rearObstacleDistanceM != null && rearObstacleDistanceM <= 2.0 ? 'danger-txt' : ''">
-                      {{ rearObstacleDistanceM != null ? `${rearObstacleDistanceM.toFixed(2)} m` : '无障碍' }}
-                    </b>
-                  </div>
-                  <div class="op-mt-row">
-                    <span>八路舵轮状态</span>
-                    <b :class="activeWheelFaults.length ? 'danger-txt' : 'ok-txt'">
-                      {{ activeWheelFaults.length ? `${activeWheelFaults.length} 路故障` : '8/8 正常' }}
-                    </b>
-                  </div>
-                  <p class="op-mt-tip">云端全向遥控在 ROS 模式(3)下发速度（支持左/右横移），硬件遥控器(0)为现场手持独占。</p>
+                  <button
+                    v-if="chassisMode !== 'ROS_AUTO'"
+                    type="button"
+                    class="op-ind-btn primary full-width"
+                    data-testid="op-chassis-mode-auto"
+                    data-audit-ignore
+                    @click="setChassisMode('ROS_AUTO')"
+                  >
+                    切换为可遥控模式 (ROS 3)
+                  </button>
                 </div>
 
                 <button
                   type="button"
-                  class="op-ind-btn slate full-width"
+                  class="op-ind-btn neutral full-width op-manual-close-btn"
                   data-testid="op-manual-back-btn"
                   data-audit-ignore
                   @click="switchLeftTab('logs')"
                 >
-                  返回任务与日志
+                  关闭遥控
                 </button>
               </div>
             </div>
@@ -2914,7 +3039,7 @@ const combinedTaskRows = computed(() => {
                   <button
                     v-if="blanketSequence?.state === 'PAUSED' && blanketSequence.can_resume"
                     type="button"
-                    class="op-mech-btn primary"
+                    class="op-mech-btn is-primary"
                     data-testid="op-mech-shield-resume"
                     data-audit-ignore
                     @click="onFireBlanketResume"
@@ -2924,47 +3049,43 @@ const combinedTaskRows = computed(() => {
                   <button
                     v-else
                     type="button"
-                    class="op-mech-btn primary"
+                    class="op-mech-btn is-primary"
                     :disabled="!isVehicleStarted"
                     data-testid="op-mech-shield-deploy"
                     data-audit-ignore
                     @click="onMechFireBlanketDeploy"
                   >
-                    展开
+                    一键展开
                   </button>
                   <button
                     type="button"
-                    class="op-mech-btn"
+                    class="op-mech-btn is-stop"
                     :disabled="!isVehicleStarted"
                     data-testid="op-mech-shield-stop"
                     data-audit-ignore
                     @click="onMechFireBlanketStop"
                   >
-                    停止
-                  </button>
-                  <button
-                    type="button"
-                    class="op-mech-btn amber"
-                    :disabled="!isVehicleStarted"
-                    data-testid="op-mech-shield-retract"
-                    data-audit-ignore
-                    @click="onMechFireBlanketRetract"
-                  >
-                    回收
+                    全部停止
                   </button>
                 </div>
-                <small class="op-mech-reason">升降(In1)+钢丝绳(In8)+门开(6s)全部就绪后才允许伸出灭火罩</small>
+                <small class="op-mech-reason">升降(In1)+钢丝绳(In8)+门开(6s)全部到位后才允许伸出灭火罩</small>
               </section>
 
               <section
                 v-for="mech in R002_MECHANISMS"
                 :key="mech.id"
                 class="op-mech-card"
+                :class="{
+                  'is-group-active': Boolean(serverActiveMechGroups[mech.id] || mechActiveRunKeys[mech.id]),
+                  'has-limit-reached': mech.limits.some((l) => isLimitTriggered(l.bitIndex)),
+                }"
                 :data-testid="`op-mech-${mech.id}`"
               >
                 <div class="op-mech-head">
                   <h4>{{ mech.label }}</h4>
-                  <span class="op-reg-tag">{{ mech.modbusRange }}</span>
+                  <span class="op-reg-tag">{{
+                    serverActiveMechGroups[mech.id] ? '动作中' : mech.modbusRange
+                  }}</span>
                 </div>
                 <div class="op-mech-actions">
                   <button
@@ -2972,11 +3093,31 @@ const combinedTaskRows = computed(() => {
                     :key="act.key"
                     type="button"
                     class="op-mech-btn"
-                    :disabled="!mechanismControlsAllowed"
+                    :class="{
+                      'is-stop': act.kind === 'stop',
+                      'is-limit-locked': isMechanismActionAtLimit(act),
+                      'is-running': isMechanismActionRunning(mech, act),
+                      'is-queued': isMechanismActionQueued(act),
+                    }"
+                    :disabled="isMechanismActionDisabled(mech, act)"
+                    :title="
+                      isMechanismActionAtLimit(act)
+                        ? `${mech.label}${act.limitBlockedLabel || '已到限位'}，自动锁定防误触`
+                        : isMechanismActionQueued(act)
+                          ? '已进入 485 防冲突串行队列，等待顺序执行'
+                          : `${mech.label} · ${act.label} (${act.reg})`
+                    "
+                    :data-testid="`op-mech-btn-${act.key}`"
                     data-audit-ignore
                     @click="onMechanismAction(mech, act)"
                   >
-                    {{ act.label }}
+                    {{
+                      isMechanismActionAtLimit(act)
+                        ? act.limitBlockedLabel || act.label
+                        : isMechanismActionQueued(act)
+                          ? '排队中'
+                          : act.label
+                    }}
                   </button>
                 </div>
                 <div v-if="mech.limits.length" class="op-limit-row">
@@ -3032,25 +3173,6 @@ const combinedTaskRows = computed(() => {
               >
                 ⚠ 后方障碍 · {{ rearObstacleDistanceM.toFixed(2) }} m
               </span>
-            </div>
-            <div class="op-video-wall-tools">
-              <button
-                type="button"
-                class="op-mini-btn"
-                :class="{ active: videoSlots.topRight === 'depth_lidar' && videoSlots.bottomRight === 'depth_lidar_rear' }"
-                data-testid="op-video-preset-rgb-dual-depth"
-                @click="applyRgbDualDepthLayout"
-              >
-                RGB+前后深度
-              </button>
-              <button
-                type="button"
-                class="op-mini-btn"
-                data-testid="op-video-reset-layout"
-                @click="resetDefaultVideoLayout"
-              >
-                默认布局 (仅 RGB)
-              </button>
             </div>
           </header>
 
@@ -3343,67 +3465,67 @@ const combinedTaskRows = computed(() => {
           </div>
         </section>
 
-        <!-- 卡片 R2：紧凑高效综合操作台（按钮大小均衡无空旷感，对接方案A语音转文字TTS） -->
+        <!-- 卡片 R2：Apple HIG 克制美学综合操作台（顶栏整合：标题 + 指令下发回执胶囊 + ROS网关与控制状态 + 快捷切换） -->
         <section class="op-card op-console-card" data-testid="operator-console-card">
-          <header class="op-card-head compact op-console-head">
+          <header class="op-card-head op-console-head">
             <div class="op-head-title">
               <span class="op-dot" />
               <h2>综合操作台</h2>
-              <button
-                type="button"
-                class="op-manual-mini-btn"
-                :class="{ active: leftPanelTab === 'manual' }"
-                :disabled="!isVehicleStarted && leftPanelTab !== 'manual'"
-                :title="isVehicleStarted ? '进入全向手动遥控' : '请先启动车辆'"
-                data-testid="op-open-manual-btn"
-                data-audit-ignore
-                @click="switchLeftTab(leftPanelTab === 'manual' ? 'logs' : 'manual')"
-              >
-                {{ leftPanelTab === 'manual' ? '关闭左侧手动遥控' : '全向手动遥控 ◂' }}
-              </button>
             </div>
+
+            <!-- 中间焦点区：精心设计的 Apple 风格指令下发回执栏（固定占位防布局抖动） -->
             <div
-              v-if="commandReceipt"
-              class="op-inline-receipt"
-              :class="`state-${commandReceipt.status.toLowerCase()}`"
+              class="op-cmd-dispatch-bar"
+              :class="commandReceipt ? `state-${commandReceipt.status.toLowerCase()}` : 'state-idle'"
               role="status"
-              :title="`${commandReceipt.label}：${commandReceipt.message} (${commandReceipt.at})`"
+              :title="
+                commandReceipt
+                  ? `${commandReceipt.label}：${commandReceipt.message} (${commandReceipt.at})`
+                  : '指令通道就绪，下发操作后在此实时显示车端执行回执'
+              "
               data-testid="op-command-receipt"
             >
-              <span class="op-inline-receipt-icon">{{
-                commandReceipt.status === 'ACCEPTED'
-                  ? '✓'
-                  : commandReceipt.status === 'REJECTED'
-                    ? '✕'
-                    : commandReceipt.status === 'TIMEOUT'
-                      ? '⚠'
-                      : '…'
-              }}</span>
-              <span class="op-inline-receipt-text">
-                <b>{{ commandReceipt.label }}</b> · {{ commandReceipt.message }}
+              <span class="op-cmd-dispatch-badge">
+                <i class="op-cmd-dispatch-dot" />
+                {{
+                  !commandReceipt
+                    ? '指令就绪'
+                    : commandReceipt.status === 'ACCEPTED'
+                      ? '已执行'
+                      : commandReceipt.status === 'REJECTED'
+                        ? '已拒绝'
+                        : commandReceipt.status === 'TIMEOUT'
+                          ? '回执超时'
+                          : '下发中'
+                }}
               </span>
+              <span v-if="commandReceipt" class="op-cmd-dispatch-text">
+                <b>{{ commandReceipt.label }}</b>
+                <span class="op-cmd-dispatch-msg">{{ commandReceipt.message }}</span>
+              </span>
+              <span v-else class="op-cmd-dispatch-placeholder">等待操作指令 · 车端回执实时同步</span>
+              <span v-if="commandReceipt?.at" class="op-cmd-dispatch-time">{{ commandReceipt.at }}</span>
             </div>
-            <div class="op-console-badges">
-              <span
-                v-if="rosGatewayConnected !== null"
-                class="op-status-chip"
-                :class="rosGatewayConnected ? 'ok' : 'frozen'"
-                data-testid="op-ros-gateway-chip"
-              >
-                ROS网关：<b>{{ rosGatewayConnected ? '已连接' : '未连接' }}</b>
-              </span>
-              <span
-                class="op-status-chip op-task-live-chip"
-                :class="`tone-${liveRunningTask.tone}`"
-                :title="liveRunningTask.detail"
-                data-testid="op-live-task-badge"
-              >
-                <i class="op-task-live-dot" />
-                运行状态：<b>{{ liveRunningTask.label }}</b>
-              </span>
-              <span class="op-status-chip" :class="{ frozen: motionFrozen }">
-                {{ motionFrozen ? '实车控制：已冻结' : '运动准入：就绪' }}
-              </span>
+
+            <!-- 右侧：ROS网关 + 控制准入状态胶囊 -->
+            <div class="op-console-head-right">
+              <div class="op-console-sys-group">
+                <span
+                  v-if="rosGatewayConnected !== null"
+                  class="op-sys-pill"
+                  :class="rosGatewayConnected ? 'ok' : 'bad'"
+                  data-testid="op-ros-gateway-chip"
+                >
+                  <i />ROS网关 {{ rosGatewayConnected ? '已连' : '断开' }}
+                </span>
+                <span
+                  class="op-sys-pill"
+                  :class="motionFrozen ? 'warn' : 'ok'"
+                  data-testid="op-control-gate-chip"
+                >
+                  <i />{{ motionFrozen ? '控制冻结' : '控制就绪' }}
+                </span>
+              </div>
             </div>
           </header>
 
@@ -3514,41 +3636,44 @@ const combinedTaskRows = computed(() => {
 
               <div class="op-subpanel op-shield-subpanel" data-testid="operator-device-card">
                 <div class="op-subpanel-head">
-                  <h3>防火布快捷控制</h3>
-                  <button
-                    type="button"
-                    class="op-inline-link"
-                    :disabled="!isVehicleStarted"
-                    :title="isVehicleStarted ? '进入机构控制详情' : '请先启动车辆'"
-                    data-testid="op-device-details-btn"
-                    data-audit-ignore
-                    @click="switchLeftTab('mechanisms')"
-                  >
-                    机构与限位 (6) ◂
-                  </button>
+                  <h3>防火布一键展开</h3>
+                  <span class="op-mini-muted-tag">
+                    {{ blanketSequence?.state === 'PAUSED' ? '异常暂停' : '限位联锁' }}
+                  </span>
                 </div>
                 <div class="op-shield-btns op-shield-tall">
                   <button
+                    v-if="blanketSequence?.state === 'PAUSED' && blanketSequence.can_resume"
+                    type="button"
+                    class="op-btn-shield deploy"
+                    data-testid="op-blanket-resume-quick"
+                    data-audit-ignore
+                    @click="onFireBlanketResume"
+                  >
+                    ✓ 恢复继续展开
+                  </button>
+                  <button
+                    v-else
                     type="button"
                     class="op-btn-shield deploy"
                     :disabled="!isVehicleStarted"
-                    :title="isVehicleStarted ? '展开防火布' : '请先启动车辆'"
+                    :title="isVehicleStarted ? '一键展开防火布（升降→放绳+开门→限位复核→伸出→开水阀）' : '请先启动车辆'"
                     data-testid="op-blanket-deploy"
                     data-audit-ignore
                     @click="onFireBlanketDeploy"
                   >
-                    ↑ 展开防火布
+                    一键展开防火布
                   </button>
                   <button
                     type="button"
-                    class="op-btn-shield retract"
+                    class="op-btn-shield stop-soft"
                     :disabled="!isVehicleStarted"
-                    :title="isVehicleStarted ? '收起防火布' : '请先启动车辆'"
-                    data-testid="op-blanket-retract"
+                    :title="isVehicleStarted ? '立即停止全部执行机构' : '请先启动车辆'"
+                    data-testid="op-blanket-stop-quick"
                     data-audit-ignore
-                    @click="onFireBlanketRetract"
+                    @click="onMechFireBlanketStop"
                   >
-                    ↓ 收起防火布
+                    机构全部停止
                   </button>
                 </div>
               </div>
@@ -3595,7 +3720,7 @@ const combinedTaskRows = computed(() => {
                   <button
                     type="button"
                     class="op-ind-btn"
-                    :class="isVehicleStarted ? 'primary' : 'green'"
+                    :class="isVehicleStarted ? 'neutral' : 'primary'"
                     :disabled="isVehicleStarting && !isVehicleStarted"
                     :data-testid="isVehicleStarted ? 'op-shutdown-vehicle' : 'op-start-vehicle'"
                     data-audit-ignore
@@ -3611,7 +3736,7 @@ const combinedTaskRows = computed(() => {
                   </button>
                   <button
                     type="button"
-                    class="op-ind-btn amber"
+                    class="op-ind-btn warn-tint"
                     :disabled="props.robot?.online_state !== 'ONLINE'"
                     title="高优先级一键清除全部巡逻/导航/遥控/机构运行状态，保证运行态归零、下一任务立即可执行"
                     data-testid="op-stop-all-tasks"
@@ -3621,30 +3746,34 @@ const combinedTaskRows = computed(() => {
                     停止/清除任务
                   </button>
                 </div>
-                <div class="op-mode-switch-row" role="group" aria-label="主动切换底盘模式">
+                <div class="op-btn-row-2">
                   <button
                     type="button"
-                    class="op-mode-toggle-btn"
-                    :class="{ active: chassisMode === 'ROS_AUTO' }"
-                    :disabled="!isVehicleStarted"
-                    :title="isVehicleStarted ? '清除残存速度并切换为 ROS 自动模式 (0x0190=3)' : '请先启动车辆'"
-                    data-testid="op-deck-mode-auto"
+                    class="op-ind-btn"
+                    :class="leftPanelTab === 'manual' ? 'primary' : 'neutral'"
+                    :disabled="!isVehicleStarted && leftPanelTab !== 'manual'"
+                    :title="
+                      isVehicleStarted
+                        ? '进入全向手动遥控（自动切为可遥控模式并开启 RGB + 前后雷达深度图）'
+                        : '请先启动车辆'
+                    "
+                    data-testid="op-open-manual-btn"
                     data-audit-ignore
-                    @click="setChassisMode('ROS_AUTO')"
+                    @click="switchLeftTab(leftPanelTab === 'manual' ? 'logs' : 'manual')"
                   >
-                    ROS 自动
+                    {{ leftPanelTab === 'manual' ? '关闭遥控' : '手动遥控' }}
                   </button>
                   <button
                     type="button"
-                    class="op-mode-toggle-btn"
-                    :class="{ active: chassisMode === 'MANUAL' }"
-                    :disabled="!isVehicleStarted"
-                    :title="isVehicleStarted ? '停止自动任务并切换为手动/手柄模式 (0x0190=0)' : '请先启动车辆'"
-                    data-testid="op-deck-mode-manual"
+                    class="op-ind-btn"
+                    :class="leftPanelTab === 'mechanisms' ? 'primary' : 'neutral'"
+                    :disabled="!isVehicleStarted && leftPanelTab !== 'mechanisms'"
+                    :title="isVehicleStarted ? '打开 5 组执行机构与 8 路限位控制面板' : '请先启动车辆'"
+                    data-testid="op-device-details-btn"
                     data-audit-ignore
-                    @click="setChassisMode('MANUAL')"
+                    @click="switchLeftTab(leftPanelTab === 'mechanisms' ? 'logs' : 'mechanisms')"
                   >
-                    手动模式
+                    {{ leftPanelTab === 'mechanisms' ? '关闭机构' : '控制机构' }}
                   </button>
                 </div>
               </div>
@@ -3678,7 +3807,7 @@ const combinedTaskRows = computed(() => {
                   </button>
                   <button
                     type="button"
-                    class="op-ind-btn amber"
+                    class="op-ind-btn neutral"
                     data-testid="op-stop-patrol"
                     data-audit-ignore
                     @click="onStopPatrol"
@@ -3687,7 +3816,7 @@ const combinedTaskRows = computed(() => {
                   </button>
                   <button
                     type="button"
-                    class="op-ind-btn slate"
+                    class="op-ind-btn neutral"
                     data-testid="op-resume-patrol"
                     data-audit-ignore
                     @click="onResumePatrol"
@@ -3696,7 +3825,7 @@ const combinedTaskRows = computed(() => {
                   </button>
                   <button
                     type="button"
-                    class="op-ind-btn primary"
+                    class="op-ind-btn neutral"
                     data-testid="op-return-home"
                     data-audit-ignore
                     @click="onReturnHome"
@@ -3734,7 +3863,7 @@ const combinedTaskRows = computed(() => {
                 <div class="op-btn-row-2">
                   <button
                     type="button"
-                    class="op-ind-btn slate"
+                    class="op-ind-btn neutral"
                     data-testid="op-stop-target"
                     data-audit-ignore
                     @click="onStopTarget"
@@ -3743,7 +3872,7 @@ const combinedTaskRows = computed(() => {
                   </button>
                   <button
                     type="button"
-                    class="op-ind-btn primary"
+                    class="op-ind-btn neutral"
                     data-testid="op-spot-return"
                     data-audit-ignore
                     @click="onSpotReturn"
@@ -3789,12 +3918,15 @@ const combinedTaskRows = computed(() => {
   height: calc(100vh - 58px);
   min-height: 760px;
   padding: 10px 14px 12px;
-  background: #eef3f9;
+  background: #f5f5f7;
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Segoe UI', sans-serif;
+  color: #1d1d1f;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
   position: relative;
   overflow: hidden;
+  -webkit-font-smoothing: antialiased;
 }
 
 .op-toast {
@@ -4194,15 +4326,15 @@ const combinedTaskRows = computed(() => {
 .op-col-right {
   min-height: 0;
   display: grid;
-  grid-template-rows: minmax(450px, 1.5fr) minmax(340px, 1fr);
+  grid-template-rows: minmax(455px, 1.54fr) minmax(335px, 1fr);
   gap: 10px;
 }
 
 .op-card {
   background: #ffffff;
-  border: 1px solid #dbe4f0;
-  border-radius: 12px;
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+  border: 1px solid rgba(0, 0, 0, 0.075);
+  border-radius: 14px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04), 0 6px 18px rgba(0, 0, 0, 0.025);
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -4212,18 +4344,18 @@ const combinedTaskRows = computed(() => {
 .op-card-head {
   height: 38px;
   flex: 0 0 auto;
-  padding: 0 12px;
-  border-bottom: 1px solid #edf2f7;
+  padding: 0 14px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  background: #fcfdff;
+  background: rgba(255, 255, 255, 0.92);
 }
 
 .op-card-head.compact {
   height: 36px;
-  padding: 0 12px;
+  padding: 0 14px;
 }
 
 .op-head-title {
@@ -4235,18 +4367,321 @@ const combinedTaskRows = computed(() => {
 
 .op-head-title h2 {
   margin: 0;
-  font-size: 14px;
-  font-weight: 700;
-  color: #1e293b;
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: #1d1d1f;
   white-space: nowrap;
 }
 
 .op-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 3px;
-  background: #146cff;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #0071e3;
   flex: 0 0 auto;
+}
+
+/* ==================== 左侧任务栏右侧：Apple HIG 独立运行状态胶囊 ==================== */
+.op-task-runtime-pill {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-left: 8px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  background: #f5f5f7;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  transition: background-color 0.16s ease, border-color 0.16s ease;
+}
+
+.op-task-runtime-pill.tone-idle {
+  background: rgba(52, 199, 89, 0.09);
+  border-color: rgba(52, 199, 89, 0.25);
+}
+
+.op-task-runtime-pill.tone-running {
+  background: rgba(0, 113, 227, 0.09);
+  border-color: rgba(0, 113, 227, 0.26);
+}
+
+.op-task-runtime-pill.tone-warning,
+.op-task-runtime-pill.tone-paused {
+  background: rgba(255, 149, 0, 0.1);
+  border-color: rgba(255, 149, 0, 0.28);
+}
+
+.op-task-runtime-pill.tone-danger {
+  background: rgba(255, 59, 48, 0.1);
+  border-color: rgba(255, 59, 48, 0.3);
+}
+
+.op-task-runtime-pill.tone-manual {
+  background: rgba(175, 82, 222, 0.1);
+  border-color: rgba(175, 82, 222, 0.26);
+}
+
+.op-task-runtime-tag {
+  font-size: 10px;
+  font-weight: 600;
+  color: #86868b;
+  flex: 0 0 auto;
+}
+
+.op-task-runtime-label {
+  font-size: 12px;
+  font-weight: 650;
+  color: #1d1d1f;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.op-task-runtime-sep {
+  color: #aeaeb2;
+  flex: 0 0 auto;
+}
+
+.op-task-runtime-detail {
+  font-size: 11px;
+  color: #6e6e73;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.op-runtime-pulse {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: #aeaeb2;
+}
+
+.op-runtime-pulse.tone-idle {
+  background: #34c759;
+  box-shadow: 0 0 0 2.5px rgba(52, 199, 89, 0.2);
+}
+
+.op-runtime-pulse.tone-running {
+  background: #0071e3;
+  box-shadow: 0 0 0 2.5px rgba(0, 113, 227, 0.22);
+}
+
+.op-runtime-pulse.tone-warning,
+.op-runtime-pulse.tone-paused {
+  background: #ff9500;
+  box-shadow: 0 0 0 2.5px rgba(255, 149, 0, 0.22);
+}
+
+.op-runtime-pulse.tone-danger {
+  background: #ff3b30;
+  box-shadow: 0 0 0 2.5px rgba(255, 59, 48, 0.24);
+}
+
+.op-runtime-pulse.tone-manual {
+  background: #af52de;
+  box-shadow: 0 0 0 2.5px rgba(175, 82, 222, 0.22);
+}
+
+/* ==================== 综合操作台顶栏：指令回执胶囊 + ROS网关/控制态 ==================== */
+.op-console-head {
+  height: 40px;
+  padding: 0 12px;
+  gap: 10px;
+}
+
+.op-cmd-dispatch-bar {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 28px;
+  padding: 0 10px 0 5px;
+  border-radius: 999px;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  background: #f5f5f7;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow: hidden;
+  transition: all 0.16s ease;
+}
+
+.op-cmd-dispatch-bar.state-accepted {
+  background: rgba(52, 199, 89, 0.08);
+  border-color: rgba(52, 199, 89, 0.25);
+}
+
+.op-cmd-dispatch-bar.state-pending {
+  background: rgba(0, 113, 227, 0.08);
+  border-color: rgba(0, 113, 227, 0.25);
+}
+
+.op-cmd-dispatch-bar.state-rejected {
+  background: rgba(255, 59, 48, 0.08);
+  border-color: rgba(255, 59, 48, 0.28);
+}
+
+.op-cmd-dispatch-bar.state-timeout {
+  background: rgba(255, 149, 0, 0.1);
+  border-color: rgba(255, 149, 0, 0.3);
+}
+
+.op-cmd-dispatch-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid rgba(0, 0, 0, 0.07);
+  font-size: 10.5px;
+  font-weight: 650;
+  color: #48484a;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.op-cmd-dispatch-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #8e8e93;
+}
+
+.op-cmd-dispatch-bar.state-accepted .op-cmd-dispatch-badge {
+  color: #1f7a38;
+  border-color: rgba(52, 199, 89, 0.25);
+}
+.op-cmd-dispatch-bar.state-accepted .op-cmd-dispatch-dot {
+  background: #34c759;
+}
+
+.op-cmd-dispatch-bar.state-pending .op-cmd-dispatch-badge {
+  color: #0071e3;
+  border-color: rgba(0, 113, 227, 0.25);
+}
+.op-cmd-dispatch-bar.state-pending .op-cmd-dispatch-dot {
+  background: #0071e3;
+}
+
+.op-cmd-dispatch-bar.state-rejected .op-cmd-dispatch-badge {
+  color: #c92a22;
+  border-color: rgba(255, 59, 48, 0.28);
+}
+.op-cmd-dispatch-bar.state-rejected .op-cmd-dispatch-dot {
+  background: #ff3b30;
+}
+
+.op-cmd-dispatch-bar.state-timeout .op-cmd-dispatch-badge {
+  color: #a84e00;
+  border-color: rgba(255, 149, 0, 0.3);
+}
+.op-cmd-dispatch-bar.state-timeout .op-cmd-dispatch-dot {
+  background: #ff9500;
+}
+
+.op-cmd-dispatch-text {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 11.5px;
+  color: #1d1d1f;
+}
+
+.op-cmd-dispatch-text b {
+  font-weight: 650;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.op-cmd-dispatch-msg {
+  color: #6e6e73;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.op-cmd-dispatch-placeholder {
+  font-size: 11px;
+  color: #86868b;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.op-cmd-dispatch-time {
+  margin-left: auto;
+  font-size: 10.5px;
+  color: #86868b;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.op-console-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.op-console-sys-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(118, 118, 128, 0.08);
+}
+
+.op-sys-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
+  color: #48484a;
+  white-space: nowrap;
+}
+
+.op-sys-pill i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #aeaeb2;
+}
+
+.op-sys-pill.ok {
+  color: #1f7a38;
+}
+.op-sys-pill.ok i {
+  background: #34c759;
+}
+
+.op-sys-pill.warn {
+  color: #a84e00;
+}
+.op-sys-pill.warn i {
+  background: #ff9500;
+}
+
+.op-sys-pill.bad {
+  color: #c92a22;
+}
+.op-sys-pill.bad i {
+  background: #ff3b30;
 }
 
 .op-fixed-pill,
@@ -4663,16 +5098,12 @@ const combinedTaskRows = computed(() => {
   flex: 1 1 auto;
   min-height: 0;
   display: grid;
-  grid-template-columns: 1.38fr 0.88fr;
+  grid-template-columns: 1.48fr 0.78fr;
   gap: 10px;
   align-items: stretch;
 }
 
 .op-manual-live-left {
-  background: #f8fafc;
-  border: 1px solid #dbe4f0;
-  border-radius: 10px;
-  padding: 10px 12px;
   display: flex;
   min-height: 0;
 }
@@ -4680,18 +5111,84 @@ const combinedTaskRows = computed(() => {
 .op-manual-live-right {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  justify-content: space-between;
+  gap: 10px;
   min-height: 0;
 }
 
 .op-manual-mode-card {
-  background: #f8fafc;
-  border: 1px solid #dbe4f0;
-  border-radius: 10px;
-  padding: 9px 10px;
+  flex: 1 1 auto;
+  background: #f5f5f7;
+  border: 1px solid rgba(0, 0, 0, 0.06);
+  border-radius: 12px;
+  padding: 12px;
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  justify-content: center;
+  gap: 10px;
+}
+
+.op-manual-mode-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 12px;
+  border-radius: 10px;
+  background: #ffffff;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+}
+
+.op-manual-mode-status.chassis-auto {
+  border-color: rgba(52, 199, 89, 0.28);
+  background: linear-gradient(135deg, rgba(52, 199, 89, 0.08), #ffffff);
+}
+
+.op-manual-mode-status.chassis-manual,
+.op-manual-mode-status.chassis-rc {
+  border-color: rgba(255, 149, 0, 0.3);
+  background: linear-gradient(135deg, rgba(255, 149, 0, 0.1), #ffffff);
+}
+
+.op-manual-mode-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: #aeaeb2;
+}
+
+.op-manual-mode-status.chassis-auto .op-manual-mode-dot {
+  background: #34c759;
+  box-shadow: 0 0 0 3px rgba(52, 199, 89, 0.2);
+}
+
+.op-manual-mode-status.chassis-manual .op-manual-mode-dot,
+.op-manual-mode-status.chassis-rc .op-manual-mode-dot {
+  background: #ff9500;
+  box-shadow: 0 0 0 3px rgba(255, 149, 0, 0.22);
+}
+
+.op-manual-mode-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.op-manual-mode-copy strong {
+  font-size: 13px;
+  font-weight: 650;
+  color: #1d1d1f;
+}
+
+.op-manual-mode-copy span {
+  font-size: 11.5px;
+  color: #6e6e73;
+}
+
+.op-manual-close-btn {
+  height: 38px;
+  flex: 0 0 auto;
 }
 
 .op-manual-mode-head {
@@ -4720,32 +5217,36 @@ const combinedTaskRows = computed(() => {
 .op-mode-switch-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 6px;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 9px;
+  background: rgba(118, 118, 128, 0.12);
 }
 
 .op-mode-btn {
-  height: 34px;
+  height: 30px;
   border-radius: 7px;
-  border: 1px solid #cbd5e1;
-  background: #ffffff;
-  color: #334155;
-  font-size: 12px;
-  font-weight: 700;
+  border: none;
+  background: transparent;
+  color: #6e6e73;
+  font-size: 11.5px;
+  font-weight: 600;
   cursor: pointer;
+  transition: all 0.15s ease;
 }
 
 .op-mode-btn.active {
-  background: #146cff;
-  border-color: #146cff;
-  color: #ffffff;
+  background: #ffffff;
+  color: #1d1d1f;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1), 0 0.5px 1px rgba(0, 0, 0, 0.06);
 }
 
 .op-manual-telemetry-card {
   flex: 1 1 auto;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  padding: 9px 10px;
+  background: #f5f5f7;
+  border: 1px solid rgba(0, 0, 0, 0.06);
+  border-radius: 11px;
+  padding: 9px 11px;
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -4779,33 +5280,33 @@ const combinedTaskRows = computed(() => {
   line-height: 1.4;
 }
 
-/* 左下：R002 实车 5 组执行器 + 防火罩 4 步联动 + 8 路限位状态 (3×2 均铺) */
+/* 左下：Apple HIG 限位驱动 5 组执行器 + 防火罩一键展开 (3×2 均铺) */
 .op-mech-summary-strip {
   flex: 0 0 auto;
-  padding: 5px 10px;
-  border-radius: 8px;
-  background: #eff6ff;
-  border: 1px solid #bfdbfe;
+  padding: 6px 11px;
+  border-radius: 10px;
+  background: #f5f5f7;
+  border: 1px solid rgba(0, 0, 0, 0.06);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   font-size: 11px;
-  color: #1e3a8a;
+  color: #48484a;
 }
 
 .op-wheel-pill {
-  padding: 1px 8px;
+  padding: 2px 9px;
   border-radius: 999px;
-  background: #dcfce7;
-  color: #15803d;
-  font-weight: 700;
+  background: rgba(52, 199, 89, 0.12);
+  color: #1f7a38;
+  font-weight: 600;
   white-space: nowrap;
 }
 
 .op-wheel-pill.fault {
-  background: #fee2e2;
-  color: #b91c1c;
+  background: rgba(255, 59, 48, 0.12);
+  color: #c92a22;
 }
 
 .op-mech-grid {
@@ -4814,23 +5315,34 @@ const combinedTaskRows = computed(() => {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   grid-template-rows: repeat(2, minmax(0, 1fr));
-  gap: 7px;
+  gap: 8px;
 }
 
 .op-mech-card {
-  border: 1px solid #dbe4f0;
-  border-radius: 9px;
-  padding: 8px 9px;
-  background: #f8fafc;
+  border: 1px solid rgba(0, 0, 0, 0.075);
+  border-radius: 11px;
+  padding: 9px 10px;
+  background: #fbfbfd;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 5px;
+  gap: 6px;
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.op-mech-card.has-limit-reached {
+  border-color: rgba(52, 199, 89, 0.28);
+  background: linear-gradient(180deg, rgba(52, 199, 89, 0.04) 0%, #fbfbfd 100%);
+}
+
+.op-mech-card.is-group-active {
+  border-color: rgba(0, 113, 227, 0.36);
+  background: linear-gradient(180deg, rgba(0, 113, 227, 0.05) 0%, #fbfbfd 100%);
 }
 
 .op-mech-card--master {
-  background: #f0f7ff;
-  border-color: #93c5fd;
+  background: linear-gradient(180deg, rgba(0, 113, 227, 0.05) 0%, #ffffff 100%);
+  border-color: rgba(0, 113, 227, 0.22);
 }
 
 .op-mech-head {
@@ -4843,8 +5355,9 @@ const combinedTaskRows = computed(() => {
 .op-mech-head h4 {
   margin: 0;
   font-size: 12.5px;
-  font-weight: 700;
-  color: #0f172a;
+  font-weight: 600;
+  color: #1d1d1f;
+  letter-spacing: -0.01em;
 }
 
 .op-mech-actions {
@@ -4854,30 +5367,81 @@ const combinedTaskRows = computed(() => {
 
 .op-mech-btn {
   flex: 1;
-  height: 30px;
-  border-radius: 6px;
-  border: 1px solid #cbd5e1;
+  height: 31px;
+  border-radius: 8px;
+  border: 1px solid rgba(0, 0, 0, 0.1);
   background: #ffffff;
-  color: #334155;
+  color: #1d1d1f;
   font-size: 11.5px;
-  font-weight: 700;
+  font-weight: 600;
   cursor: pointer;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+  transition: all 0.14s ease;
+  white-space: nowrap;
+  padding: 0 4px;
 }
 
-.op-mech-btn.primary {
-  background: #146cff;
-  border-color: #146cff;
+.op-mech-btn:hover:not(:disabled) {
+  background: #f5f5f7;
+  border-color: rgba(0, 0, 0, 0.16);
+}
+
+.op-mech-btn:active:not(:disabled) {
+  transform: scale(0.975);
+}
+
+.op-mech-btn.is-primary {
+  background: #0071e3;
+  border-color: #0071e3;
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(0, 113, 227, 0.22);
+}
+
+.op-mech-btn.is-primary:hover:not(:disabled) {
+  background: #0077ed;
+}
+
+.op-mech-btn.is-stop {
+  background: #fff5f5;
+  border-color: rgba(255, 59, 48, 0.26);
+  color: #d70015;
+}
+
+.op-mech-btn.is-stop:hover:not(:disabled) {
+  background: #ff3b30;
+  border-color: #ff3b30;
   color: #ffffff;
 }
 
-.op-mech-btn.amber {
-  background: #f59e0b;
-  border-color: #f59e0b;
+.op-mech-btn.is-running {
+  background: #0071e3;
+  border-color: #0071e3;
   color: #ffffff;
+  box-shadow: 0 0 0 2px rgba(0, 113, 227, 0.18);
+}
+
+.op-mech-btn.is-queued {
+  background: rgba(255, 149, 0, 0.12);
+  border-color: rgba(255, 149, 0, 0.35);
+  color: #9a5700;
+}
+
+/* 到达上限位/下限位时自动变灰锁定，直观提示不可继续同向动作 */
+.op-mech-btn.is-limit-locked,
+.op-mech-btn.is-limit-locked:disabled {
+  background: #e8e8ed;
+  border-color: rgba(0, 0, 0, 0.06);
+  color: #8e8e93;
+  box-shadow: none;
+  opacity: 1;
+  cursor: not-allowed;
 }
 
 .op-mech-btn:disabled {
-  opacity: 0.45;
+  background: #f2f2f7;
+  border-color: rgba(0, 0, 0, 0.05);
+  color: #aeaeb2;
+  box-shadow: none;
   cursor: not-allowed;
 }
 
@@ -4886,7 +5450,7 @@ const combinedTaskRows = computed(() => {
   align-items: center;
   gap: 8px;
   font-size: 10.5px;
-  color: #475569;
+  color: #6e6e73;
 }
 
 .op-limit-dot {
@@ -4894,29 +5458,33 @@ const combinedTaskRows = computed(() => {
   align-items: center;
   gap: 4px;
   font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.04);
 }
 
 .op-limit-dot i {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
-  background: #cbd5e1;
+  background: #c7c7cc;
   display: inline-block;
 }
 
 .op-limit-dot.on {
-  color: #047857;
+  background: rgba(52, 199, 89, 0.14);
+  color: #1f7a38;
 }
 
 .op-limit-dot.on i {
-  background: #10b981;
-  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.2);
+  background: #34c759;
+  box-shadow: 0 0 0 2px rgba(52, 199, 89, 0.22);
 }
 
 .op-mech-reason {
   font-size: 10.5px;
-  color: #64748b;
-  line-height: 1.25;
+  color: #86868b;
+  line-height: 1.3;
 }
 
 /* ==================== 右上：1+2 按需省流视频墙 ==================== */
@@ -5118,32 +5686,47 @@ const combinedTaskRows = computed(() => {
   filter: brightness(1.08);
 }
 
-/* ==================== 右下：紧凑均衡综合操作台（消除空旷感，所有按钮尺寸合手） ==================== */
+/* ==================== 右下：Apple HIG 克制美学综合操作台 ==================== */
 .op-manual-mini-btn {
   height: 26px;
-  padding: 0 10px;
+  padding: 0 11px;
   border-radius: 999px;
-  border: 1px solid #f59e0b;
-  background: #fffbeb;
-  color: #b45309;
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  background: #ffffff;
+  color: #1d1d1f;
   font-size: 11.5px;
-  font-weight: 700;
+  font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
+  transition: all 0.14s ease;
 }
 
-.op-manual-mini-btn:hover:not(:disabled),
+.op-manual-mini-btn:hover:not(:disabled) {
+  background: #f5f5f7;
+  border-color: rgba(0, 113, 227, 0.35);
+  color: #0071e3;
+}
+
 .op-manual-mini-btn.active {
-  background: #f59e0b;
+  background: #0071e3;
+  border-color: #0071e3;
   color: #ffffff;
 }
 
 .op-manual-mini-btn:disabled {
-  border-color: #cbd5e1;
-  background: #f1f5f9;
-  color: #94a3b8;
+  border-color: rgba(0, 0, 0, 0.05);
+  background: #f2f2f7;
+  color: #aeaeb2;
   cursor: not-allowed;
-  opacity: 0.72;
+}
+
+.op-mini-muted-tag {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #86868b;
+  background: rgba(0, 0, 0, 0.045);
+  padding: 1px 7px;
+  border-radius: 999px;
 }
 
 .op-console-badges {
@@ -5257,10 +5840,10 @@ const combinedTaskRows = computed(() => {
 }
 
 .op-subpanel {
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  padding: 8px 10px;
+  background: #f5f5f7;
+  border: 1px solid rgba(0, 0, 0, 0.06);
+  border-radius: 11px;
+  padding: 9px 11px;
   display: flex;
   flex-direction: column;
   gap: 7px;
@@ -5276,8 +5859,9 @@ const combinedTaskRows = computed(() => {
 .op-subpanel-head h3 {
   margin: 0;
   font-size: 12px;
-  font-weight: 700;
-  color: #475569;
+  font-weight: 600;
+  color: #6e6e73;
+  letter-spacing: -0.01em;
 }
 
 .op-inline-link {
@@ -5347,10 +5931,10 @@ const combinedTaskRows = computed(() => {
 .op-ptt-pill {
   height: 36px;
   padding: 0 13px;
-  border-radius: 8px;
-  border: 1.5px solid #2563eb;
-  background: linear-gradient(135deg, #eff6ff, #dbeafe);
-  color: #1d4ed8;
+  border-radius: 9px;
+  border: 1px solid rgba(0, 113, 227, 0.28);
+  background: rgba(0, 113, 227, 0.08);
+  color: #0071e3;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -5358,70 +5942,94 @@ const combinedTaskRows = computed(() => {
   user-select: none;
   white-space: nowrap;
   flex: 0 0 auto;
+  transition: all 0.14s ease;
+}
+
+.op-ptt-pill:hover {
+  background: rgba(0, 113, 227, 0.14);
 }
 
 .op-ptt-pill.recording {
-  background: linear-gradient(135deg, #2563eb, #1d4ed8);
+  background: #0071e3;
+  border-color: #0071e3;
   color: #ffffff;
+  box-shadow: 0 2px 8px rgba(0, 113, 227, 0.28);
 }
 
 .op-ptt-dot {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
-  background: #2563eb;
+  background: #0071e3;
 }
 
 .op-ptt-pill.recording .op-ptt-dot {
-  background: #fbbf24;
+  background: #ff453a;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.4);
 }
 
 .op-ptt-pill strong {
   font-size: 12.5px;
+  font-weight: 600;
 }
 
 .op-voice-input {
   flex: 1 1 auto;
   min-width: 140px;
   height: 36px;
-  border: 1px solid #cbd5e1;
-  border-radius: 7px;
-  padding: 0 10px;
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  border-radius: 9px;
+  padding: 0 11px;
   font-size: 12.5px;
-  color: #0f172a;
+  color: #1d1d1f;
   background: #ffffff;
+}
+
+.op-voice-input:focus {
+  outline: none;
+  border-color: #0071e3;
+  box-shadow: 0 0 0 3px rgba(0, 113, 227, 0.14);
 }
 
 .op-voice-act {
   height: 36px;
-  padding: 0 11px;
-  border-radius: 7px;
-  border: 1px solid #cbd5e1;
+  padding: 0 12px;
+  border-radius: 9px;
+  border: 1px solid rgba(0, 0, 0, 0.1);
   background: #ffffff;
-  color: #334155;
+  color: #1d1d1f;
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
   flex: 0 0 auto;
+  transition: all 0.14s ease;
+}
+
+.op-voice-act:hover {
+  background: #f5f5f7;
 }
 
 .op-voice-act.primary {
-  border-color: #146cff;
-  background: #146cff;
+  border-color: #0071e3;
+  background: #0071e3;
   color: #ffffff;
 }
 
+.op-voice-act.primary:hover {
+  background: #0077ed;
+}
+
 .op-voice-act.active {
-  border-color: #059669;
-  background: #ecfdf5;
-  color: #047857;
+  border-color: rgba(52, 199, 89, 0.35);
+  background: rgba(52, 199, 89, 0.12);
+  color: #1f7a38;
 }
 
 .op-voice-act.danger {
-  border-color: #fca5a5;
-  background: #fef2f2;
-  color: #b91c1c;
+  border-color: rgba(255, 59, 48, 0.24);
+  background: #fff5f5;
+  color: #d70015;
 }
 
 .op-broadcast-row {
@@ -5431,24 +6039,25 @@ const combinedTaskRows = computed(() => {
 }
 
 .op-broadcast-chip {
-  height: 34px;
-  border-radius: 7px;
-  border: 1px solid #cbd5e1;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid rgba(0, 0, 0, 0.08);
   background: #ffffff;
-  color: #334155;
-  font-size: 12px;
-  font-weight: 600;
+  color: #3a3a3c;
+  font-size: 11.5px;
+  font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  padding: 0 6px;
+  padding: 0 8px;
+  transition: all 0.14s ease;
 }
 
 .op-broadcast-chip:hover {
-  border-color: #2563eb;
-  color: #1d4ed8;
-  background: #eff6ff;
+  border-color: rgba(0, 113, 227, 0.32);
+  color: #0071e3;
+  background: #ffffff;
 }
 
 .op-shield-btns.op-shield-tall {
@@ -5460,44 +6069,59 @@ const combinedTaskRows = computed(() => {
 }
 
 .op-btn-shield {
-  height: 35px;
-  border: none;
-  border-radius: 7px;
-  color: #ffffff;
-  font-size: 13px;
-  font-weight: 700;
+  height: 34px;
+  border-radius: 9px;
+  font-size: 12.5px;
+  font-weight: 600;
   cursor: pointer;
+  transition: all 0.14s ease;
 }
 
 .op-btn-shield.deploy {
-  background: linear-gradient(135deg, #2563eb, #1d4ed8);
+  border: 1px solid #0071e3;
+  background: #0071e3;
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(0, 113, 227, 0.2);
 }
 
-.op-btn-shield.retract {
-  background: linear-gradient(135deg, #f59e0b, #d97706);
+.op-btn-shield.deploy:hover:not(:disabled) {
+  background: #0077ed;
+}
+
+.op-btn-shield.stop-soft {
+  border: 1px solid rgba(255, 59, 48, 0.26);
+  background: #fff5f5;
+  color: #d70015;
+}
+
+.op-btn-shield.stop-soft:hover:not(:disabled) {
+  background: #ff3b30;
+  border-color: #ff3b30;
+  color: #ffffff;
 }
 
 .op-btn-shield:disabled {
-  background: #cbd5e1;
-  color: #64748b;
+  border-color: rgba(0, 0, 0, 0.05);
+  background: #e8e8ed;
+  color: #aeaeb2;
+  box-shadow: none;
   cursor: not-allowed;
-  opacity: 0.72;
 }
 
-/* 下排三列均分控制矩阵：按钮高度 38px 紧凑填充，无上下空旷留白 */
+/* 下排三列均分控制矩阵：Apple HIG 柔和表面 + 主次清晰克制按钮 */
 .op-deck-grid.op-deck-3col {
   flex: 1 1 auto;
   min-height: 0;
   display: grid;
-  grid-template-columns: 0.96fr 1.14fr 0.95fr;
+  grid-template-columns: 0.98fr 1.12fr 0.95fr;
   gap: 9px;
 }
 
 .op-deck-group {
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  padding: 8px 10px;
+  background: #f5f5f7;
+  border: 1px solid rgba(0, 0, 0, 0.06);
+  border-radius: 11px;
+  padding: 9px 10px;
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -5514,8 +6138,9 @@ const combinedTaskRows = computed(() => {
 .op-deck-group h3 {
   margin: 0;
   font-size: 12px;
-  font-weight: 700;
-  color: #475569;
+  font-weight: 600;
+  color: #6e6e73;
+  letter-spacing: -0.01em;
 }
 
 .op-deck-mini-status {
@@ -5711,90 +6336,147 @@ const combinedTaskRows = computed(() => {
 
 .op-slot-select {
   height: 36px;
-  border: 1px solid #cbd5e1;
-  border-radius: 7px;
-  padding: 0 8px;
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  border-radius: 9px;
+  padding: 0 9px;
   font-size: 12.5px;
   font-weight: 600;
-  color: #0f172a;
+  color: #1d1d1f;
   background: #ffffff;
 }
 
 .op-ind-btn {
   height: 36px;
-  border-radius: 7px;
-  border: 1px solid transparent;
+  border-radius: 9px;
+  border: 1px solid rgba(0, 0, 0, 0.09);
+  background: #ffffff;
+  color: #1d1d1f;
   font-size: 12.5px;
-  font-weight: 700;
+  font-weight: 600;
   cursor: pointer;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+  transition: transform 0.1s ease, background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.op-ind-btn:hover:not(:disabled) {
+  background: #fbfbfd;
+  border-color: rgba(0, 0, 0, 0.16);
+}
+
+.op-ind-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.op-ind-btn:disabled {
+  background: #ececee;
+  border-color: rgba(0, 0, 0, 0.05);
+  color: #aeaeb2;
+  box-shadow: none;
+  cursor: not-allowed;
 }
 
 .op-ind-btn.primary {
-  background: #146cff;
+  background: #0071e3;
+  border-color: #0071e3;
   color: #ffffff;
+  box-shadow: 0 2px 6px rgba(0, 113, 227, 0.22);
+}
+
+.op-ind-btn.primary:hover:not(:disabled) {
+  background: #0077ed;
+  border-color: #0077ed;
+}
+
+.op-ind-btn.neutral {
+  background: #ffffff;
+  border-color: rgba(0, 0, 0, 0.1);
+  color: #1d1d1f;
+}
+
+.op-ind-btn.warn-tint {
+  background: rgba(255, 149, 0, 0.1);
+  border-color: rgba(255, 149, 0, 0.3);
+  color: #a84e00;
+}
+
+.op-ind-btn.warn-tint:hover:not(:disabled) {
+  background: rgba(255, 149, 0, 0.18);
+  border-color: rgba(255, 149, 0, 0.45);
 }
 
 .op-ind-btn.green {
-  background: #10b981;
+  background: #34c759;
+  border-color: #34c759;
   color: #ffffff;
 }
 
 .op-ind-btn.amber {
-  background: #f59e0b;
+  background: #ff9500;
+  border-color: #ff9500;
   color: #ffffff;
 }
 
 .op-ind-btn.slate {
-  background: #e2e8f0;
-  color: #1e293b;
+  background: #f2f2f7;
+  border-color: rgba(0, 0, 0, 0.08);
+  color: #1d1d1f;
 }
 
 .op-ind-btn.full-width {
   width: 100%;
 }
 
-/* 底部常驻急停区 */
+/* 底部常驻急停区（Apple System Red 克制清晰安全带） */
 .op-safety-bar {
   flex: 0 0 auto;
-  padding: 7px 11px 9px;
-  border-top: 1px solid #fee2e2;
-  background: linear-gradient(180deg, #fff8f8, #fff1f2);
+  padding: 8px 11px 10px;
+  border-top: 1px solid rgba(0, 0, 0, 0.06);
+  background: #fbfbfd;
   display: flex;
   align-items: center;
   gap: 10px;
 }
 
 .op-safety-bar.latched {
-  border-top-color: #fcd34d;
-  background: linear-gradient(180deg, #fffbeb, #fef3c7);
+  border-top-color: rgba(255, 149, 0, 0.28);
+  background: rgba(255, 149, 0, 0.06);
 }
 
 .op-estop-btn {
   flex: 1;
   height: 36px;
-  border-radius: 8px;
-  border: 2px solid #dc2626;
-  background: linear-gradient(135deg, #ef4444, #b91c1c);
+  border-radius: 10px;
+  border: 1px solid #ff3b30;
+  background: #ff3b30;
   color: #ffffff;
-  font-size: 14px;
-  font-weight: 800;
-  letter-spacing: 0.04em;
+  font-size: 13.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
   cursor: pointer;
-  box-shadow: 0 3px 10px rgba(220, 38, 38, 0.22);
+  box-shadow: 0 2px 8px rgba(255, 59, 48, 0.22);
+  transition: transform 0.1s ease, background-color 0.14s ease;
+}
+
+.op-estop-btn:hover {
+  background: #e62e24;
+}
+
+.op-estop-btn:active {
+  transform: scale(0.99);
 }
 
 .op-reset-estop-btn {
   flex: 1;
   height: 36px;
-  border-radius: 8px;
-  border: 2px solid #d97706;
-  background: linear-gradient(135deg, #f59e0b, #d97706);
+  border-radius: 10px;
+  border: 1px solid #ff9500;
+  background: #ff9500;
   color: #ffffff;
-  font-size: 14px;
-  font-weight: 800;
-  letter-spacing: 0.04em;
+  font-size: 13.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
   cursor: pointer;
-  box-shadow: 0 3px 10px rgba(217, 119, 6, 0.28);
+  box-shadow: 0 2px 8px rgba(255, 149, 0, 0.24);
 }
 
 .op-depth-chip-group {
@@ -5878,32 +6560,36 @@ const combinedTaskRows = computed(() => {
   color: #b45309;
 }
 
+/* macOS/iOS 风格 Segmented Control 底盘模式切换 */
 .op-mode-switch-row {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 6px;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 9px;
+  background: rgba(118, 118, 128, 0.12);
 }
 
 .op-mode-toggle-btn {
-  height: 32px;
+  height: 28px;
   border-radius: 7px;
-  border: 1px solid #cbd5e1;
-  background: #ffffff;
-  color: #334155;
+  border: none;
+  background: transparent;
+  color: #6e6e73;
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 600;
   cursor: pointer;
+  transition: all 0.16s ease;
 }
 
 .op-mode-toggle-btn.active {
-  border-color: #2563eb;
-  background: #eff6ff;
-  color: #1d4ed8;
-  box-shadow: inset 0 0 0 1px rgba(37, 99, 235, 0.2);
+  background: #ffffff;
+  color: #1d1d1f;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1), 0 0.5px 1px rgba(0, 0, 0, 0.06);
 }
 
 .op-mode-toggle-btn:disabled {
-  opacity: 0.48;
+  opacity: 0.45;
   cursor: not-allowed;
 }
 

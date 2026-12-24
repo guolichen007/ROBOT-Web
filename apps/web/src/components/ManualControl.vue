@@ -27,15 +27,33 @@ const signalDegraded = ref(false)
 const signalTripReason = ref('')
 let pulseTimer = 0
 let jogStopTimer = 0
+let reversalGuardTimer = 0
 let pulseInFlight = false
 let consecutiveErrors = 0
 let pointerHeld = false
+let activePointerId: number | null = null
 let pressStartedAt = 0
+let lastTapAt = 0
+let lastTapDir = ''
+let lastStopDir = ''
+let lastStopAt = 0
+const reversalNotice = ref('')
 const TAP_JOG_THRESHOLD_MS = 320
 const TAP_JOG_DURATION_MS = 750
+const SAME_DIR_DEBOUNCE_MS = 180
+const OPPOSITE_DIR_COOLDOWN_MS = 260
 const HIGH_RTT_WARN_MS = 350
 const HIGH_RTT_CUTOFF_MS = 900
 const MAX_CONSECUTIVE_ERRORS = 2
+
+const OPPOSITE_DIRECTIONS: Record<string, string> = {
+  forward: 'backward',
+  backward: 'forward',
+  strafe_left: 'strafe_right',
+  strafe_right: 'strafe_left',
+  rotate_left: 'rotate_right',
+  rotate_right: 'rotate_left',
+}
 
 const DIRECTION_LABELS: Record<string, string> = {
   forward: '前进',
@@ -194,23 +212,79 @@ async function stopMotionKeepLease(): Promise<void> {
   pulseTimer = 0
   window.clearTimeout(jogStopTimer)
   jogStopTimer = 0
-  const hadDir = Boolean(activeDirection.value)
+  window.clearTimeout(reversalGuardTimer)
+  reversalGuardTimer = 0
+  const hadDir = activeDirection.value
+  if (hadDir) {
+    lastStopDir = hadDir
+    lastStopAt = Date.now()
+  }
   activeDirection.value = ''
   if (hadDir && lease.value) {
     await sendZeroPulse()
   }
 }
 
-async function start(direction: string): Promise<void> {
+async function start(direction: string, event?: PointerEvent): Promise<void> {
   if (acquiringLease.value) return
+  const now = Date.now()
+  // 1) 同方向抖动连点去重保护（<180ms 合并为一次受控步进，不叠加定时器）
+  if (direction === lastTapDir && now - lastTapAt < SAME_DIR_DEBOUNCE_MS && activeDirection.value === direction) {
+    return
+  }
+  // 2) 多指/多键混合点击保护：若另一根手指/按键仍按住某方向，忽略冲突触摸并保持单向主导
+  if (
+    event &&
+    pointerHeld &&
+    activePointerId !== null &&
+    event.pointerId !== activePointerId &&
+    activeDirection.value &&
+    activeDirection.value !== direction
+  ) {
+    reversalNotice.value = '已拦截多键混点，请松开当前方向后再切换'
+    return
+  }
+
+  lastTapAt = now
+  lastTapDir = direction
+  reversalNotice.value = ''
+
+  // 3) 相反方向急切保护（前进↔后退 / 左移↔右移 / 左旋↔右旋）：先回零缓冲 260ms，保护舵轮机械冲击
+  const prevDir = activeDirection.value || (now - lastStopAt < OPPOSITE_DIR_COOLDOWN_MS ? lastStopDir : '')
+  const isOppositeSwitch = Boolean(prevDir && OPPOSITE_DIRECTIONS[prevDir] === direction)
+
   window.clearTimeout(jogStopTimer)
   jogStopTimer = 0
+  window.clearTimeout(reversalGuardTimer)
+  reversalGuardTimer = 0
   window.clearInterval(pulseTimer)
   pulseTimer = 0
+
   pointerHeld = true
-  pressStartedAt = Date.now()
+  activePointerId = event ? event.pointerId : null
+  pressStartedAt = now
+  if (event) {
+    try {
+      ;(event.currentTarget as HTMLElement | null)?.setPointerCapture?.(event.pointerId)
+    } catch {
+      /* ignore */
+    }
+  }
+
+  if (isOppositeSwitch && lease.value) {
+    activeDirection.value = ''
+    reversalNotice.value = '反向切换先回零保护中…'
+    await sendZeroPulse()
+    await new Promise<void>((resolve) => {
+      reversalGuardTimer = window.setTimeout(resolve, OPPOSITE_DIR_COOLDOWN_MS)
+    })
+    reversalNotice.value = ''
+    if (!pointerHeld) return
+  }
+
   if (!(await acquire())) {
     pointerHeld = false
+    activePointerId = null
     return
   }
   activeDirection.value = direction
@@ -224,9 +298,14 @@ async function start(direction: string): Promise<void> {
   }
 }
 
-function handlePointerUp(): void {
+function handlePointerUp(event?: PointerEvent): void {
   if (!pointerHeld) return
+  if (event && activePointerId !== null && event.pointerId !== activePointerId) return
   pointerHeld = false
+  activePointerId = null
+  window.clearTimeout(reversalGuardTimer)
+  reversalGuardTimer = 0
+  reversalNotice.value = ''
   if (!activeDirection.value) return
   const heldMs = Date.now() - pressStartedAt
   // 高延迟/信号降级时禁用点动惯性续行：松键即停，遵循 ISO 3691-4 Hold-to-Run 原则
@@ -244,10 +323,14 @@ function handlePointerUp(): void {
 
 async function stopAndRelease(reason = '手动控制结束'): Promise<void> {
   pointerHeld = false
+  activePointerId = null
+  reversalNotice.value = ''
   window.clearInterval(pulseTimer)
   pulseTimer = 0
   window.clearTimeout(jogStopTimer)
   jogStopTimer = 0
+  window.clearTimeout(reversalGuardTimer)
+  reversalGuardTimer = 0
   const held = lease.value
   activeDirection.value = ''
   if (!held) return
@@ -378,6 +461,7 @@ onMounted(() => {
 onUnmounted(() => {
   window.clearInterval(pulseTimer)
   window.clearTimeout(jogStopTimer)
+  window.clearTimeout(reversalGuardTimer)
   window.removeEventListener('blur', safetyRelease)
   window.removeEventListener('pointerup', handlePointerUp)
   window.removeEventListener('pointercancel', handlePointerUp)
@@ -397,18 +481,29 @@ onUnmounted(() => {
       <span class="lease-state" :class="lease ? 'held' : ''">{{ lease ? '租约 HELD' : '无租约' }}</span>
     </div>
     <div v-else class="compact-manual-head">
-      <strong>全向手动遥控（松键即停 / 信号保护）</strong>
+      <div class="compact-manual-title">
+        <strong>全向遥控</strong>
+        <span class="compact-manual-sub">松键即停 · 防混点护舵</span>
+      </div>
       <div class="compact-manual-pills">
         <span class="signal-pill" :class="`sig-${signalBadge.tone}`" data-testid="manual-signal-badge">
           {{ signalBadge.text }}
         </span>
         <span class="lease-state" :class="lease ? 'held' : ''">
-          {{ activeDirection ? `移动中：${DIRECTION_LABELS[activeDirection] || activeDirection}` : lease ? '租约就绪' : '无租约' }}
+          {{
+            reversalNotice
+              ? reversalNotice
+              : activeDirection
+                ? `移动中：${DIRECTION_LABELS[activeDirection] || activeDirection}`
+                : lease
+                  ? '租约就绪'
+                  : '待机'
+          }}
         </span>
       </div>
     </div>
     <div
-      class="control-grid control-grid--omni"
+      class="control-grid control-grid--omni apple-omni-pad"
       :class="{ disabled: !auth.can('robot.control.manual') || !available }"
       data-testid="manual-omni-grid"
     >
@@ -418,9 +513,9 @@ onUnmounted(() => {
         :class="{ active: activeDirection === 'rotate_left' }"
         data-testid="manual-dir-rotate-left"
         :disabled="busy || !auth.can('robot.control.manual') || !available"
-        @pointerdown.prevent="start('rotate_left')"
+        @pointerdown.prevent="start('rotate_left', $event)"
       >
-        ↶<small>左旋</small>
+        <span class="dir-glyph">↶</span><small>左旋</small>
       </button>
       <button
         type="button"
@@ -428,9 +523,9 @@ onUnmounted(() => {
         :class="{ active: activeDirection === 'forward' }"
         data-testid="manual-dir-forward"
         :disabled="busy || !auth.can('robot.control.manual') || !available"
-        @pointerdown.prevent="start('forward')"
+        @pointerdown.prevent="start('forward', $event)"
       >
-        ↑<small>前进</small>
+        <span class="dir-glyph">↑</span><small>前进</small>
       </button>
       <button
         type="button"
@@ -438,9 +533,9 @@ onUnmounted(() => {
         :class="{ active: activeDirection === 'rotate_right' }"
         data-testid="manual-dir-rotate-right"
         :disabled="busy || !auth.can('robot.control.manual') || !available"
-        @pointerdown.prevent="start('rotate_right')"
+        @pointerdown.prevent="start('rotate_right', $event)"
       >
-        ↷<small>右旋</small>
+        <span class="dir-glyph">↷</span><small>右旋</small>
       </button>
       <button
         type="button"
@@ -448,9 +543,9 @@ onUnmounted(() => {
         :class="{ active: activeDirection === 'strafe_left' }"
         data-testid="manual-dir-strafe-left"
         :disabled="busy || !auth.can('robot.control.manual') || !available"
-        @pointerdown.prevent="start('strafe_left')"
+        @pointerdown.prevent="start('strafe_left', $event)"
       >
-        ←<small>左移</small>
+        <span class="dir-glyph">←</span><small>左移</small>
       </button>
       <button
         type="button"
@@ -461,7 +556,7 @@ onUnmounted(() => {
         "
         @click="stopAndRelease('停止并释放租约')"
       >
-        ■<small>停止</small>
+        <span class="dir-glyph">■</span><small>停止</small>
       </button>
       <button
         type="button"
@@ -469,9 +564,9 @@ onUnmounted(() => {
         :class="{ active: activeDirection === 'strafe_right' }"
         data-testid="manual-dir-strafe-right"
         :disabled="busy || !auth.can('robot.control.manual') || !available"
-        @pointerdown.prevent="start('strafe_right')"
+        @pointerdown.prevent="start('strafe_right', $event)"
       >
-        →<small>右移</small>
+        <span class="dir-glyph">→</span><small>右移</small>
       </button>
       <button
         type="button"
@@ -479,12 +574,11 @@ onUnmounted(() => {
         :class="{ active: activeDirection === 'backward' }"
         data-testid="manual-dir-backward"
         :disabled="busy || !auth.can('robot.control.manual') || !available"
-        @pointerdown.prevent="start('backward')"
+        @pointerdown.prevent="start('backward', $event)"
       >
-        ↓<small>后退</small>
+        <span class="dir-glyph">↓</span><small>后退</small>
       </button>
     </div>
-    <p class="safety-note">150 ms 脉冲 · 650 ms 车端 watchdog 锁零 · &gt;350 ms 自动降速 · &gt;900 ms 自动停机</p>
     <div v-if="showSafety" class="estop-row">
       <button
         v-if="!robot?.estop_active"
@@ -518,35 +612,197 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.control-panel--compact {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: #f5f5f7;
+  border: 1px solid rgba(0, 0, 0, 0.06);
+  border-radius: 12px;
+  padding: 10px 12px;
+  box-shadow: none;
+  box-sizing: border-box;
+}
+
+.compact-manual-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.compact-manual-title {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.compact-manual-title strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1d1d1f;
+  letter-spacing: -0.01em;
+}
+
+.compact-manual-sub {
+  font-size: 10.5px;
+  color: #86868b;
+}
+
 .compact-manual-pills {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   flex-wrap: wrap;
 }
+
 .signal-pill {
   font-size: 10.5px;
-  font-weight: 700;
-  padding: 1px 6px;
+  font-weight: 600;
+  padding: 2px 8px;
   border-radius: 999px;
-  border: 1px solid #cbd5e1;
-  background: #f1f5f9;
-  color: #475569;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  background: #ffffff;
+  color: #6e6e73;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
+
 .signal-pill.sig-ok {
-  border-color: #86efac;
-  background: #ecfdf5;
-  color: #15803d;
+  border-color: rgba(52, 199, 89, 0.28);
+  background: rgba(52, 199, 89, 0.1);
+  color: #1f7a38;
 }
+
 .signal-pill.sig-warn {
-  border-color: #fcd34d;
-  background: #fffbeb;
-  color: #b45309;
+  border-color: rgba(255, 149, 0, 0.3);
+  background: rgba(255, 149, 0, 0.1);
+  color: #9a5700;
 }
+
 .signal-pill.sig-bad {
-  border-color: #fca5a5;
-  background: #fef2f2;
-  color: #dc2626;
+  border-color: rgba(255, 59, 48, 0.3);
+  background: rgba(255, 59, 48, 0.1);
+  color: #c92a22;
+}
+
+.lease-state {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.05);
+  color: #6e6e73;
+}
+
+.lease-state.held {
+  background: rgba(0, 113, 227, 0.12);
+  color: #0071e3;
+}
+
+.apple-omni-pad {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(3, minmax(54px, 1fr));
+  gap: 7px;
+  padding: 6px;
+  border-radius: 11px;
+  background: rgba(118, 118, 128, 0.08);
+}
+
+.apple-omni-pad .direction {
+  border-radius: 10px;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  background: #ffffff;
+  color: #1d1d1f;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+  transition: transform 0.1s ease, background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  cursor: pointer;
+  user-select: none;
+  touch-action: none;
+}
+
+.apple-omni-pad .dir-glyph {
+  font-size: 17px;
+  line-height: 1.05;
+  font-weight: 600;
+}
+
+.apple-omni-pad .direction small {
+  font-size: 11px;
+  font-weight: 600;
+  color: #6e6e73;
+}
+
+.apple-omni-pad .direction:hover:not(:disabled) {
+  background: #fafafa;
+  border-color: rgba(0, 113, 227, 0.3);
+}
+
+.apple-omni-pad .direction.active,
+.apple-omni-pad .direction:active:not(:disabled):not(.stop) {
+  background: #0071e3;
+  border-color: #0071e3;
+  color: #ffffff;
+  transform: scale(0.97);
+  box-shadow: 0 2px 8px rgba(0, 113, 227, 0.28);
+}
+
+.apple-omni-pad .direction.active small,
+.apple-omni-pad .direction:active:not(:disabled):not(.stop) small {
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.apple-omni-pad .direction.stop {
+  background: #fff5f5;
+  border-color: rgba(255, 59, 48, 0.28);
+  color: #d70015;
+}
+
+.apple-omni-pad .direction.stop small {
+  color: #d70015;
+}
+
+.apple-omni-pad .direction.stop:hover:not(:disabled) {
+  background: #ff3b30;
+  border-color: #ff3b30;
+  color: #ffffff;
+}
+
+.apple-omni-pad .direction.stop:hover:not(:disabled) small {
+  color: #ffffff;
+}
+
+.apple-omni-pad .direction:disabled {
+  background: #ececee;
+  border-color: rgba(0, 0, 0, 0.05);
+  color: #aeaeb2;
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+.apple-omni-pad .direction:disabled small {
+  color: #aeaeb2;
+}
+
+.apple-omni-pad .backward {
+  grid-column: 2;
+}
+
+.control-panel--compact .safety-note {
+  margin: 7px 0 0;
+  font-size: 10.5px;
+  color: #86868b;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 </style>

@@ -172,7 +172,10 @@ describe('DangerousActionModal & OperatorWorkstation', () => {
     expect((wrapper.find('[data-testid="op-open-manual-btn"]').element as HTMLButtonElement).disabled).toBe(true)
     expect((wrapper.find('[data-testid="op-device-details-btn"]').element as HTMLButtonElement).disabled).toBe(true)
     expect((wrapper.find('[data-testid="op-blanket-deploy"]').element as HTMLButtonElement).disabled).toBe(true)
-    expect((wrapper.find('[data-testid="op-blanket-retract"]').element as HTMLButtonElement).disabled).toBe(true)
+    expect(wrapper.find('[data-testid="op-blanket-retract"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="operator-task-card"] [data-testid="op-live-task-badge"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="op-video-preset-rgb-dual-depth"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="op-video-reset-layout"]').exists()).toBe(false)
 
     // Online but NOT started -> still disabled
     ;(wrapper.vm as unknown as { robotObj: Record<string, unknown> }).robotObj = {
@@ -211,8 +214,10 @@ describe('DangerousActionModal & OperatorWorkstation', () => {
     expect(wrapper.find('[data-testid="op-shutdown-vehicle"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="op-start-vehicle"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="op-stop-all-tasks"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="op-deck-mode-auto"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="op-deck-mode-manual"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="op-deck-mode-auto"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="op-deck-mode-manual"]').exists()).toBe(false)
+    expect((wrapper.find('[data-testid="op-open-manual-btn"]').element as HTMLButtonElement).disabled).toBe(false)
+    expect((wrapper.find('[data-testid="op-device-details-btn"]').element as HTMLButtonElement).disabled).toBe(false)
     expect(wrapper.find('[data-testid="op-live-task-badge"]').text()).toContain('巡检中 · 路线 2（第 3/8 点）')
     expect((wrapper.find('[data-testid="op-left-tab-manual"]').element as HTMLButtonElement).disabled).toBe(false)
     expect((wrapper.find('[data-testid="op-left-tab-mechanisms"]').element as HTMLButtonElement).disabled).toBe(false)
@@ -241,16 +246,16 @@ describe('DangerousActionModal & OperatorWorkstation', () => {
     await flushPromises()
     expect((wrapper.vm as unknown as { deployedCount: number }).deployedCount).toBe(0)
 
-    // Video wall defaults to 1+2 with ONLY RGB active (5G on-demand for depth & thermal)
+    // Video wall defaults to 1+2 layout: RGB + Front Depth + Rear Depth (ONLY RGB auto-streaming on boot)
     expect(wrapper.find('[data-testid="op-video-active-count"]').text()).toContain('1/4')
     expect(wrapper.find('[data-testid="op-video-standby-primary"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="op-video-standby-topRight"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="op-video-standby-bottomRight"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="op-slot-primary-roof_rgb"]').classes()).toContain('active')
     expect(wrapper.find('[data-testid="op-slot-topRight-depth_front"]').classes()).toContain('active')
-    expect(wrapper.find('[data-testid="op-slot-bottomRight-roof_thermal"]').classes()).toContain('active')
+    expect(wrapper.find('[data-testid="op-slot-bottomRight-depth_rear"]').classes()).toContain('active')
 
-    // Switching depth view to rear updates active chip & title
+    // Switching depth view to rear swaps topRight & bottomRight cleanly
     await wrapper.find('[data-testid="op-slot-topRight-depth_rear"]').trigger('click')
     await nextTick()
     expect(wrapper.find('[data-testid="op-slot-topRight-depth_rear"]').classes()).toContain('active')
@@ -269,7 +274,7 @@ describe('DangerousActionModal & OperatorWorkstation', () => {
     await wrapper.find('[data-testid="op-slot-primary-roof_thermal"]').trigger('click')
     await nextTick()
     expect(wrapper.find('[data-testid="op-slot-primary-roof_thermal"]').classes()).toContain('active')
-    expect(wrapper.find('[data-testid="op-slot-bottomRight-roof_rgb"]').classes()).toContain('active')
+    expect(wrapper.find('[data-testid="op-slot-topRight-depth_rear"]').classes()).toContain('active')
 
     // Scheme A Voice-to-Text TTS input + speak + stop
     const voiceInput = wrapper.find('[data-testid="op-voice-input"]')
@@ -295,13 +300,20 @@ describe('DangerousActionModal & OperatorWorkstation', () => {
     ;(document.body.querySelector('[data-testid="danger-confirm-btn"]') as HTMLButtonElement).click()
     await flushPromises()
     expect(wrapper.find('[data-testid="operator-task-card"] [data-testid="op-manual-live-pad"]').exists()).toBe(true)
+    // Entering manual control automatically switches layout to RGB + Front Depth + Rear Depth and opens all 3 streams
+    expect(wrapper.find('[data-testid="op-video-active-count"]').text()).toContain('3/4')
+    expect(wrapper.find('[data-testid="op-slot-primary-roof_rgb"]').classes()).toContain('active')
+    expect(wrapper.find('[data-testid="op-slot-topRight-depth_front"]').classes()).toContain('active')
+    expect(wrapper.find('[data-testid="op-slot-bottomRight-depth_rear"]').classes()).toContain('active')
     expect(wrapper.find('[data-testid="manual-dir-strafe-left"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="manual-dir-strafe-right"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="manual-dir-rotate-left"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="manual-dir-rotate-right"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="op-manual-rear-obstacle"]').text()).toContain('2.80 m')
-    expect(wrapper.find('[data-testid="op-chassis-mode-auto"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="op-chassis-mode-manual"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="op-manual-current-mode"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="op-deck-mode-auto"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="op-deck-mode-manual"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="operator-console-card"] [data-testid="op-open-manual-btn"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="operator-console-card"] [data-testid="op-device-details-btn"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="operator-console-card"] [data-testid="op-start-patrol"]').exists()).toBe(true)
     expect(postMock).toHaveBeenCalledWith(
       '/history/ui-events',
@@ -325,29 +337,51 @@ describe('DangerousActionModal & OperatorWorkstation', () => {
     expect(wrapper.find('[data-testid="op-device-details-panel"]').text()).toContain('钢丝绳放(In8)+开门(6s)')
     expect(wrapper.find('[data-testid="operator-console-card"] [data-testid="op-start-patrol"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="op-mech-fire-shield"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="op-mech-shield-retract"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="op-mech-lift"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="op-mech-winch"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="op-mech-doors"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="op-mech-frame"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="op-mech-water_valve"]').exists()).toBe(true)
 
-    // Clicking multiple mechanism actions inside the panel fires immediately with NO extra confirmation modal
-    // and sends LAN-aligned single-register write payloads (e.g. winch release = [[0x0198, 1]], stop = [[0x0198, 2], [0x0199, 2]])
-    const liftButtons = wrapper.findAll('[data-testid="op-mech-lift"] button')
-    await liftButtons[0].trigger('click')
-    await liftButtons[2].trigger('click')
-    const winchButtons = wrapper.findAll('[data-testid="op-mech-winch"] button')
-    await winchButtons[0].trigger('click')
-    await winchButtons[1].trigger('click')
+    // Limit-switch locking: In1 (0x0001) disables lift_down & greys it out; In2 (0x0002) disables lift_up
+    ;(wrapper.vm as unknown as { robotObj: Record<string, unknown> }).robotObj = {
+      ...startedRobot,
+      robot_status: { vehicle_started: true, io_inputs_4x404: 0x0001 },
+    }
+    await nextTick()
+    expect((wrapper.find('[data-testid="op-mech-btn-lift_down"]').element as HTMLButtonElement).disabled).toBe(true)
+    expect(wrapper.find('[data-testid="op-mech-btn-lift_down"]').classes()).toContain('is-limit-locked')
+    expect((wrapper.find('[data-testid="op-mech-btn-lift_up"]').element as HTMLButtonElement).disabled).toBe(false)
+    expect((wrapper.find('[data-testid="op-mech-btn-lift_stop"]').element as HTMLButtonElement).disabled).toBe(false)
+
+    ;(wrapper.vm as unknown as { robotObj: Record<string, unknown> }).robotObj = {
+      ...startedRobot,
+      robot_status: { vehicle_started: true, io_inputs_4x404: 0x0002 },
+    }
+    await nextTick()
+    expect((wrapper.find('[data-testid="op-mech-btn-lift_up"]').element as HTMLButtonElement).disabled).toBe(true)
+    expect(wrapper.find('[data-testid="op-mech-btn-lift_up"]').classes()).toContain('is-limit-locked')
+    expect((wrapper.find('[data-testid="op-mech-btn-lift_down"]').element as HTMLButtonElement).disabled).toBe(false)
+
+    // Clear limits and verify multi-click / mixed-click protection + stop preemption
+    ;(wrapper.vm as unknown as { robotObj: Record<string, unknown> }).robotObj = {
+      ...startedRobot,
+      robot_status: { vehicle_started: true, io_inputs_4x404: 0x0000 },
+    }
+    await nextTick()
+    await wrapper.find('[data-testid="op-mech-btn-lift_up"]').trigger('click')
+    // Immediate reverse click on same group is blocked by direction-reversal guard
+    await wrapper.find('[data-testid="op-mech-btn-lift_down"]').trigger('click')
+    // Stop button always preempts immediately with zero delay
+    await wrapper.find('[data-testid="op-mech-btn-winch_stop"]').trigger('click')
     await wrapper.find('[data-testid="op-mech-shield-deploy"]').trigger('click')
     await nextTick()
     expect(document.body.querySelector('[data-testid="dangerous-action-modal"]')).toBeNull()
     const calls = (wrapper.vm as unknown as { mechCalls: Array<{ label: string; regs: Array<[number, number]> }> }).mechCalls
-    expect(calls.length).toBe(4)
+    expect(calls.length).toBe(2)
     expect(calls[0].regs).toEqual([[0x019b, 1]])
-    expect(calls[1].regs).toEqual([[0x019c, 1]])
-    expect(calls[2].regs).toEqual([[0x0198, 1]])
-    expect(calls[3].regs).toEqual([[0x0198, 2], [0x0199, 2]])
+    expect(calls[1].regs).toEqual([[0x0198, 2], [0x0199, 2]])
     expect((wrapper.vm as unknown as { deployedCount: number }).deployedCount).toBe(1)
 
     // Shutting down vehicle auto-exits mechanism tab back to logs
