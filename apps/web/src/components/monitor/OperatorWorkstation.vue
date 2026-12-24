@@ -1307,6 +1307,10 @@ function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
   return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null
 }
 
+function isPseudoMicId(deviceId: string): boolean {
+  return !deviceId || deviceId === 'default' || deviceId === 'communications'
+}
+
 function isPreferredUsbMic(label: string): boolean {
   return /usb|usbaudio/i.test(label) && !/virtual|todesk|loopback/i.test(label)
 }
@@ -1315,28 +1319,42 @@ function isVirtualMic(label: string): boolean {
   return /virtual|todesk|loopback|vb-audio/i.test(label)
 }
 
-async function refreshMicDevices(): Promise<void> {
-  if (!navigator.mediaDevices?.enumerateDevices) return
+let activeMicLabel = ''
+
+async function refreshMicDevices(): Promise<Array<{ deviceId: string; label: string }>> {
+  if (!navigator.mediaDevices?.enumerateDevices) return []
   try {
     const all = await navigator.mediaDevices.enumerateDevices()
-    const inputs = all
+    const rawInputs = all
       .filter((d) => d.kind === 'audioinput')
       .map((d, idx) => ({
         deviceId: d.deviceId,
         label: d.label || `麦克风 ${idx + 1}`,
+        hasRealLabel: Boolean(d.label),
       }))
+    // 有真实设备名时，过滤掉 Chrome 的 default / communications 虚拟别名，避免被 Chrome 内部 ToDesk 偏好劫持
+    const concrete = rawInputs.filter((d) => !isPseudoMicId(d.deviceId))
+    const inputs = (concrete.length > 0 && rawInputs.some((d) => d.hasRealLabel) ? concrete : rawInputs).map(
+      ({ deviceId, label }) => ({ deviceId, label }),
+    )
     micDevices.value = inputs
-    if (inputs.length === 0) return
+    if (inputs.length === 0) return []
 
-    const usb = inputs.find((d) => isPreferredUsbMic(d.label))
-    const current = inputs.find((d) => d.deviceId === selectedMicId.value)
-    // 优先自动锁定实体 USB 麦克风，避免 ToDesk 等虚拟麦克风抢占默认设备
-    if (!current || (usb && isVirtualMic(current.label))) {
-      const physical = usb ?? inputs.find((d) => !isVirtualMic(d.label)) ?? inputs[0]
-      selectedMicId.value = physical.deviceId
+    // 仅在拿到真实设备名后才自动优选并持久化，绝不把 'default' 写进 selectedMicId
+    if (rawInputs.some((d) => d.hasRealLabel)) {
+      const usb = inputs.find((d) => !isPseudoMicId(d.deviceId) && isPreferredUsbMic(d.label))
+      const current = inputs.find((d) => d.deviceId === selectedMicId.value)
+      if (!current || isPseudoMicId(current.deviceId) || (usb && isVirtualMic(current.label))) {
+        const physical =
+          usb ??
+          inputs.find((d) => !isPseudoMicId(d.deviceId) && !isVirtualMic(d.label)) ??
+          inputs[0]
+        selectedMicId.value = physical.deviceId
+      }
     }
+    return inputs
   } catch {
-    /* ignore until permission granted */
+    return []
   }
 }
 
@@ -1403,29 +1421,60 @@ async function startMicVolumeCapture(): Promise<{ ok: boolean; error?: string }>
     recordedPcmChunks = []
     recordedSampleRate = 16_000
     maxMicLevelDuringPtt = 0
-    const constraints: MediaStreamConstraints = {
-      audio: selectedMicId.value
-        ? {
-            deviceId: { ideal: selectedMicId.value },
-            channelCount: 1,
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-          }
-        : {
-            channelCount: 1,
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-          },
+    activeMicLabel = ''
+    if (isPseudoMicId(selectedMicId.value)) {
+      await refreshMicDevices()
     }
-    const stream = await navigator.mediaDevices.getUserMedia(constraints)
+    const buildAudioConstraint = (deviceId: string, exact: boolean): MediaTrackConstraints => {
+      const base: MediaTrackConstraints = {
+        channelCount: 1,
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      }
+      if (!isPseudoMicId(deviceId)) {
+        base.deviceId = exact ? { exact: deviceId } : { ideal: deviceId }
+      }
+      return base
+    }
+    const openMicStream = async (deviceId: string): Promise<MediaStream> => {
+      if (!isPseudoMicId(deviceId)) {
+        try {
+          return await navigator.mediaDevices.getUserMedia({ audio: buildAudioConstraint(deviceId, true) })
+        } catch (err) {
+          const name = err instanceof Error ? err.name : ''
+          if (name !== 'OverconstrainedError' && name !== 'NotFoundError') throw err
+        }
+      }
+      return navigator.mediaDevices.getUserMedia({ audio: buildAudioConstraint(deviceId, false) })
+    }
+
+    let stream = await openMicStream(selectedMicId.value)
     if (!pttActive.value) {
       for (const track of stream.getTracks()) track.stop()
       return { ok: false }
     }
+
+    // 拿到权限后立即刷新真实设备列表；若浏览器默认打开了 ToDesk 等虚拟麦克风，立即自动切回实体 USB 麦克风
+    const openedLabel = stream.getAudioTracks?.()[0]?.label || ''
+    const refreshed = await refreshMicDevices()
+    if (!pttActive.value) {
+      for (const track of stream.getTracks()) track.stop()
+      return { ok: false }
+    }
+    const realUsb = refreshed.find((d) => !isPseudoMicId(d.deviceId) && isPreferredUsbMic(d.label))
+    if (realUsb && isVirtualMic(openedLabel)) {
+      for (const track of stream.getTracks()) track.stop()
+      selectedMicId.value = realUsb.deviceId
+      stream = await openMicStream(realUsb.deviceId)
+      if (!pttActive.value) {
+        for (const track of stream.getTracks()) track.stop()
+        return { ok: false }
+      }
+    }
+
+    activeMicLabel = stream.getAudioTracks?.()[0]?.label || ''
     micStream = stream
-    void refreshMicDevices()
     const AudioCtx =
       window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
     if (AudioCtx) {
@@ -1660,8 +1709,9 @@ async function transcribeRecordedPcm(
       sttStatusText.value = '已识别完成，已填入播报框并下发'
       sendVoiceSpeak(recognized, voiceLoop.value, cloudText ? 'ptt_cloud_asr' : 'ptt_stt')
     } else if (peakLevel < 3) {
-      sttStatusText.value = '未检测到人声，请确认 USB 麦克风红灯闪烁（绿灯为静音）'
-      emit('toast', '未检测到人声，请确认 USB 麦克风红灯闪烁（绿灯为静音）')
+      const micHint = activeMicLabel ? `（当前设备：${activeMicLabel}）` : ''
+      sttStatusText.value = `未检测到人声${micHint}，请在右上角下拉框确认已选中 USB 麦克风`
+      emit('toast', `未检测到人声${micHint}，请确认已选中实体 USB 麦克风并靠近说话`)
     } else {
       sttStatusText.value = '未识别到清晰文字，请靠近麦克风重试或直接输入文字播报'
       emit('toast', '未识别到清晰文字，请靠近麦克风重试或直接输入文字播报')
