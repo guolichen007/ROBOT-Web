@@ -84,7 +84,12 @@ async function acquire(): Promise<boolean> {
     emit('notice', `已获得 ${props.robot?.vehicle_id || '当前车辆'} 手动控制租约`, 'ok')
     return true
   } catch (error) {
-    emit('notice', errorMessage(error), 'danger')
+    const msg = errorMessage(error)
+    if (msg.includes('ACTIVE_TASK_CONFLICT') || msg.includes('存在自动任务')) {
+      emit('notice', '检测到残留任务状态，请先点击「停止/清除任务」将运行态归零后再遥控', 'danger')
+    } else {
+      emit('notice', msg, 'danger')
+    }
     return false
   } finally {
     acquiringLease.value = false

@@ -41,6 +41,7 @@ from app.db.models import (
 )
 from app.modules.commands.readiness import robot_readiness
 from app.modules.commands.service import (
+    clear_all_robot_runtime_state,
     create_durable_command,
     create_safety_command,
     enqueue_safety_command,
@@ -831,6 +832,7 @@ def create_schedule(
 
 @router.post("/robots/{robot_id}/stop-operation", status_code=202)
 @router.post("/robots/{robot_id}/stop-patrol", status_code=202)
+@router.post("/robots/{robot_id}/clear-all-tasks", status_code=202)
 def stop_current_operation(
     robot_id: str,
     request: Request,
@@ -848,10 +850,17 @@ def stop_current_operation(
         select(Task)
         .where(
             Task.robot_id == robot.id,
-            Task.type.in_({"PATROL", "RETURN_DOCK", "NAVIGATE_TO_PRESET", "EXTINGUISH"}),
             Task.status.in_({"CREATED", "QUEUED", "ACCEPTED", "EXECUTING", "NEEDS_REVIEW"}),
         )
         .order_by(Task.created_at.desc())
+    )
+    # 最高优先级运行态归零：立即清空云端活动任务、手动遥控租约与未终结命令，
+    # 彻底防止“已点停止任务但仍残留活动任务导致无法进入手动遥控/下一任务 409”
+    clear_summary = clear_all_robot_runtime_state(
+        db,
+        robot,
+        reason="CLEAR_ALL_TASKS",
+        phase="CLEARED_BY_OPERATOR",
     )
     # Safety stop is authorized independently and first. A missing map
     # contract is therefore never allowed to block a verified stop path.
@@ -860,30 +869,13 @@ def stop_current_operation(
         robot=robot,
         operator_id=auth.user.id,
         cmd="stop_motion",
-        params={"reason": "OPERATOR_STOP"},
+        params={"reason": "CLEAR_ALL_TASKS", "clear_all": True},
         task_id=active.id if active else None,
-        ttl_ms=3000,
+        ttl_ms=5000,
         priority=99,
     )
     cancel = None
-    mission_cancel_state = "NOT_REQUIRED"
-    if active:
-        try:
-            cancel = create_durable_command(
-                db,
-                robot=robot,
-                operator_id=auth.user.id,
-                cmd="cancel_task",
-                task_id=active.id,
-                params={"task_id": active.id, "reason": "OPERATOR_STOP"},
-                priority=96,
-            )
-            active.phase = "STOP_REQUESTED"
-            mission_cancel_state = "WAITING_ACK"
-        except PlatformError:
-            # A mission-cancel limitation never suppresses an independently
-            # authorized motion stop. The operation records that partial truth.
-            mission_cancel_state = "UNAVAILABLE"
+    mission_cancel_state = "CANCELLED" if clear_summary["cleared_tasks"] > 0 else "NOT_REQUIRED"
     operation = StopOperation(
         robot_id=robot.id,
         boot_id_snapshot=robot.boot_id,
@@ -895,7 +887,7 @@ def stop_current_operation(
         mission_cancel_state=mission_cancel_state,
         requested_by=auth.user.id,
         stop_ack_deadline_at=datetime.now(UTC) + timedelta(seconds=5),
-        cancel_deadline_at=(datetime.now(UTC) + timedelta(seconds=10)) if cancel else None,
+        cancel_deadline_at=None,
         stationary_verify_deadline_at=datetime.now(UTC) + timedelta(seconds=15),
     )
     db.add(operation)
@@ -906,13 +898,14 @@ def stop_current_operation(
             operation_type="STOP_OPERATION",
             state="STOP_REQUESTED",
             payload_json={
-                "cancel_command_id": cancel.command_id if cancel else None,
                 "stop_command_id": stop.command_id,
+                **clear_summary,
             },
         )
     )
     db.flush()
     result = serialize_model(operation)
+    result["cleared"] = clear_summary
     store(
         db,
         actor_id=auth.user.id,

@@ -10,9 +10,10 @@ from sqlalchemy.orm import Session
 
 from app.core.cloud_link import is_cloud_link_enabled
 from app.core.errors import PlatformError
-from app.core.events import get_redis
+from app.core.events import get_redis, queue_redis_delete
 from app.db.models import (
     Command,
+    ManualControlSession,
     OutboxEvent,
     Robot,
     RobotCapability,
@@ -22,6 +23,77 @@ from app.db.models import (
 from app.modules.commands.readiness import ROS_COMPAT_DOWNLINK_IMPLEMENTED, robot_readiness
 
 ACTIVE_TASK_STATES = {"CREATED", "QUEUED", "ACCEPTED", "EXECUTING", "NEEDS_REVIEW"}
+NON_TERMINAL_COMMAND_STATES = {"CREATED", "QUEUED", "PUBLISHED"}
+SAFETY_EXEMPT_COMMANDS = {"emergency_stop", "stop_motion", "reset_estop", "clear_all_tasks"}
+
+
+def clear_all_robot_runtime_state(
+    db: Session,
+    robot: Robot,
+    *,
+    reason: str = "CLEAR_ALL_TASKS",
+    phase: str = "CLEARED_BY_OPERATOR",
+) -> dict[str, int]:
+    """最高优先级运行态归零：清除该车全部活动任务、残留手动租约与未终结业务命令。"""
+    now = datetime.now(UTC)
+    cleared_tasks = 0
+    open_tasks = db.scalars(
+        select(Task).where(
+            Task.robot_id == robot.id,
+            Task.status.in_(ACTIVE_TASK_STATES),
+        )
+    ).all()
+    for task in open_tasks:
+        task.status = "CANCELLED"
+        task.phase = phase
+        task.completed_at = now
+        db.add(task)
+        cleared_tasks += 1
+
+    robot.current_task_id = None
+    if not robot.estop_active:
+        robot.current_mode = "IDLE"
+    db.add(robot)
+
+    redis = get_redis()
+    released_leases = 0
+    if redis.exists(f"manual:lease:{robot.id}"):
+        queue_redis_delete(db, f"manual:lease:{robot.id}")
+        released_leases += 1
+    held_sessions = db.scalars(
+        select(ManualControlSession).where(
+            ManualControlSession.robot_id == robot.id,
+            ManualControlSession.state == "HELD",
+        )
+    ).all()
+    for sess in held_sessions:
+        sess.state = "FORCE_RELEASED"
+        sess.ended_at = now
+        sess.end_reason = reason
+        db.add(sess)
+        released_leases = max(released_leases, 1)
+
+    cancelled_commands = 0
+    pending_cmds = db.scalars(
+        select(Command).where(
+            Command.robot_id == robot.id,
+            Command.lifecycle_status.in_(NON_TERMINAL_COMMAND_STATES),
+            Command.cmd.notin_(SAFETY_EXEMPT_COMMANDS),
+        )
+    ).all()
+    for cmd_row in pending_cmds:
+        cmd_row.lifecycle_status = "EXPIRED"
+        cmd_row.ack_status = cmd_row.ack_status or "cancelled"
+        cmd_row.ack_reason = f"CLEARED_BY_{reason}"
+        cmd_row.terminal_at = now
+        db.add(cmd_row)
+        cancelled_commands += 1
+
+    return {
+        "cleared_tasks": cleared_tasks,
+        "released_leases": released_leases,
+        "cancelled_commands": cancelled_commands,
+    }
 
 
 def command_code() -> str:

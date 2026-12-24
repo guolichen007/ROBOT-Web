@@ -34,6 +34,8 @@ ACTIONS: dict[str, tuple[tuple[str, str | None], str]] = {
     "fire_shield_open": (("", None), "robot.control.device"),
     "fire_shield_stop": (("", None), "robot.control.device"),
     "fire_shield_close": (("", None), "robot.control.device"),
+    "fire_shield_resume": (("", None), "robot.control.device"),
+    "clear_all_tasks": (("safety_command_ready", "stop_motion"), "robot.control.stop"),
 }
 # WEB-R1C: vehicle_agent v1 vehicles — contract action -> (v1 command, permission). The v1
 # permission mapping is the one enforced by app/modules/commands/vehicle_agent_router.py.
@@ -56,6 +58,7 @@ NOT_IMPLEMENTED = {
     "fire_shield_open": "DEVICE_FEEDBACK_CONTRACT_NOT_VERIFIED",
     "fire_shield_stop": "DEVICE_FEEDBACK_CONTRACT_NOT_VERIFIED",
     "fire_shield_close": "DEVICE_FEEDBACK_CONTRACT_NOT_VERIFIED",
+    "fire_shield_resume": "DEVICE_FEEDBACK_CONTRACT_NOT_VERIFIED",
 }
 STOP_CLASS = {"stop_motion", "protective_stop"}
 

@@ -231,12 +231,12 @@ describe('DangerousActionModal & OperatorWorkstation', () => {
     ;(document.body.querySelector('[data-testid="danger-cancel-btn"]') as HTMLButtonElement).click()
     await flushPromises()
 
-    // Clicking quick fire blanket opens modal with 7.5s timed winch description and does not fire event when cancelled
+    // Clicking quick fire blanket opens modal with In8 limit-switch winch description and does not fire event when cancelled
     await wrapper.find('[data-testid="op-blanket-deploy"]').trigger('click')
     await nextTick()
     const deployModal = document.body.querySelector('[data-testid="dangerous-action-modal"]')
     expect(deployModal).toBeTruthy()
-    expect(deployModal?.textContent).toContain('放绳(7.5s定时)+左右门开(6s定时)')
+    expect(deployModal?.textContent).toContain('钢丝绳放(In8)+左右门开(6s)')
     ;(document.body.querySelector('[data-testid="danger-cancel-btn"]') as HTMLButtonElement).click()
     await flushPromises()
     expect((wrapper.vm as unknown as { deployedCount: number }).deployedCount).toBe(0)
@@ -322,7 +322,7 @@ describe('DangerousActionModal & OperatorWorkstation', () => {
     await flushPromises()
 
     expect(wrapper.find('[data-testid="operator-task-card"] [data-testid="op-device-details-panel"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="op-device-details-panel"]').text()).toContain('放绳(7.5s)+开门(6s)')
+    expect(wrapper.find('[data-testid="op-device-details-panel"]').text()).toContain('钢丝绳放(In8)+开门(6s)')
     expect(wrapper.find('[data-testid="operator-console-card"] [data-testid="op-start-patrol"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="op-mech-fire-shield"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="op-mech-lift"]').exists()).toBe(true)

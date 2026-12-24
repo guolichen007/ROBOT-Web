@@ -117,6 +117,7 @@ const emit = defineEmits<{
   fireBlanketDeploy: []
   fireBlanketRetract: []
   fireBlanketStop: []
+  fireBlanketResume: []
   voiceSpeak: [payload: { text: string; loop: boolean }]
   voiceStop: []
   chassisModeChange: [mode: ChassisMode]
@@ -453,6 +454,86 @@ const ioInputBits = computed<number>(() => {
   return typeof raw === 'number' && Number.isFinite(raw) ? raw : 0
 })
 
+interface BlanketSeqStep {
+  idx: number
+  name: string
+  status: 'PENDING' | 'RUNNING' | 'DONE' | 'PAUSED'
+}
+
+interface BlanketSequenceState {
+  state: 'IDLE' | 'RUNNING' | 'PAUSED' | 'COMPLETED' | 'ABORTED'
+  mode: string
+  label: string
+  step_index: number
+  step_total: number
+  step_name: string
+  fault_code: string
+  fault_message: string
+  can_resume: boolean
+  steps: BlanketSeqStep[]
+  updated_at: string
+}
+
+const blanketSequence = computed<BlanketSequenceState | null>(() => {
+  const raw = robotStatusRaw.value.blanket_sequence
+  if (!raw || typeof raw !== 'object') return null
+  const rec = raw as Record<string, unknown>
+  const st = String(rec.state || 'IDLE').toUpperCase()
+  if (!['IDLE', 'RUNNING', 'PAUSED', 'COMPLETED', 'ABORTED'].includes(st)) return null
+  const stepsRaw = Array.isArray(rec.steps) ? rec.steps : []
+  return {
+    state: st as BlanketSequenceState['state'],
+    mode: String(rec.mode || ''),
+    label: String(rec.label || '一键展开防火布'),
+    step_index: Number(rec.step_index || 0),
+    step_total: Number(rec.step_total || stepsRaw.length || 0),
+    step_name: String(rec.step_name || ''),
+    fault_code: String(rec.fault_code || ''),
+    fault_message: String(rec.fault_message || ''),
+    can_resume: rec.can_resume === true,
+    steps: stepsRaw.map((item, i) => {
+      const s = (item || {}) as Record<string, unknown>
+      return {
+        idx: Number(s.idx || i + 1),
+        name: String(s.name || `步骤 ${i + 1}`),
+        status: (String(s.status || 'PENDING').toUpperCase() as BlanketSeqStep['status']),
+      }
+    }),
+    updated_at: String(rec.updated_at || ''),
+  }
+})
+
+const blanketPauseMinimized = ref(false)
+const lastBlanketPauseStamp = ref('')
+
+watch(
+  () => [blanketSequence.value?.state, blanketSequence.value?.updated_at, blanketSequence.value?.fault_code],
+  ([st, ts, code]) => {
+    if (st === 'PAUSED') {
+      const stamp = `${ts || ''}|${code || ''}`
+      if (stamp !== lastBlanketPauseStamp.value) {
+        lastBlanketPauseStamp.value = stamp
+        blanketPauseMinimized.value = false
+      }
+    } else {
+      blanketPauseMinimized.value = false
+    }
+  },
+  { immediate: true },
+)
+
+const showBlanketPauseModal = computed(
+  () => blanketSequence.value?.state === 'PAUSED' && !blanketPauseMinimized.value,
+)
+
+const PRE_EXTEND_LIMIT_INDICATORS = [
+  { label: '升降下限 In1', bitIndex: 1, expectOn: true },
+  { label: '钢丝绳放限 In8', bitIndex: 8, expectOn: true },
+  { label: '门开 In6', bitIndex: 6, expectOn: true },
+  { label: '门闭 In5 (应断开)', bitIndex: 5, expectOn: false },
+  { label: '伸缩前限 In16', bitIndex: 16, expectOn: true },
+] as const
+
 const actuatorStatusText = computed<string>(() => {
   const raw = robotStatusRaw.value.actuator_status
   return typeof raw === 'string' ? raw.trim() : ''
@@ -479,7 +560,7 @@ const liveRunningTask = computed<{
   const rawDetail = typeof rs.current_task_detail === 'string' ? rs.current_task_detail.trim() : ''
   if (rawState && rawLabel) {
     let tone: LiveTaskTone = 'idle'
-    if (rawState === 'ESTOP' || rawState === 'OBSTACLE_TAKEOVER') tone = 'danger'
+    if (rawState === 'ESTOP' || rawState === 'OBSTACLE_TAKEOVER' || rawState === 'ACTUATOR_PAUSED') tone = 'danger'
     else if (rawState === 'OBSTACLE_WAIT') tone = 'warning'
     else if (rawState === 'RC_MANUAL' || rawState === 'CLOUD_MANUAL') tone = 'manual'
     else if (
@@ -851,15 +932,15 @@ const R002_MECHANISMS: R002MechanismSpec[] = [
     id: 'winch',
     label: '钢丝绳',
     modbusRange: '0x0198 / 0x0199',
-    note: '放绳定时 7.5s 自动停（不依赖 In8）/ 收绳监测 In7 到位自动停',
+    note: '放绳监测下限位 In8 自动停 / 收绳监测上限位 In7 自动停',
     limits: [
       { key: 'in8', label: '放限 In8', bitIndex: 8 },
       { key: 'in7', label: '收限 In7', bitIndex: 7 },
     ],
     actions: [
-      { key: 'winch_release', label: '放绳 (7.5s)', reg: '0x0198=1', regs: [[0x0198, 1]] },
+      { key: 'winch_release', label: '放绳 (In8)', reg: '0x0198=1', regs: [[0x0198, 1]] },
       { key: 'winch_stop', label: '停止', reg: '0x0198/9=2', regs: [[0x0198, 2], [0x0199, 2]] },
-      { key: 'winch_pull', label: '收绳', reg: '0x0199=1', regs: [[0x0199, 1]] },
+      { key: 'winch_pull', label: '收绳 (In7)', reg: '0x0199=1', regs: [[0x0199, 1]] },
     ],
   },
   {
@@ -968,6 +1049,27 @@ function onMechFireBlanketStop(): void {
     robotId: props.robot?.vehicle_id,
   })
   emit('fireBlanketStop')
+}
+
+function onFireBlanketResume(): void {
+  trackUiClick('FIRE_BLANKET_RESUME', {
+    target: props.robot?.vehicle_id || '当前消防车',
+    label: '故障已排查·恢复继续展开防火布',
+    category: 'DEVICE',
+    riskLevel: 'CRITICAL',
+    robotId: props.robot?.vehicle_id,
+    detail: {
+      paused_step: blanketSequence.value?.step_index ?? null,
+      fault_code: blanketSequence.value?.fault_code ?? '',
+    },
+  })
+  blanketPauseMinimized.value = true
+  emit('fireBlanketResume')
+}
+
+function openMechanismsForBlanketFix(): void {
+  blanketPauseMinimized.value = true
+  void switchLeftTab('mechanisms')
 }
 
 function onMechFireBlanketRetract(): void {
@@ -1867,8 +1969,8 @@ async function onFireBlanketDeploy(): Promise<void> {
     robotId: props.robot?.vehicle_id,
     category: 'DEVICE',
     consequences: [
-      '将按实车 4 步联动时序执行：前后升降下降(In1) → 放绳(7.5s定时)+左右门开(6s定时) → 伸缩架伸出(In16) → 水阀开启。',
-      '放绳(7.5s)与左右门(6s)均按车端定时自动停机（不依赖放限位 In8），其余步骤按限位自动推进。',
+      '将按实车 4 步联动安全时序执行：前后升降下降(In1) → 钢丝绳放(In8)+左右门开(6s) → 硬性限位复核通过后伸缩架伸出灭火罩(In16) → 水阀开启。',
+      '若门/钢丝绳/升降未到位或发生异常，系统将自动暂停伸出并弹窗提醒，排查解决后可一键恢复继续展开。',
       '请先通过右侧视频确认车周 2 米内无人员站立。',
     ],
     confirmText: '确认展开防火布',
@@ -1955,14 +2057,15 @@ function onEmergencyStop(): void {
 }
 
 function onStopAllTasks(): void {
-  // 一键停止全部运行任务并清除残存速度（巡逻/返航/定点/遥控统一清零锁止）
+  // 高优先级全局任务清除：停止导航/巡逻/返航/机构/遥控，释放残留租约，保证运行态彻底归零
+  blanketPauseMinimized.value = false
   trackUiClick('STOP_ALL_TASKS', {
     target: props.robot?.vehicle_id || '当前消防车',
-    label: '停止任务并清除速度指令',
+    label: '高优先级停止并清除全部任务（运行态归零）',
     category: 'SAFETY',
     riskLevel: 'DANGEROUS',
     robotId: props.robot?.vehicle_id,
-    detail: { active_route_no: vehicleActivePatrolRouteNo.value },
+    detail: { active_route_no: vehicleActivePatrolRouteNo.value, clear_all: true },
   })
   emit('patrolStop')
 }
@@ -2196,6 +2299,141 @@ const combinedTaskRows = computed(() => {
 <template>
   <div class="op-cockpit" data-testid="operator-cockpit">
     <div v-if="notice" class="op-toast" role="status">{{ notice }}</div>
+
+    <!-- 防火布展开异常暂停常驻条（当弹窗被最小化去排查机构时显示，可随时一键恢复或重新打开弹窗） -->
+    <div
+      v-if="blanketSequence && blanketSequence.state === 'PAUSED' && blanketPauseMinimized"
+      class="op-alarm-ribbon sev-critical"
+      role="alert"
+      data-testid="op-blanket-pause-ribbon"
+    >
+      <div class="op-alarm-ribbon-left">
+        <span class="op-alarm-badge">防火布暂停</span>
+        <strong>{{ blanketSequence.label }} · 步骤 {{ blanketSequence.step_index }}/{{ blanketSequence.step_total }} 异常暂停</strong>
+        <span class="op-alarm-meta">{{ blanketSequence.fault_message }}</span>
+      </div>
+      <div class="op-alarm-ribbon-actions">
+        <button
+          v-if="blanketSequence.can_resume"
+          type="button"
+          class="op-alarm-act primary"
+          data-testid="op-blanket-ribbon-resume-btn"
+          data-audit-ignore
+          @click="onFireBlanketResume"
+        >
+          恢复继续展开
+        </button>
+        <button
+          type="button"
+          class="op-alarm-act ghost"
+          data-testid="op-blanket-ribbon-expand-btn"
+          @click="blanketPauseMinimized = false"
+        >
+          查看详情
+        </button>
+      </div>
+    </div>
+
+    <!-- 防火布展开异常暂停强提醒弹窗（前置限位未到位/485异常/超时时自动弹出，暂停伸出灭火罩） -->
+    <div
+      v-if="showBlanketPauseModal && blanketSequence"
+      class="op-blanket-modal-mask"
+      role="dialog"
+      aria-modal="true"
+      aria-label="防火布展开异常暂停提醒"
+      data-testid="op-blanket-pause-modal"
+    >
+      <div class="op-blanket-modal">
+        <header class="op-blanket-modal-head">
+          <div class="op-blanket-modal-title">
+            <span class="op-blanket-modal-badge">⚠ 安全联锁暂停</span>
+            <h3>{{ blanketSequence.label }}已暂停伸出（步骤 {{ blanketSequence.step_index }}/{{ blanketSequence.step_total }}）</h3>
+          </div>
+          <button
+            type="button"
+            class="op-blanket-modal-close"
+            title="最小化以便查看视频或点动机构排查"
+            @click="blanketPauseMinimized = true"
+          >
+            最小化
+          </button>
+        </header>
+
+        <div class="op-blanket-modal-body">
+          <div class="op-blanket-fault-box" data-testid="op-blanket-fault-message">
+            <strong>异常原因：</strong>{{ blanketSequence.fault_message }}
+          </div>
+
+          <div v-if="blanketSequence.steps.length" class="op-blanket-steps">
+            <div
+              v-for="st in blanketSequence.steps"
+              :key="st.idx"
+              class="op-blanket-step-chip"
+              :class="`st-${st.status.toLowerCase()}`"
+            >
+              <span class="op-blanket-step-num">{{ st.idx }}</span>
+              <span>{{ st.name }}</span>
+              <em>{{
+                st.status === 'DONE'
+                  ? '已完成'
+                  : st.status === 'PAUSED'
+                    ? '已暂停'
+                    : st.status === 'RUNNING'
+                      ? '执行中'
+                      : '待执行'
+              }}</em>
+            </div>
+          </div>
+
+          <div class="op-blanket-limits-box">
+            <div class="op-blanket-limits-title">实时限位校验（4x404 = 0x{{ ioInputBits.toString(16).toUpperCase().padStart(4, '0') }}）：</div>
+            <div class="op-blanket-limits-row">
+              <span
+                v-for="lim in PRE_EXTEND_LIMIT_INDICATORS"
+                :key="lim.bitIndex"
+                class="op-blanket-limit-pill"
+                :class="{
+                  ok: isLimitTriggered(lim.bitIndex) === lim.expectOn,
+                  warn: isLimitTriggered(lim.bitIndex) !== lim.expectOn,
+                }"
+              >
+                <i />{{ lim.label }}：{{ isLimitTriggered(lim.bitIndex) ? '到位(1)' : '未到位(0)' }}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <footer class="op-blanket-modal-foot">
+          <button
+            type="button"
+            class="op-ind-btn slate"
+            data-testid="op-blanket-goto-mech-btn"
+            @click="openMechanismsForBlanketFix"
+          >
+            去机构详情点动排查
+          </button>
+          <button
+            type="button"
+            class="op-ind-btn amber"
+            data-testid="op-blanket-abort-clear-btn"
+            data-audit-ignore
+            @click="onStopAllTasks"
+          >
+            中止并清除任务
+          </button>
+          <button
+            v-if="blanketSequence.can_resume"
+            type="button"
+            class="op-ind-btn green"
+            data-testid="op-blanket-resume-btn"
+            data-audit-ignore
+            @click="onFireBlanketResume"
+          >
+            ✓ 故障已解决 · 恢复继续展开
+          </button>
+        </footer>
+      </div>
+    </div>
 
     <!-- 顶部预留警告横幅位（火警 / 烟雾高温 / 遇障接管 / 障碍距离 / 8路舵轮故障，仅在活动告警时平滑展开，绝不遮挡画面或按钮） -->
     <div
@@ -2659,7 +2897,7 @@ const combinedTaskRows = computed(() => {
               <span v-if="actuatorStatusText" class="op-actuator-live-status" data-testid="op-actuator-status">
                 <b>机构状态：</b>{{ actuatorStatusText }}
               </span>
-              <span v-else><b>4 步联动：</b>①升降降(In1) → ②放绳(7.5s)+开门(6s) → ③伸缩出(In16) → ④水阀开</span>
+              <span v-else><b>4 步联动：</b>①升降降(In1) → ②钢丝绳放(In8)+开门(6s) → 限位校验后 ③伸缩出(In16) → ④水阀开</span>
               <span class="op-wheel-pill" :class="{ fault: activeWheelFaults.length > 0 }">
                 舵轮：{{ activeWheelFaults.length ? `${activeWheelFaults.length}路故障` : '8路正常' }}
               </span>
@@ -2668,10 +2906,23 @@ const combinedTaskRows = computed(() => {
               <section class="op-mech-card op-mech-card--master" data-testid="op-mech-fire-shield">
                 <div class="op-mech-head">
                   <h4>防火罩一键联动</h4>
-                  <span class="op-reg-tag">4步时序</span>
+                  <span class="op-reg-tag">{{
+                    blanketSequence?.state === 'PAUSED' ? '异常暂停·可恢复' : '4步限位联锁'
+                  }}</span>
                 </div>
                 <div class="op-mech-actions">
                   <button
+                    v-if="blanketSequence?.state === 'PAUSED' && blanketSequence.can_resume"
+                    type="button"
+                    class="op-mech-btn primary"
+                    data-testid="op-mech-shield-resume"
+                    data-audit-ignore
+                    @click="onFireBlanketResume"
+                  >
+                    恢复展开
+                  </button>
+                  <button
+                    v-else
                     type="button"
                     class="op-mech-btn primary"
                     :disabled="!isVehicleStarted"
@@ -2702,7 +2953,7 @@ const combinedTaskRows = computed(() => {
                     回收
                   </button>
                 </div>
-                <small class="op-mech-reason">放绳 7.5s / 左右门 6s 定时停 · 其余限位自动推进</small>
+                <small class="op-mech-reason">升降(In1)+钢丝绳(In8)+门开(6s)全部就绪后才允许伸出灭火罩</small>
               </section>
 
               <section
@@ -3361,13 +3612,13 @@ const combinedTaskRows = computed(() => {
                   <button
                     type="button"
                     class="op-ind-btn amber"
-                    :disabled="!isVehicleStarted"
-                    :title="isVehicleStarted ? '立即停止当前任务并清除全部残存速度指令' : '请先启动车辆'"
+                    :disabled="props.robot?.online_state !== 'ONLINE'"
+                    title="高优先级一键清除全部巡逻/导航/遥控/机构运行状态，保证运行态归零、下一任务立即可执行"
                     data-testid="op-stop-all-tasks"
                     data-audit-ignore
                     @click="onStopAllTasks"
                   >
-                    停止任务
+                    停止/清除任务
                   </button>
                 </div>
                 <div class="op-mode-switch-row" role="group" aria-label="主动切换底盘模式">
@@ -3560,6 +3811,206 @@ const combinedTaskRows = computed(() => {
   border-radius: 999px;
   box-shadow: 0 8px 22px rgba(15, 23, 42, 0.24);
   pointer-events: none;
+}
+
+.op-blanket-modal-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(15, 23, 42, 0.56);
+  backdrop-filter: blur(3px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.op-blanket-modal {
+  width: min(640px, 96vw);
+  background: #ffffff;
+  border: 2px solid #dc2626;
+  border-radius: 14px;
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.35);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.op-blanket-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 16px;
+  background: #fef2f2;
+  border-bottom: 1px solid #fecaca;
+}
+
+.op-blanket-modal-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.op-blanket-modal-title h3 {
+  margin: 0;
+  font-size: 15px;
+  color: #991b1b;
+}
+
+.op-blanket-modal-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #dc2626;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.op-blanket-modal-close {
+  border: 1px solid #fca5a5;
+  background: #ffffff;
+  color: #991b1b;
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.op-blanket-modal-body {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.op-blanket-fault-box {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+  color: #9a3412;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.op-blanket-steps {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.op-blanket-step-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  font-size: 12px;
+  color: #334155;
+}
+
+.op-blanket-step-chip em {
+  margin-left: auto;
+  font-style: normal;
+  font-weight: 700;
+  font-size: 11px;
+}
+
+.op-blanket-step-chip.st-done {
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+  color: #065f46;
+}
+
+.op-blanket-step-chip.st-paused {
+  background: #fef2f2;
+  border-color: #f87171;
+  color: #991b1b;
+}
+
+.op-blanket-step-chip.st-running {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: #1d4ed8;
+}
+
+.op-blanket-step-num {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.1);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.op-blanket-limits-box {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+
+.op-blanket-limits-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #475569;
+  margin-bottom: 6px;
+}
+
+.op-blanket-limits-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.op-blanket-limit-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.op-blanket-limit-pill i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.op-blanket-limit-pill.ok {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.op-blanket-limit-pill.ok i {
+  background: #16a34a;
+}
+
+.op-blanket-limit-pill.warn {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.op-blanket-limit-pill.warn i {
+  background: #dc2626;
+}
+
+.op-blanket-modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 16px;
+  background: #f8fafc;
+  border-top: 1px solid #e2e8f0;
 }
 
 /* 顶部预留警告提示横幅位（顶栏下方、地图与视频卡片上方，不影响其他区域） */

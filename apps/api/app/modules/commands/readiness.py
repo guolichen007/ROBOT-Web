@@ -24,6 +24,8 @@ VEHICLE_CONTROL_ACTIONS = (
     "fire_shield_open",
     "fire_shield_close",
     "fire_shield_stop",
+    "fire_shield_resume",
+    "clear_all_tasks",
     "voice_speak",
     "voice_stop",
     "chassis_mode",

@@ -625,15 +625,20 @@ def acquire_lease(
     )
     if not redis.set(f"manual:lease:{robot.id}", value, ex=ttl, nx=True):
         held = active_lease(redis, robot) or {}
-        holder = db.get(User, held.get("user_id")) if held.get("user_id") else None
-        raise PlatformError(
-            "MANUAL_LEASE_CONFLICT",
-            "机器人已被其他会话控制",
-            details={
-                "holder": holder.display_name if holder else "未知用户",
-                "expires_at": held.get("expires_at"),
-            },
-        )
+        if held.get("user_id") == auth.user.id:
+            # 同一操作员重进/刷新页面后无缝接管旧租约，避免自己阻塞自己
+            end_lease(db, robot, held, "SAME_USER_REACQUIRE", "RELEASED")
+            redis.set(f"manual:lease:{robot.id}", value, ex=ttl)
+        else:
+            holder = db.get(User, held.get("user_id")) if held.get("user_id") else None
+            raise PlatformError(
+                "MANUAL_LEASE_CONFLICT",
+                "机器人已被其他会话控制",
+                details={
+                    "holder": holder.display_name if holder else "未知用户",
+                    "expires_at": held.get("expires_at"),
+                },
+            )
     session = ManualControlSession(
         lease_id=lease_id,
         robot_id=robot.id,

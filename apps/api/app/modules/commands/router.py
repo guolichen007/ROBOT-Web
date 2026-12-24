@@ -25,6 +25,7 @@ from app.db.models import Command, Robot, RobotMotionProfile, Task
 from app.modules.commands.service import (
     assert_robot_can_execute,
     build_command_payload,
+    clear_all_robot_runtime_state,
     create_durable_command,
     create_safety_command,
     enqueue_safety_command,
@@ -119,6 +120,8 @@ CANONICAL_ACTION_PERMS: dict[str, str] = {
     "fire_shield_open": "robot.control.device",
     "fire_shield_close": "robot.control.device",
     "fire_shield_stop": "robot.control.device",
+    "fire_shield_resume": "robot.control.device",
+    "clear_all_tasks": "robot.control.stop",
     "voice_speak": "robot.control.task",
     "voice_stop": "robot.control.task",
     "chassis_mode": "robot.control.manual",
@@ -239,11 +242,13 @@ def safety_command(
         priority=priority,
     )
     should_enqueue = robot.online_state not in {"STALE", "OFFLINE"}
-    if cmd in {"stop_motion", "emergency_stop"}:
-        cancel_open_route_patrol_tasks(
+    clear_summary: dict | None = None
+    if cmd in {"stop_motion", "emergency_stop", "clear_all_tasks"}:
+        clear_summary = clear_all_robot_runtime_state(
             db,
-            robot.id,
-            phase="ESTOP_CANCELLED" if cmd == "emergency_stop" else "STOPPED_BY_OPERATOR",
+            robot,
+            reason="EMERGENCY_STOP" if cmd == "emergency_stop" else "CLEAR_ALL_TASKS",
+            phase="ESTOP_CANCELLED" if cmd == "emergency_stop" else "CLEARED_BY_OPERATOR",
         )
     if cmd == "emergency_stop":
         lease = active_lease(get_redis(), robot)
@@ -257,7 +262,7 @@ def safety_command(
         user_id=auth.user.id,
         robot_id=robot.id,
         resource_id=row.command_id,
-        after={"lifecycle_status": row.lifecycle_status},
+        after={"lifecycle_status": row.lifecycle_status, **(clear_summary or {})},
         **request_meta(request),
     )
     db.flush()
@@ -302,9 +307,31 @@ def stop_motion(
         db=db,
         request=request,
         ttl_ms=3000,
-        priority=95,
+        priority=99,
         idempotency_key=idempotency_key,
         endpoint=f"/robots/{robot.id}/commands/stop-motion",
+    )
+
+
+@router.post("/robots/{robot_id}/commands/clear-all-tasks", status_code=202)
+def clear_all_tasks(
+    robot_id: str,
+    request: Request,
+    db: DbSession,
+    auth: AuthContext = Depends(require_permission("robot.control.stop")),
+    idempotency_key: str = Header(alias="Idempotency-Key"),
+) -> dict:
+    robot = find_robot(db, robot_id, auth)
+    return safety_command(
+        robot=robot,
+        cmd="stop_motion",
+        auth=auth,
+        db=db,
+        request=request,
+        ttl_ms=5000,
+        priority=99,
+        idempotency_key=idempotency_key,
+        endpoint=f"/robots/{robot.id}/commands/clear-all-tasks",
     )
 
 

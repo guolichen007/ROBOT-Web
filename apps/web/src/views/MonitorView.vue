@@ -1078,15 +1078,27 @@ async function stop() {
   if (!requireControl(stopReady.value, '停止')) return
   busyCommand.value = 'stop'
   try {
-    stopOperation.value = (
+    const res = (
       await api.post(
         `/robots/${robot.value.vehicle_id}/stop-operation`,
         {},
         { headers: { 'Idempotency-Key': newUuid() } },
       )
     ).data
+    stopOperation.value = res
     if (stopOperation.value) void pollStop(stopOperation.value.id)
-    toast('正在停止车辆任务，独立确认任务取消与车辆静止')
+    void monitor.loadSnapshot()
+    const cleared = res?.cleared as
+      | { cleared_tasks?: number; released_leases?: number; cancelled_commands?: number }
+      | undefined
+    const detailParts: string[] = []
+    if (cleared?.cleared_tasks) detailParts.push(`清除 ${cleared.cleared_tasks} 条任务`)
+    if (cleared?.released_leases) detailParts.push('已释放遥控租约')
+    toast(
+      detailParts.length
+        ? `已高优先级停止并归零运行状态（${detailParts.join('、')}），可直接执行下一任务`
+        : '已高优先级下发全部任务清除与零速锁止，运行态已归零',
+    )
   } catch (reason) {
     toast(friendlyError(reason))
   } finally {
@@ -1636,6 +1648,7 @@ onUnmounted(() => {
     @fire-blanket-deploy="operatorDeviceAction('fire_shield_open', '展开防火布')"
     @fire-blanket-retract="operatorDeviceAction('fire_shield_close', '收起防火布')"
     @fire-blanket-stop="operatorDeviceAction('fire_shield_stop', '机构全部急停')"
+    @fire-blanket-resume="operatorDeviceAction('fire_shield_resume', '恢复展开防火布')"
     @voice-speak="(p) => dispatchOperatorAction('voice_speak', '语音播报', p)"
     @voice-stop="dispatchOperatorAction('voice_stop', '停止语音播报')"
     @chassis-mode-change="(mode) => dispatchOperatorAction('chassis_mode', '底盘模式切换', { mode: mode === 'ROS_AUTO' ? 3 : 0 })"
@@ -1707,10 +1720,10 @@ onUnmounted(() => {
               class="admin-veh-btn is-stop-task"
               :disabled="!stopReady || Boolean(busyCommand)"
               data-testid="admin-stop-task-btn"
-              title="立即取消当前巡逻/导航任务并下发零速锁死，清除残余速度"
+              title="高优先级一键停止并清除全部任务、遥控租约、机构与残余速度，保证运行态归零"
               @click="stop"
             >
-              停止任务
+              停止/清除任务
             </button>
             <div class="admin-mode-seg" role="group" aria-label="底盘控制模式切换" data-testid="admin-chassis-mode-switch">
               <button
