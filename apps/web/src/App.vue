@@ -267,8 +267,8 @@ const operatorBatteryMeta = computed(() => {
   if (typeof voltage === 'number' && Number.isFinite(voltage)) {
     parts.push(`${voltage.toFixed(1)}V`)
   }
-  if (typeof charge === 'string' && charge && charge !== 'IDLE') {
-    parts.push(charge === 'CHARGING' ? '充电中' : charge)
+  if (typeof charge === 'string' && charge.trim().toUpperCase() === 'CHARGING') {
+    parts.push('充电中')
   }
   return parts.join(' · ')
 })
@@ -544,6 +544,13 @@ function onUserMenuClick(data: { value?: unknown }): void {
               信号：<b>{{ operatorSignalInfo.text }}</b>
             </span>
           </div>
+          <!-- 操作员顶栏常驻告警插槽：障碍物/火警/异常横幅直接嵌入顶栏，绝不挤压下方地图与监控画面 -->
+          <div
+            v-if="isOperatorCockpitActive"
+            id="operator-topbar-alert-slot"
+            class="op-topbar-alert-slot"
+            data-testid="operator-topbar-alert-slot"
+          />
         </div>
         <div v-else class="status-area">
           <div class="status-primary">
@@ -588,7 +595,7 @@ function onUserMenuClick(data: { value?: unknown }): void {
         </div>
         <div class="user-side">
           <button
-            v-if="canManageCloudLink"
+            v-if="canManageCloudLink && !isOperatorCockpitActive"
             type="button"
             class="cloud-master-btn"
             :class="{ 'is-off': !cloudLinkEnabled }"
@@ -627,7 +634,7 @@ function onUserMenuClick(data: { value?: unknown }): void {
           >
             返回管理员后台
           </button>
-          <span v-if="isMonitor" class="hmi-link-state" :data-connected="monitor.connected"
+          <span v-if="isMonitor && !isOperatorCockpitActive" class="hmi-link-state" :data-connected="monitor.connected"
             >● {{ monitor.connected ? '已连接' : '未连接' }}</span
           >
           <AlarmCenter />
@@ -705,6 +712,16 @@ function onUserMenuClick(data: { value?: unknown }): void {
   align-items: center;
   gap: 10px;
   min-width: 0;
+  flex: 1 1 auto;
+}
+.op-topbar-alert-slot {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  margin-left: 4px;
+  overflow: hidden;
 }
 .operator-brand-mini {
   height: 28px;

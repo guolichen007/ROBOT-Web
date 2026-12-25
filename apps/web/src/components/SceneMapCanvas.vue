@@ -54,6 +54,7 @@ export interface SceneMapChromeMeta {
   poseLabel: string
   poseTone: 'live' | 'warn' | 'muted'
   coords: { x: number; y: number } | null
+  yawDeg: number | null
   follow: boolean
   isLive: boolean
   panZoomUnlocked: boolean
@@ -897,6 +898,16 @@ const chromeMeta = computed<SceneMapChromeMeta>(() => {
       ? { x: effectivePoseWorld.value.x, y: effectivePoseWorld.value.y }
       : null
 
+  let yawDeg: number | null = null
+  const rawYaw = effectivePoseWorld.value?.yaw
+  if (typeof rawYaw === 'number' && Number.isFinite(rawYaw)) {
+    // 归一化到 (-180°, 180°]，与 ROS 地图坐标系航向角一致
+    let deg = ((rawYaw * 180) / Math.PI) % 360
+    if (deg > 180) deg -= 360
+    if (deg <= -180) deg += 360
+    yawDeg = deg
+  }
+
   return {
     mapCode: scene.value.map_code || 'OUTDOOR_2D',
     resolution: scene.value.nav_map.resolution_m_per_px,
@@ -907,6 +918,7 @@ const chromeMeta = computed<SceneMapChromeMeta>(() => {
     poseLabel: shortPoseLabel,
     poseTone,
     coords,
+    yawDeg,
     follow: follow.value,
     isLive: isLive.value,
     panZoomUnlocked: panZoomUnlocked.value,

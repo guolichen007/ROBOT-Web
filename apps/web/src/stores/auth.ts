@@ -34,10 +34,21 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
+  function clearOperatorSessionState(): void {
+    if (typeof window === 'undefined') return
+    try {
+      window.sessionStorage.removeItem('firebot:op-left-tab')
+      window.sessionStorage.removeItem('firebot:op-confirmed-tabs')
+    } catch {
+      /* ignore */
+    }
+  }
+
   async function logout(): Promise<void> {
     try {
       await api.post('/auth/logout')
     } finally {
+      clearOperatorSessionState()
       clearAccessToken()
       user.value = null
     }
@@ -45,6 +56,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   /** 会话被服务端撤销（停用 / 权限变更）：只清理本地状态，不再调用 logout 接口。 */
   function invalidate(): void {
+    clearOperatorSessionState()
     clearAccessToken()
     user.value = null
     ready.value = true

@@ -70,15 +70,18 @@ interface LocalScheduleItem {
 interface R002MechanismAction {
   key: string
   label: string
+  runningLabel?: string
   reg: string
   regs: Array<[number, number]>
   kind?: 'run' | 'stop'
   limitBitIndex?: number
   limitBlockedLabel?: string
+  timedAutoClearMs?: number
 }
 
 interface R002MechanismSpec {
   id: 'lift' | 'winch' | 'doors' | 'frame' | 'water_valve'
+  serverGroupKey: 'lift' | 'winch' | 'door' | 'frame' | 'valve'
   label: string
   modbusRange: string
   note: string
@@ -348,6 +351,30 @@ function onMapChromeMeta(meta: SceneMapChromeMeta): void {
   mapChromeMeta.value = meta
 }
 
+function normalizeYawDeg(rad: number): number {
+  let deg = ((rad * 180) / Math.PI) % 360
+  if (deg > 180) deg -= 360
+  if (deg <= -180) deg += 360
+  return deg
+}
+
+const mapCoordsDisplay = computed<{ x: number; y: number; yawDeg: number | null } | null>(() => {
+  const metaCoords = mapChromeMeta.value?.coords
+  const rx = metaCoords?.x ?? props.robot?.x
+  const ry = metaCoords?.y ?? props.robot?.y
+  if (typeof rx !== 'number' || typeof ry !== 'number' || !Number.isFinite(rx) || !Number.isFinite(ry)) {
+    return null
+  }
+  let yawDeg: number | null = mapChromeMeta.value?.yawDeg ?? null
+  if (yawDeg === null) {
+    const theta = props.robot?.theta
+    if (typeof theta === 'number' && Number.isFinite(theta)) {
+      yawDeg = normalizeYawDeg(theta)
+    }
+  }
+  return { x: rx, y: ry, yawDeg }
+})
+
 function setChassisMode(mode: ChassisMode): void {
   chassisMode.value = mode
   trackUiClick('SWITCH_CHASSIS_MODE', {
@@ -366,6 +393,9 @@ function setChassisMode(mode: ChassisMode): void {
       : '底盘模式已请求切换为：手动模式 (0x0190=0)',
   )
 }
+
+const startVehicleBusy = ref(false)
+let startVehicleBusyTimer: number | null = null
 
 const isVehicleStarting = computed<boolean>(
   () => robotStatusRaw.value.vehicle_starting === true || startVehicleBusy.value,
@@ -844,58 +874,138 @@ function dismissWarningBanner(key: string): void {
   dismissedBannerKeys.value = next
 }
 
-// ==================== 左下任务与拓展控制区（手动遥控 / R002 实车 5 组执行器 + 8 路限位） ====================
-const leftPanelTab = ref<LeftPanelTab>('logs')
+// ==================== 左下任务与拓展控制区（刷新保持当前页签与已确认授权，不跳转首页、不重复弹窗） ====================
+const OP_TAB_STORAGE_KEY = 'firebot:op-left-tab'
+const OP_CONFIRMED_TABS_KEY = 'firebot:op-confirmed-tabs'
+const VALID_LEFT_TABS: LeftPanelTab[] = ['logs', 'schedules', 'alarms', 'manual', 'mechanisms']
 
-// 车辆关闭或离线时自动退出手动遥控与机构详情页，防止未启动状态下停留在控制页
-watch(isVehicleStarted, (started) => {
-  if (!started && (leftPanelTab.value === 'manual' || leftPanelTab.value === 'mechanisms')) {
-    leftPanelTab.value = 'logs'
+function readStoredLeftTab(): LeftPanelTab {
+  if (typeof window === 'undefined') return 'logs'
+  try {
+    const raw = window.sessionStorage.getItem(OP_TAB_STORAGE_KEY)
+    return VALID_LEFT_TABS.includes(raw as LeftPanelTab) ? (raw as LeftPanelTab) : 'logs'
+  } catch {
+    return 'logs'
   }
+}
+
+function writeStoredLeftTab(tab: LeftPanelTab): void {
+  if (typeof window === 'undefined') return
+  try {
+    window.sessionStorage.setItem(OP_TAB_STORAGE_KEY, tab)
+  } catch {
+    /* ignore */
+  }
+}
+
+function readConfirmedControlTabs(): Set<'manual' | 'mechanisms'> {
+  if (typeof window === 'undefined') return new Set()
+  try {
+    const raw = window.sessionStorage.getItem(OP_CONFIRMED_TABS_KEY)
+    if (!raw) return new Set()
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return new Set()
+    return new Set(parsed.filter((v): v is 'manual' | 'mechanisms' => v === 'manual' || v === 'mechanisms'))
+  } catch {
+    return new Set()
+  }
+}
+
+function writeConfirmedControlTabs(tabs: Set<'manual' | 'mechanisms'>): void {
+  if (typeof window === 'undefined') return
+  try {
+    window.sessionStorage.setItem(OP_CONFIRMED_TABS_KEY, JSON.stringify([...tabs]))
+  } catch {
+    /* ignore */
+  }
+}
+
+const leftPanelTab = ref<LeftPanelTab>(readStoredLeftTab())
+const confirmedControlTabs = ref<Set<'manual' | 'mechanisms'>>(readConfirmedControlTabs())
+const topbarAlertHostReady = ref(false)
+
+watch(leftPanelTab, (tab) => {
+  writeStoredLeftTab(tab)
 })
+
+// 仅在车辆真正熄火/离线（或已加载明确未启动遥测）时退出控制页；刷新首帧数据未到达前绝不强制回首页
+watch(
+  [isVehicleStarted, () => props.robot?.online_state, () => robotStatusRaw.value.vehicle_started, isVehicleStarting],
+  ([started, onlineState, rawStarted, starting], [prevStarted]) => {
+    if (started) return
+    if (leftPanelTab.value !== 'manual' && leftPanelTab.value !== 'mechanisms') return
+    if (prevStarted === true) {
+      leftPanelTab.value = 'logs'
+      return
+    }
+    if (onlineState === 'ONLINE' && rawStarted === false && !starting) {
+      leftPanelTab.value = 'logs'
+    }
+  },
+)
+
+function markControlTabConfirmed(tab: 'manual' | 'mechanisms'): void {
+  if (confirmedControlTabs.value.has(tab)) return
+  const next = new Set(confirmedControlTabs.value)
+  next.add(tab)
+  confirmedControlTabs.value = next
+  writeConfirmedControlTabs(next)
+}
+
+function clearConfirmedControlTabs(): void {
+  confirmedControlTabs.value = new Set()
+  writeConfirmedControlTabs(confirmedControlTabs.value)
+}
 
 async function switchLeftTab(next: LeftPanelTab): Promise<void> {
   if (next === leftPanelTab.value) return
+  if (next === 'manual' && hasActiveMechanismMotion.value) {
+    emit('toast', '执行机构正在动作中，安全联锁禁止切换手动遥控，请先停止机构')
+    return
+  }
   if (next === 'manual' || next === 'mechanisms') {
     if (!isVehicleStarted.value) {
       emit('toast', `请先启动车辆后再进入${next === 'manual' ? '手动遥控' : '机构详情'}`)
       return
     }
-    const outcome = await confirmDangerousAction(
-      next === 'mechanisms'
-        ? {
-            action: 'ENTER_MECHANISM_CONTROL',
-            title: '进入机构控制详情确认',
-            riskLevel: 'DANGEROUS',
-            label: '进入机构控制详情',
-            targetName: props.robot?.vehicle_id || '当前消防车',
-            robotId: props.robot?.vehicle_id,
-            category: 'DEVICE',
-            consequences: [
-              '进入后可直接控制防火罩联动、前后升降、钢丝绳、左右门、伸缩架与水阀。',
-              '确认进入后，本界面内的各项机构按钮将直接执行，不再逐次弹窗。',
-            ],
-            confirmText: '确认进入机构控制',
-          }
-        : {
-            action: 'ENTER_MANUAL_CONTROL',
-            title: '进入全向手动遥控确认',
-            riskLevel: 'DANGEROUS',
-            label: '进入全向手动遥控',
-            targetName: props.robot?.vehicle_id || '当前消防车',
-            robotId: props.robot?.vehicle_id,
-            category: 'SAFETY',
-            consequences: [
-              '进入后可通过方向按键直接遥控车辆前进、后退、左右横移与原地旋转。',
-              '操作前请结合右侧视频与前后障碍提示确认车周安全，并确保底盘为 ROS 模式(3)。',
-            ],
-            confirmText: '确认进入手动遥控',
-          },
-    )
-    if (!outcome.confirmed) return
-    if (!isVehicleStarted.value) {
-      emit('toast', '车辆已关闭，已取消进入控制界面')
-      return
+    if (!confirmedControlTabs.value.has(next)) {
+      const outcome = await confirmDangerousAction(
+        next === 'mechanisms'
+          ? {
+              action: 'ENTER_MECHANISM_CONTROL',
+              title: '进入机构控制详情确认',
+              riskLevel: 'DANGEROUS',
+              label: '进入机构控制详情',
+              targetName: props.robot?.vehicle_id || '当前消防车',
+              robotId: props.robot?.vehicle_id,
+              category: 'DEVICE',
+              consequences: [
+                '进入后可直接控制防火罩联动、前后升降、钢丝绳、左右门、伸缩架与水阀。',
+                '机构操作期间系统将自动启用移动安全联锁，禁止车辆行驶；本次会话内刷新页面不会重复弹窗。',
+              ],
+              confirmText: '确认进入机构控制',
+            }
+          : {
+              action: 'ENTER_MANUAL_CONTROL',
+              title: '进入全向手动遥控确认',
+              riskLevel: 'DANGEROUS',
+              label: '进入全向手动遥控',
+              targetName: props.robot?.vehicle_id || '当前消防车',
+              robotId: props.robot?.vehicle_id,
+              category: 'SAFETY',
+              consequences: [
+                '进入后可通过方向按键直接遥控车辆前进、后退、左右横移与原地旋转。',
+                '操作前请结合右侧视频与前后障碍提示确认车周安全，进入后自动切换底盘至 ROS 模式(3)。',
+              ],
+              confirmText: '确认进入手动遥控',
+            },
+      )
+      if (!outcome.confirmed) return
+      if (!isVehicleStarted.value) {
+        emit('toast', '车辆已关闭，已取消进入控制界面')
+        return
+      }
+      markControlTabConfirmed(next)
     }
   }
   leftPanelTab.value = next
@@ -923,6 +1033,7 @@ async function switchLeftTab(next: LeftPanelTab): Promise<void> {
 const R002_MECHANISMS: R002MechanismSpec[] = [
   {
     id: 'lift',
+    serverGroupKey: 'lift',
     label: '前后升降',
     modbusRange: '0x019B / 0x019C',
     note: '到达上限 In2 / 下限 In1 自动停机并锁定同向按钮',
@@ -931,13 +1042,14 @@ const R002_MECHANISMS: R002MechanismSpec[] = [
       { key: 'in1', label: '下限 In1', bitIndex: 1 },
     ],
     actions: [
-      { key: 'lift_up', label: '上升', reg: '0x019B=1', regs: [[0x019b, 1]], kind: 'run', limitBitIndex: 2, limitBlockedLabel: '已到上限' },
+      { key: 'lift_up', label: '上升', runningLabel: '上升中', reg: '0x019B=1', regs: [[0x019b, 1]], kind: 'run', limitBitIndex: 2, limitBlockedLabel: '已到上限' },
       { key: 'lift_stop', label: '停止', reg: '0x019B/C=2', regs: [[0x019b, 2], [0x019c, 2]], kind: 'stop' },
-      { key: 'lift_down', label: '下降', reg: '0x019C=1', regs: [[0x019c, 1]], kind: 'run', limitBitIndex: 1, limitBlockedLabel: '已到下限' },
+      { key: 'lift_down', label: '下降', runningLabel: '下降中', reg: '0x019C=1', regs: [[0x019c, 1]], kind: 'run', limitBitIndex: 1, limitBlockedLabel: '已到下限' },
     ],
   },
   {
     id: 'winch',
+    serverGroupKey: 'winch',
     label: '钢丝绳',
     modbusRange: '0x0198 / 0x0199',
     note: '到达放限 In8 / 收限 In7 自动停机并锁定同向按钮',
@@ -946,13 +1058,14 @@ const R002_MECHANISMS: R002MechanismSpec[] = [
       { key: 'in7', label: '收限 In7', bitIndex: 7 },
     ],
     actions: [
-      { key: 'winch_release', label: '放绳 (In8)', reg: '0x0198=1', regs: [[0x0198, 1]], kind: 'run', limitBitIndex: 8, limitBlockedLabel: '已到放限' },
+      { key: 'winch_release', label: '放绳 (In8)', runningLabel: '放绳中', reg: '0x0198=1', regs: [[0x0198, 1]], kind: 'run', limitBitIndex: 8, limitBlockedLabel: '已到放限' },
       { key: 'winch_stop', label: '停止', reg: '0x0198/9=2', regs: [[0x0198, 2], [0x0199, 2]], kind: 'stop' },
-      { key: 'winch_pull', label: '收绳 (In7)', reg: '0x0199=1', regs: [[0x0199, 1]], kind: 'run', limitBitIndex: 7, limitBlockedLabel: '已到收限' },
+      { key: 'winch_pull', label: '收绳 (In7)', runningLabel: '收绳中', reg: '0x0199=1', regs: [[0x0199, 1]], kind: 'run', limitBitIndex: 7, limitBlockedLabel: '已到收限' },
     ],
   },
   {
     id: 'doors',
+    serverGroupKey: 'door',
     label: '左右门',
     modbusRange: '0x019D / 0x019E',
     note: '6s 定时自动停机；触发限位时自动锁定同向按钮',
@@ -961,13 +1074,14 @@ const R002_MECHANISMS: R002MechanismSpec[] = [
       { key: 'in5', label: '门闭 In5', bitIndex: 5 },
     ],
     actions: [
-      { key: 'doors_open', label: '开门 (6s)', reg: '0x019D=1', regs: [[0x019d, 1]], kind: 'run', limitBitIndex: 6, limitBlockedLabel: '已门开' },
+      { key: 'doors_open', label: '开门 (6s)', runningLabel: '开门中', reg: '0x019D=1', regs: [[0x019d, 1]], kind: 'run', limitBitIndex: 6, limitBlockedLabel: '已门开', timedAutoClearMs: 6500 },
       { key: 'doors_stop', label: '停止', reg: '0x019D/E=2', regs: [[0x019d, 2], [0x019e, 2]], kind: 'stop' },
-      { key: 'doors_close', label: '关门 (6s)', reg: '0x019E=1', regs: [[0x019e, 1]], kind: 'run', limitBitIndex: 5, limitBlockedLabel: '已门闭' },
+      { key: 'doors_close', label: '关门 (6s)', runningLabel: '关门中', reg: '0x019E=1', regs: [[0x019e, 1]], kind: 'run', limitBitIndex: 5, limitBlockedLabel: '已门闭', timedAutoClearMs: 6500 },
     ],
   },
   {
     id: 'frame',
+    serverGroupKey: 'frame',
     label: '伸缩架',
     modbusRange: '0x0196 / 0x0197',
     note: '到达前限 In16 / 后限 In15 自动停机并锁定同向按钮',
@@ -976,20 +1090,21 @@ const R002_MECHANISMS: R002MechanismSpec[] = [
       { key: 'in15', label: '后限 In15', bitIndex: 15 },
     ],
     actions: [
-      { key: 'frame_extend', label: '伸出', reg: '0x0196=1', regs: [[0x0196, 1]], kind: 'run', limitBitIndex: 16, limitBlockedLabel: '已到前限' },
+      { key: 'frame_extend', label: '伸出', runningLabel: '伸出中', reg: '0x0196=1', regs: [[0x0196, 1]], kind: 'run', limitBitIndex: 16, limitBlockedLabel: '已到前限' },
       { key: 'frame_stop', label: '停止', reg: '0x0196/7=2', regs: [[0x0196, 2], [0x0197, 2]], kind: 'stop' },
-      { key: 'frame_retract', label: '收回', reg: '0x0197=1', regs: [[0x0197, 1]], kind: 'run', limitBitIndex: 15, limitBlockedLabel: '已到后限' },
+      { key: 'frame_retract', label: '收回', runningLabel: '收回中', reg: '0x0197=1', regs: [[0x0197, 1]], kind: 'run', limitBitIndex: 15, limitBlockedLabel: '已到后限' },
     ],
   },
   {
     id: 'water_valve',
+    serverGroupKey: 'valve',
     label: '水阀',
     modbusRange: '0x019A',
-    note: '展开第 4 步开启喷淋（1=开 / 2=关）',
+    note: '喷淋开关（1=水阀开 / 2=水阀关）',
     limits: [],
     actions: [
-      { key: 'valve_open', label: '打开水阀', reg: '0x019A=1', regs: [[0x019a, 1]], kind: 'run' },
-      { key: 'valve_close', label: '关闭水阀', reg: '0x019A=2', regs: [[0x019a, 2]], kind: 'stop' },
+      { key: 'valve_open', label: '打开水阀', runningLabel: '水阀开', reg: '0x019A=1', regs: [[0x019a, 1]], kind: 'run' },
+      { key: 'valve_close', label: '关闭水阀', runningLabel: '水阀关', reg: '0x019A=2', regs: [[0x019a, 2]], kind: 'stop' },
     ],
   },
 ]
@@ -1025,7 +1140,9 @@ interface QueuedMechCommand {
 const mechLastDispatchedAt = new Map<string, number>()
 const mechGroupLastRun = reactive<Record<string, { key: string; at: number }>>({})
 const mechActiveRunKeys = reactive<Record<string, string>>({})
+const mechLocalAutoClearTimers = new Map<string, number>()
 const mechPendingQueue = ref<QueuedMechCommand[]>([])
+const localWaterValveOpen = ref<boolean | null>(null)
 let mechQueueTimer = 0
 let mechLastBusDispatchAt = 0
 
@@ -1034,6 +1151,127 @@ const serverActiveMechGroups = computed<Record<string, string>>(() => {
   if (!raw || typeof raw !== 'object') return {}
   return raw as Record<string, string>
 })
+
+const waterValveOpen = computed<boolean>(() => {
+  const raw = robotStatusRaw.value.water_valve_open
+  if (typeof raw === 'boolean') return raw
+  return localWaterValveOpen.value === true
+})
+
+watch(
+  () => robotStatusRaw.value.water_valve_open,
+  (val) => {
+    if (typeof val === 'boolean') {
+      localWaterValveOpen.value = val
+    }
+  },
+)
+
+function getServerGroupActiveText(mech: R002MechanismSpec): string {
+  const raw = serverActiveMechGroups.value[mech.serverGroupKey] ?? serverActiveMechGroups.value[mech.id]
+  if (typeof raw !== 'string') return ''
+  return raw.trim()
+}
+
+function normalizeServerActionText(mech: R002MechanismSpec, raw: string): string {
+  if (!raw) return ''
+  if (mech.id === 'lift') {
+    if (raw.includes('上升') || raw.includes('上限') || raw.includes('In2')) return '上升中'
+    if (raw.includes('下降') || raw.includes('下限') || raw.includes('In1')) return '下降中'
+  }
+  if (mech.id === 'winch') {
+    if (raw.includes('放绳') || raw.includes('放限') || raw.includes('In8')) return '放绳中'
+    if (raw.includes('收绳') || raw.includes('收限') || raw.includes('In7')) return '收绳中'
+  }
+  if (mech.id === 'doors') {
+    if (raw.includes('开门') || raw.includes('门开') || raw.includes('In6')) return '开门中'
+    if (raw.includes('关门') || raw.includes('门闭') || raw.includes('In5')) return '关门中'
+  }
+  if (mech.id === 'frame') {
+    if (raw.includes('伸出') || raw.includes('前限') || raw.includes('In16')) return '伸出中'
+    if (raw.includes('收回') || raw.includes('后限') || raw.includes('In15')) return '收回中'
+  }
+  return raw
+}
+
+interface MechanismLiveBadge {
+  text: string
+  tone: 'moving' | 'valve-open' | 'valve-closed' | 'limit' | 'queued' | 'idle'
+  active: boolean
+}
+
+function getMechanismLiveBadge(mech: R002MechanismSpec): MechanismLiveBadge {
+  // 水阀专用：直接清晰显示「水阀开」或「水阀关」，绝不显示“水阀状态”
+  if (mech.id === 'water_valve') {
+    return waterValveOpen.value
+      ? { text: '水阀开', tone: 'valve-open', active: true }
+      : { text: '水阀关', tone: 'valve-closed', active: false }
+  }
+  const serverRaw = getServerGroupActiveText(mech)
+  if (serverRaw) {
+    return {
+      text: normalizeServerActionText(mech, serverRaw),
+      tone: 'moving',
+      active: true,
+    }
+  }
+  const localKey = mechActiveRunKeys[mech.id]
+  if (localKey) {
+    const act = mech.actions.find((a) => a.key === localKey)
+    if (act && !isMechanismActionAtLimit(act)) {
+      return {
+        text: act.runningLabel || `${act.label}中`,
+        tone: 'moving',
+        active: true,
+      }
+    }
+  }
+  if (mechPendingQueue.value.some((q) => q.mechId === mech.id)) {
+    return { text: '排队等待', tone: 'queued', active: false }
+  }
+  for (const act of mech.actions) {
+    if (act.kind === 'run' && act.limitBitIndex != null && isLimitTriggered(act.limitBitIndex)) {
+      return {
+        text: act.limitBlockedLabel || '已到限位',
+        tone: 'limit',
+        active: false,
+      }
+    }
+  }
+  return { text: '已停止', tone: 'idle', active: false }
+}
+
+// 执行机构运行态检测 + 移动安全联锁（在控制机构操作中或机构动作中，严禁执行车辆移动）
+const hasActiveMechanismMotion = computed<boolean>(
+  () =>
+    blanketSequence.value?.state === 'RUNNING' ||
+    Object.keys(serverActiveMechGroups.value).length > 0 ||
+    Object.keys(mechActiveRunKeys).some((k) => k !== 'water_valve'),
+)
+
+const isVehicleMotionLockedByMechanism = computed<boolean>(
+  () => leftPanelTab.value === 'mechanisms' || hasActiveMechanismMotion.value,
+)
+
+function blockMotionIfMechanismActive(actionName: string): boolean {
+  if (!isVehicleMotionLockedByMechanism.value) return false
+  emit('toast', `控制机构操作中，安全联锁禁止执行「${actionName}」；请先停止机构并退出机构控制`)
+  return true
+}
+
+function scheduleLocalMechAutoClear(mechId: string, ms?: number): void {
+  const prev = mechLocalAutoClearTimers.get(mechId)
+  if (prev) {
+    window.clearTimeout(prev)
+    mechLocalAutoClearTimers.delete(mechId)
+  }
+  if (!ms || ms <= 0) return
+  const tid = window.setTimeout(() => {
+    delete mechActiveRunKeys[mechId]
+    mechLocalAutoClearTimers.delete(mechId)
+  }, ms)
+  mechLocalAutoClearTimers.set(mechId, tid)
+}
 
 watch(
   () => [ioInputBits.value, serverActiveMechGroups.value],
@@ -1044,6 +1282,7 @@ watch(
       const act = mech.actions.find((a) => a.key === activeKey)
       if (act?.limitBitIndex != null && isLimitTriggered(act.limitBitIndex)) {
         delete mechActiveRunKeys[mech.id]
+        scheduleLocalMechAutoClear(mech.id)
       }
     }
   },
@@ -1062,7 +1301,12 @@ function isMechanismActionDisabled(_mech: R002MechanismSpec, act: R002MechanismA
 }
 
 function isMechanismActionRunning(mech: R002MechanismSpec, act: R002MechanismAction): boolean {
+  if (mech.id === 'water_valve') {
+    return act.key === 'valve_open' ? waterValveOpen.value : !waterValveOpen.value
+  }
   if (act.kind === 'stop') return false
+  const serverText = normalizeServerActionText(mech, getServerGroupActiveText(mech))
+  if (serverText && act.runningLabel && serverText === act.runningLabel) return true
   return mechActiveRunKeys[mech.id] === act.key && !isMechanismActionAtLimit(act)
 }
 
@@ -1075,16 +1319,26 @@ function clearMechQueueForGroup(mechId?: string): void {
     mechPendingQueue.value = []
     window.clearTimeout(mechQueueTimer)
     mechQueueTimer = 0
+    for (const tid of mechLocalAutoClearTimers.values()) window.clearTimeout(tid)
+    mechLocalAutoClearTimers.clear()
     for (const key of Object.keys(mechActiveRunKeys)) delete mechActiveRunKeys[key]
     return
   }
   mechPendingQueue.value = mechPendingQueue.value.filter((item) => item.mechId !== mechId)
+  scheduleLocalMechAutoClear(mechId)
   delete mechActiveRunKeys[mechId]
 }
 
 function dispatchMechanismNow(item: QueuedMechCommand): void {
   mechLastBusDispatchAt = Date.now()
   mechLastDispatchedAt.set(item.actionKey, mechLastBusDispatchAt)
+  if (item.actionKey === 'valve_open') localWaterValveOpen.value = true
+  else if (item.actionKey === 'valve_close') localWaterValveOpen.value = false
+  const mech = R002_MECHANISMS.find((m) => m.id === item.mechId)
+  const act = mech?.actions.find((a) => a.key === item.actionKey)
+  if (act?.timedAutoClearMs) {
+    scheduleLocalMechAutoClear(item.mechId, act.timedAutoClearMs)
+  }
   trackUiClick(`MECH_${item.actionKey.toUpperCase()}`, {
     target: `${props.robot?.vehicle_id || 'R002'} (${item.reg})`,
     label: item.label,
@@ -1106,7 +1360,9 @@ function drainMechQueue(): void {
   }
   const next = mechPendingQueue.value.shift()
   if (!next) return
-  mechActiveRunKeys[next.mechId] = next.actionKey
+  if (next.mechId !== 'water_valve') {
+    mechActiveRunKeys[next.mechId] = next.actionKey
+  }
   dispatchMechanismNow(next)
   if (mechPendingQueue.value.length > 0) {
     window.clearTimeout(mechQueueTimer)
@@ -1176,7 +1432,9 @@ function onMechanismAction(mech: R002MechanismSpec, action: R002MechanismAction)
     return
   }
 
-  mechActiveRunKeys[mech.id] = action.key
+  if (mech.id !== 'water_valve') {
+    mechActiveRunKeys[mech.id] = action.key
+  }
   dispatchMechanismNow(cmdItem)
 }
 
@@ -1202,6 +1460,7 @@ function onMechFireBlanketStop(): void {
     return
   }
   clearMechQueueForGroup()
+  localWaterValveOpen.value = false
   trackUiClick('FIRE_BLANKET_STOP', {
     target: props.robot?.vehicle_id || '当前消防车',
     label: '机构全部急停',
@@ -2116,9 +2375,9 @@ async function onFireBlanketDeploy(): Promise<void> {
     robotId: props.robot?.vehicle_id,
     category: 'DEVICE',
     consequences: [
-      '将按实车 4 步联动安全时序执行：前后升降下降(In1) → 钢丝绳放(In8)+左右门开(6s) → 硬性限位复核通过后伸缩架伸出灭火罩(In16) → 水阀开启。',
+      '将按实车 4 步联动安全时序执行：左右门开(6s)+钢丝绳放(In8) → 前后升降下降(In1) → 全部限位复核通过后伸缩架伸出灭火罩(In16) → 水阀开启。',
       '若门/钢丝绳/升降未到位或发生异常，系统将自动暂停伸出并弹窗提醒，排查解决后可一键恢复继续展开。',
-      '请先通过右侧视频确认车周 2 米内无人员站立。',
+      '请先通过右侧视频确认车周 2 米内无人员站立；展开期间安全联锁将禁止车辆移动。',
     ],
     confirmText: '确认展开防火布',
     requireSafetyCheck: true,
@@ -2126,6 +2385,7 @@ async function onFireBlanketDeploy(): Promise<void> {
   })
   if (!outcome.confirmed) return
   clearMechQueueForGroup()
+  markControlTabConfirmed('mechanisms')
   // 点击一键展开防火布后，自动切入机构详情页，实时观测 5 组执行器与 8 路限位状态
   leftPanelTab.value = 'mechanisms'
   emit('fireBlanketDeploy')
@@ -2149,6 +2409,8 @@ async function onShutdownVehicle(): Promise<void> {
     safetyCheckLabel: '我已确认车辆已停稳于安全位置，确认关闭',
   })
   if (!outcome.confirmed) return
+  clearConfirmedControlTabs()
+  leftPanelTab.value = 'logs'
   emit('shutdownVehicle')
 }
 
@@ -2188,6 +2450,7 @@ function onStopAllTasks(): void {
   // 高优先级全局任务清除：停止导航/巡逻/返航/机构/遥控，释放残留租约，保证运行态彻底归零
   blanketPauseMinimized.value = false
   clearMechQueueForGroup()
+  localWaterValveOpen.value = false
   trackUiClick('STOP_ALL_TASKS', {
     target: props.robot?.vehicle_id || '当前消防车',
     label: '高优先级停止并清除全部任务（运行态归零）',
@@ -2220,9 +2483,6 @@ async function onResetEstop(): Promise<void> {
   optimisticEstopLatched.value = false
   emit('resetEstop')
 }
-
-const startVehicleBusy = ref(false)
-let startVehicleBusyTimer: number | null = null
 
 watch(isVehicleStarted, (started) => {
   if (started && startVehicleBusy.value) {
@@ -2261,6 +2521,7 @@ function onToggleVehiclePower(): void {
 }
 
 function onStartPatrol(): void {
+  if (blockMotionIfMechanismActive('开始巡逻')) return
   const route = selectedPatrolRoute.value
   const label = route ? `开始巡逻（${route.name}）` : '开始固定路线巡逻'
   trackUiClick('START_PATROL', {
@@ -2282,6 +2543,7 @@ function onStartPatrol(): void {
 }
 
 function onResumePatrol(): void {
+  if (blockMotionIfMechanismActive('恢复巡逻')) return
   const activeRno = vehicleActivePatrolRouteNo.value
   const matched = activeRno != null ? authorizedRoutes.value.find((r) => r.route_no === activeRno) : selectedPatrolRoute.value
   const label = matched ? `恢复巡逻（${matched.name}）` : '恢复巡逻'
@@ -2297,6 +2559,7 @@ function onResumePatrol(): void {
 }
 
 function onReturnHome(): void {
+  if (blockMotionIfMechanismActive('一键返航')) return
   trackUiClick('RETURN_HOME', {
     target: 'HOME',
     label: '一键返航',
@@ -2308,6 +2571,7 @@ function onReturnHome(): void {
 }
 
 function onNavigateToSlot(): void {
+  if (blockMotionIfMechanismActive('前往目标车位')) return
   const code = props.selectedSlotCode || slotOptions.value[0]?.code || '01'
   trackUiClick('NAVIGATE_SLOT', {
     target: code,
@@ -2332,6 +2596,7 @@ function onStopTarget(): void {
 }
 
 function onSpotReturn(): void {
+  if (blockMotionIfMechanismActive('目标点返回')) return
   trackUiClick('SPOT_RETURN', {
     target: props.selectedSlotCode || 'HOME',
     label: '目标点返回（左移离开并回原点）',
@@ -2353,6 +2618,7 @@ watch(
 )
 
 onMounted(() => {
+  topbarAlertHostReady.value = Boolean(document.getElementById('operator-topbar-alert-slot'))
   void refreshMicDevices()
   navigator.mediaDevices?.addEventListener?.('devicechange', handleMicDeviceChange)
   void loadAuthorizedPatrolCatalog()
@@ -2375,6 +2641,8 @@ onUnmounted(() => {
   window.clearInterval(pttTimer)
   window.clearTimeout(sttFinishTimer)
   window.clearTimeout(mechQueueTimer)
+  for (const tid of mechLocalAutoClearTimers.values()) window.clearTimeout(tid)
+  mechLocalAutoClearTimers.clear()
   stopActiveOnDemandStreams()
   stopMicVolumeCapture()
   if (recognition) {
@@ -2430,39 +2698,77 @@ const combinedTaskRows = computed(() => {
   <div class="op-cockpit" data-testid="operator-cockpit">
     <div v-if="notice" class="op-toast" role="status">{{ notice }}</div>
 
-    <!-- 防火布展开异常暂停常驻条（当弹窗被最小化去排查机构时显示，可随时一键恢复或重新打开弹窗） -->
-    <div
-      v-if="blanketSequence && blanketSequence.state === 'PAUSED' && blanketPauseMinimized"
-      class="op-alarm-ribbon sev-critical"
-      role="alert"
-      data-testid="op-blanket-pause-ribbon"
-    >
-      <div class="op-alarm-ribbon-left">
-        <span class="op-alarm-badge">防火布暂停</span>
-        <strong>{{ blanketSequence.label }} · 步骤 {{ blanketSequence.step_index }}/{{ blanketSequence.step_total }} 异常暂停</strong>
-        <span class="op-alarm-meta">{{ blanketSequence.fault_message }}</span>
+    <!-- 顶栏常驻告警条：直接嵌入最上方任务栏，绝不挤压地图与视频监控画面 -->
+    <Teleport to="#operator-topbar-alert-slot" :disabled="!topbarAlertHostReady">
+      <div
+        v-if="blanketSequence && blanketSequence.state === 'PAUSED' && blanketPauseMinimized"
+        class="op-alarm-ribbon sev-critical"
+        :class="{ 'is-topbar-inline': topbarAlertHostReady, 'is-floating-fallback': !topbarAlertHostReady }"
+        role="alert"
+        data-testid="op-blanket-pause-ribbon"
+      >
+        <div class="op-alarm-ribbon-left">
+          <span class="op-alarm-badge">防火布暂停</span>
+          <strong>步骤 {{ blanketSequence.step_index }}/{{ blanketSequence.step_total }} 异常</strong>
+          <span class="op-alarm-meta">{{ blanketSequence.fault_message }}</span>
+        </div>
+        <div class="op-alarm-ribbon-actions">
+          <button
+            v-if="blanketSequence.can_resume"
+            type="button"
+            class="op-alarm-act primary"
+            data-testid="op-blanket-ribbon-resume-btn"
+            data-audit-ignore
+            @click="onFireBlanketResume"
+          >
+            恢复展开
+          </button>
+          <button
+            type="button"
+            class="op-alarm-act ghost"
+            data-testid="op-blanket-ribbon-expand-btn"
+            @click="blanketPauseMinimized = false"
+          >
+            详情
+          </button>
+        </div>
       </div>
-      <div class="op-alarm-ribbon-actions">
-        <button
-          v-if="blanketSequence.can_resume"
-          type="button"
-          class="op-alarm-act primary"
-          data-testid="op-blanket-ribbon-resume-btn"
-          data-audit-ignore
-          @click="onFireBlanketResume"
-        >
-          恢复继续展开
-        </button>
-        <button
-          type="button"
-          class="op-alarm-act ghost"
-          data-testid="op-blanket-ribbon-expand-btn"
-          @click="blanketPauseMinimized = false"
-        >
-          查看详情
-        </button>
+
+      <div
+        v-else-if="activeWarningBanner"
+        class="op-alarm-ribbon"
+        :class="[
+          `sev-${activeWarningBanner.severity}`,
+          { 'is-topbar-inline': topbarAlertHostReady, 'is-floating-fallback': !topbarAlertHostReady },
+        ]"
+        role="alert"
+        data-testid="op-reserved-alarm-banner"
+      >
+        <div class="op-alarm-ribbon-left">
+          <span class="op-alarm-badge">{{ activeWarningBanner.badge }}</span>
+          <strong>{{ activeWarningBanner.title }}</strong>
+          <span class="op-alarm-meta">{{ activeWarningBanner.meta }}</span>
+        </div>
+        <div class="op-alarm-ribbon-actions">
+          <button
+            type="button"
+            class="op-alarm-act primary"
+            data-testid="op-alarm-locate-btn"
+            @click="handleBannerPrimaryAction"
+          >
+            {{ activeWarningBanner.actionLabel }}
+          </button>
+          <button
+            type="button"
+            class="op-alarm-act ghost"
+            aria-label="暂时收起警告横幅"
+            @click="dismissWarningBanner(activeWarningBanner.key)"
+          >
+            收起
+          </button>
+        </div>
       </div>
-    </div>
+    </Teleport>
 
     <!-- 防火布展开异常暂停强提醒弹窗（前置限位未到位/485异常/超时时自动弹出，暂停伸出灭火罩） -->
     <div
@@ -2565,39 +2871,6 @@ const combinedTaskRows = computed(() => {
       </div>
     </div>
 
-    <!-- 顶部预留警告横幅位（火警 / 烟雾高温 / 遇障接管 / 障碍距离 / 8路舵轮故障，仅在活动告警时平滑展开，绝不遮挡画面或按钮） -->
-    <div
-      v-if="activeWarningBanner"
-      class="op-alarm-ribbon"
-      :class="`sev-${activeWarningBanner.severity}`"
-      role="alert"
-      data-testid="op-reserved-alarm-banner"
-    >
-      <div class="op-alarm-ribbon-left">
-        <span class="op-alarm-badge">{{ activeWarningBanner.badge }}</span>
-        <strong>{{ activeWarningBanner.title }}</strong>
-        <span class="op-alarm-meta">{{ activeWarningBanner.meta }}</span>
-      </div>
-      <div class="op-alarm-ribbon-actions">
-        <button
-          type="button"
-          class="op-alarm-act primary"
-          data-testid="op-alarm-locate-btn"
-          @click="handleBannerPrimaryAction"
-        >
-          {{ activeWarningBanner.actionLabel }}
-        </button>
-        <button
-          type="button"
-          class="op-alarm-act ghost"
-          aria-label="暂时收起警告横幅"
-          @click="dismissWarningBanner(activeWarningBanner.key)"
-        >
-          收起
-        </button>
-      </div>
-    </div>
-
     <div class="op-grid">
       <!-- ==================== 左侧列 (41%)：紧贴美化地图 + 任务 / 全向手动遥控 / 5组实车机构详情 ==================== -->
       <div class="op-col-left">
@@ -2622,8 +2895,12 @@ const combinedTaskRows = computed(() => {
               >
                 {{ mapChromeMeta.poseLabel }}
               </span>
-              <span v-if="mapChromeMeta?.coords" class="op-map-coords-chip" data-testid="op-map-coords">
-                X {{ mapChromeMeta.coords.x.toFixed(2) }} · Y {{ mapChromeMeta.coords.y.toFixed(2) }} m
+              <span v-if="mapCoordsDisplay" class="op-map-coords-chip" data-testid="op-map-coords">
+                X {{ mapCoordsDisplay.x.toFixed(2) }} · Y {{ mapCoordsDisplay.y.toFixed(2) }} m<template
+                  v-if="mapCoordsDisplay.yawDeg !== null"
+                >
+                  · 偏航 {{ mapCoordsDisplay.yawDeg.toFixed(1) }}°</template
+                >
               </span>
             </div>
             <div class="op-map-toolbar">
@@ -2812,8 +3089,14 @@ const combinedTaskRows = computed(() => {
                 class="op-left-tab"
                 :class="{ active: leftPanelTab === 'manual' }"
                 :aria-selected="leftPanelTab === 'manual'"
-                :disabled="!isVehicleStarted"
-                :title="isVehicleStarted ? '进入全向手动遥控' : '请先启动车辆'"
+                :disabled="!isVehicleStarted || hasActiveMechanismMotion"
+                :title="
+                  !isVehicleStarted
+                    ? '请先启动车辆'
+                    : hasActiveMechanismMotion
+                      ? '执行机构正在动作中，安全联锁禁止切换手动遥控'
+                      : '进入全向手动遥控'
+                "
                 data-testid="op-left-tab-manual"
                 data-audit-ignore
                 @click="switchLeftTab('manual')"
@@ -2956,7 +3239,7 @@ const combinedTaskRows = computed(() => {
                 <ManualControl
                   :robot="robot ?? undefined"
                   :show-safety="false"
-                  :server-allowed="manualAllowed"
+                  :server-allowed="manualAllowed && !hasActiveMechanismMotion"
                   :chassis-mode="chassisMode"
                   compact
                   @notice="(msg) => emit('toast', msg)"
@@ -3020,20 +3303,49 @@ const combinedTaskRows = computed(() => {
           <div v-else class="op-left-pane" data-testid="op-device-details-panel">
             <div class="op-mech-summary-strip">
               <span v-if="actuatorStatusText" class="op-actuator-live-status" data-testid="op-actuator-status">
-                <b>机构状态：</b>{{ actuatorStatusText }}
+                <b>正在执行：</b>{{ actuatorStatusText }}
               </span>
-              <span v-else><b>4 步联动：</b>①升降降(In1) → ②钢丝绳放(In8)+开门(6s) → 限位校验后 ③伸缩出(In16) → ④水阀开</span>
-              <span class="op-wheel-pill" :class="{ fault: activeWheelFaults.length > 0 }">
-                舵轮：{{ activeWheelFaults.length ? `${activeWheelFaults.length}路故障` : '8路正常' }}
-              </span>
+              <span v-else><b>展开顺序：</b>①左右门开(6s)+钢丝绳放(In8) → ②升降降(In1) → 限位校验后 ③伸缩出(In16) → ④水阀开</span>
+              <div class="op-mech-summary-right">
+                <span class="op-interlock-pill" data-testid="op-mech-motion-interlock-badge">
+                  机构联锁 · 禁止车辆移动
+                </span>
+                <span class="op-wheel-pill" :class="{ fault: activeWheelFaults.length > 0 }">
+                  舵轮：{{ activeWheelFaults.length ? `${activeWheelFaults.length}路故障` : '8路正常' }}
+                </span>
+              </div>
             </div>
             <div class="op-mech-grid">
-              <section class="op-mech-card op-mech-card--master" data-testid="op-mech-fire-shield">
+              <section
+                class="op-mech-card op-mech-card--master"
+                :class="{
+                  'is-group-active': blanketSequence?.state === 'RUNNING',
+                  'is-paused-fault': blanketSequence?.state === 'PAUSED',
+                }"
+                data-testid="op-mech-fire-shield"
+              >
                 <div class="op-mech-head">
                   <h4>防火罩一键联动</h4>
-                  <span class="op-reg-tag">{{
-                    blanketSequence?.state === 'PAUSED' ? '异常暂停·可恢复' : '4步限位联锁'
-                  }}</span>
+                  <span
+                    class="op-mech-state-badge"
+                    :class="
+                      blanketSequence?.state === 'RUNNING'
+                        ? 'tone-moving'
+                        : blanketSequence?.state === 'PAUSED'
+                          ? 'tone-paused'
+                          : 'tone-idle'
+                    "
+                    data-testid="op-mech-state-fire_shield"
+                  >
+                    <i v-if="blanketSequence?.state === 'RUNNING'" class="op-mech-pulse-dot" />
+                    {{
+                      blanketSequence?.state === 'RUNNING'
+                        ? `展开中 ${blanketSequence.step_index}/${blanketSequence.step_total}`
+                        : blanketSequence?.state === 'PAUSED'
+                          ? '异常暂停·可恢复'
+                          : '待命就绪'
+                    }}
+                  </span>
                 </div>
                 <div class="op-mech-actions">
                   <button
@@ -3068,7 +3380,7 @@ const combinedTaskRows = computed(() => {
                     全部停止
                   </button>
                 </div>
-                <small class="op-mech-reason">升降(In1)+钢丝绳(In8)+门开(6s)全部到位后才允许伸出灭火罩</small>
+                <small class="op-mech-reason">先开门(6s)+放钢丝绳(In8)，再升降下降(In1)，全到限位后伸出灭火罩</small>
               </section>
 
               <section
@@ -3076,16 +3388,22 @@ const combinedTaskRows = computed(() => {
                 :key="mech.id"
                 class="op-mech-card"
                 :class="{
-                  'is-group-active': Boolean(serverActiveMechGroups[mech.id] || mechActiveRunKeys[mech.id]),
+                  'is-group-active': getMechanismLiveBadge(mech).tone === 'moving',
+                  'is-valve-open': getMechanismLiveBadge(mech).tone === 'valve-open',
                   'has-limit-reached': mech.limits.some((l) => isLimitTriggered(l.bitIndex)),
                 }"
                 :data-testid="`op-mech-${mech.id}`"
               >
                 <div class="op-mech-head">
                   <h4>{{ mech.label }}</h4>
-                  <span class="op-reg-tag">{{
-                    serverActiveMechGroups[mech.id] ? '动作中' : mech.modbusRange
-                  }}</span>
+                  <span
+                    class="op-mech-state-badge"
+                    :class="`tone-${getMechanismLiveBadge(mech).tone}`"
+                    :data-testid="`op-mech-state-${mech.id}`"
+                  >
+                    <i v-if="getMechanismLiveBadge(mech).active" class="op-mech-pulse-dot" />
+                    {{ getMechanismLiveBadge(mech).text }}
+                  </span>
                 </div>
                 <div class="op-mech-actions">
                   <button
@@ -3094,7 +3412,7 @@ const combinedTaskRows = computed(() => {
                     type="button"
                     class="op-mech-btn"
                     :class="{
-                      'is-stop': act.kind === 'stop',
+                      'is-stop': act.kind === 'stop' && mech.id !== 'water_valve',
                       'is-limit-locked': isMechanismActionAtLimit(act),
                       'is-running': isMechanismActionRunning(mech, act),
                       'is-queued': isMechanismActionQueued(act),
@@ -3751,11 +4069,13 @@ const combinedTaskRows = computed(() => {
                     type="button"
                     class="op-ind-btn"
                     :class="leftPanelTab === 'manual' ? 'primary' : 'neutral'"
-                    :disabled="!isVehicleStarted && leftPanelTab !== 'manual'"
+                    :disabled="(!isVehicleStarted && leftPanelTab !== 'manual') || hasActiveMechanismMotion"
                     :title="
-                      isVehicleStarted
-                        ? '进入全向手动遥控（自动切为可遥控模式并开启 RGB + 前后雷达深度图）'
-                        : '请先启动车辆'
+                      !isVehicleStarted
+                        ? '请先启动车辆'
+                        : hasActiveMechanismMotion
+                          ? '执行机构正在动作中，安全联锁禁止切换手动遥控'
+                          : '进入全向手动遥控（自动切为可遥控模式并开启 RGB + 前后雷达深度图）'
                     "
                     data-testid="op-open-manual-btn"
                     data-audit-ignore
@@ -3799,6 +4119,8 @@ const combinedTaskRows = computed(() => {
                   <button
                     type="button"
                     class="op-ind-btn primary"
+                    :disabled="isVehicleMotionLockedByMechanism"
+                    :title="isVehicleMotionLockedByMechanism ? '控制机构操作中，安全联锁禁止车辆移动' : '按所选巡检路径开始巡逻'"
                     data-testid="op-start-patrol"
                     data-audit-ignore
                     @click="onStartPatrol"
@@ -3817,6 +4139,8 @@ const combinedTaskRows = computed(() => {
                   <button
                     type="button"
                     class="op-ind-btn neutral"
+                    :disabled="isVehicleMotionLockedByMechanism"
+                    :title="isVehicleMotionLockedByMechanism ? '控制机构操作中，安全联锁禁止车辆移动' : '从断点继续巡逻'"
                     data-testid="op-resume-patrol"
                     data-audit-ignore
                     @click="onResumePatrol"
@@ -3826,6 +4150,8 @@ const combinedTaskRows = computed(() => {
                   <button
                     type="button"
                     class="op-ind-btn neutral"
+                    :disabled="isVehicleMotionLockedByMechanism"
+                    :title="isVehicleMotionLockedByMechanism ? '控制机构操作中，安全联锁禁止车辆移动' : '沿返航路径回原点'"
                     data-testid="op-return-home"
                     data-audit-ignore
                     @click="onReturnHome"
@@ -3853,6 +4179,8 @@ const combinedTaskRows = computed(() => {
                   <button
                     type="button"
                     class="op-ind-btn primary"
+                    :disabled="isVehicleMotionLockedByMechanism"
+                    :title="isVehicleMotionLockedByMechanism ? '控制机构操作中，安全联锁禁止车辆移动' : '前往所选目标车位'"
                     data-testid="op-goto-slot"
                     data-audit-ignore
                     @click="onNavigateToSlot"
@@ -3873,6 +4201,8 @@ const combinedTaskRows = computed(() => {
                   <button
                     type="button"
                     class="op-ind-btn neutral"
+                    :disabled="isVehicleMotionLockedByMechanism"
+                    :title="isVehicleMotionLockedByMechanism ? '控制机构操作中，安全联锁禁止车辆移动' : '目标点左移退出并回原点'"
                     data-testid="op-spot-return"
                     data-audit-ignore
                     @click="onSpotReturn"
@@ -4145,65 +4475,90 @@ const combinedTaskRows = computed(() => {
   border-top: 1px solid #e2e8f0;
 }
 
-/* 顶部预留警告提示横幅位（顶栏下方、地图与视频卡片上方，不影响其他区域） */
+/* 顶栏嵌入告警条（位于最上方任务栏内，固定高度 30px，绝不挤压地图与视频区域） */
 .op-alarm-ribbon {
-  flex: 0 0 auto;
-  margin-bottom: 10px;
-  min-height: 36px;
-  padding: 5px 14px;
-  border-radius: 9px;
-  background: linear-gradient(90deg, #fef2f2 0%, #fee2e2 100%);
-  border: 1.5px solid #f87171;
-  box-shadow: 0 2px 8px rgba(220, 38, 38, 0.12);
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  height: 30px;
+  padding: 0 8px 0 6px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #fef2f2 0%, #fee2e2 100%);
+  border: 1.5px solid #ef4444;
+  box-shadow: 0 2px 8px rgba(220, 38, 38, 0.14);
+}
+
+.op-alarm-ribbon.is-topbar-inline {
+  margin: 0;
+  flex: 0 1 auto;
+}
+
+.op-alarm-ribbon.is-floating-fallback {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 80;
+  max-width: min(760px, 92vw);
 }
 
 .op-alarm-ribbon-left {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 7px;
   min-width: 0;
-  font-size: 13px;
+  overflow: hidden;
+  font-size: 12px;
   color: #7f1d1d;
+}
+
+.op-alarm-ribbon-left strong {
+  white-space: nowrap;
+  flex: 0 0 auto;
+  font-weight: 700;
 }
 
 .op-alarm-badge {
   display: inline-flex;
   align-items: center;
-  padding: 2px 9px;
+  height: 20px;
+  padding: 0 8px;
   border-radius: 999px;
   background: #dc2626;
   color: #ffffff;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 800;
+  white-space: nowrap;
   flex: 0 0 auto;
 }
 
 .op-alarm-meta {
-  font-size: 12px;
+  font-size: 11.5px;
   color: #991b1b;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  min-width: 0;
 }
 
 .op-alarm-ribbon-actions {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 5px;
   flex: 0 0 auto;
 }
 
 .op-alarm-act {
-  height: 28px;
-  padding: 0 12px;
-  border-radius: 6px;
-  font-size: 12px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 11px;
   font-weight: 700;
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .op-alarm-act.primary {
@@ -5295,6 +5650,23 @@ const combinedTaskRows = computed(() => {
   color: #48484a;
 }
 
+.op-mech-summary-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.op-interlock-pill {
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: #fff7ed;
+  border: 1px solid #fdba74;
+  color: #c2410c;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
 .op-wheel-pill {
   padding: 2px 9px;
   border-radius: 999px;
@@ -5319,7 +5691,7 @@ const combinedTaskRows = computed(() => {
 }
 
 .op-mech-card {
-  border: 1px solid rgba(0, 0, 0, 0.075);
+  border: 1px solid rgba(0, 0, 0, 0.08);
   border-radius: 11px;
   padding: 9px 10px;
   background: #fbfbfd;
@@ -5327,17 +5699,29 @@ const combinedTaskRows = computed(() => {
   flex-direction: column;
   justify-content: space-between;
   gap: 6px;
-  transition: border-color 0.16s ease, background-color 0.16s ease;
+  transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
 }
 
 .op-mech-card.has-limit-reached {
-  border-color: rgba(52, 199, 89, 0.28);
-  background: linear-gradient(180deg, rgba(52, 199, 89, 0.04) 0%, #fbfbfd 100%);
+  border-color: rgba(52, 199, 89, 0.34);
+  background: linear-gradient(180deg, rgba(52, 199, 89, 0.06) 0%, #fbfbfd 100%);
 }
 
 .op-mech-card.is-group-active {
-  border-color: rgba(0, 113, 227, 0.36);
-  background: linear-gradient(180deg, rgba(0, 113, 227, 0.05) 0%, #fbfbfd 100%);
+  border: 1.5px solid #2563eb;
+  background: linear-gradient(180deg, #dbeafe 0%, #eff6ff 100%);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.15);
+}
+
+.op-mech-card.is-valve-open {
+  border: 1.5px solid #10b981;
+  background: linear-gradient(180deg, #d1fae5 0%, #ecfdf5 100%);
+  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.15);
+}
+
+.op-mech-card.is-paused-fault {
+  border: 1.5px solid #ef4444;
+  background: linear-gradient(180deg, #fee2e2 0%, #fef2f2 100%);
 }
 
 .op-mech-card--master {
@@ -5349,15 +5733,89 @@ const combinedTaskRows = computed(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
+  gap: 6px;
 }
 
 .op-mech-head h4 {
   margin: 0;
   font-size: 12.5px;
-  font-weight: 600;
+  font-weight: 700;
   color: #1d1d1f;
   letter-spacing: -0.01em;
+}
+
+.op-mech-state-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.op-mech-pulse-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.45);
+  animation: op-mech-dot-pulse 1.1s ease-in-out infinite;
+}
+
+@keyframes op-mech-dot-pulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.8);
+  }
+}
+
+.op-mech-state-badge.tone-moving {
+  background: linear-gradient(135deg, #2563eb, #0071e3);
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.32);
+}
+
+.op-mech-state-badge.tone-valve-open {
+  background: linear-gradient(135deg, #10b981, #059669);
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(16, 185, 129, 0.3);
+}
+
+.op-mech-state-badge.tone-valve-closed {
+  background: #e2e8f0;
+  color: #334155;
+  border: 1px solid #cbd5e1;
+}
+
+.op-mech-state-badge.tone-limit {
+  background: #dcfce7;
+  color: #15803d;
+  border: 1px solid #86efac;
+}
+
+.op-mech-state-badge.tone-queued {
+  background: #fef3c7;
+  color: #b45309;
+  border: 1px solid #f59e0b;
+}
+
+.op-mech-state-badge.tone-paused {
+  background: #dc2626;
+  color: #ffffff;
+}
+
+.op-mech-state-badge.tone-idle {
+  background: #f1f5f9;
+  color: #64748b;
+  border: 1px solid #e2e8f0;
 }
 
 .op-mech-actions {
